@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
@@ -9,12 +10,24 @@ import '../../data/api/api_client.dart';
 import 'novel_content.dart';
 import 'novel_html_pages.dart';
 
+String _prepareNovelHtmlInIsolate((String, String) args) =>
+    prepareNovelHtml(args.$1, args.$2);
+
 /// 与 Web 一样渲染服务端解析后的 HTML，图片宽度受正文区域约束。
 class NovelHtmlContent extends StatefulWidget {
+  /// 超过该字符数的非 Web 章节将把 `prepareNovelHtml` 卸载到后台 Isolate。
+  static const int asyncPrepareThreshold = 16384;
+
+  /// 测试钩子：允许在 FakeAsync widget 测试中注入可控的异步预处理函数。
+  @visibleForTesting
+  static Future<String> Function(String content, String serverUrl)?
+      debugPrepareHtmlAsync;
+
   final String content;
   final String serverUrl;
   final TextStyle textStyle;
   final double? maxImageHeight;
+  final ValueChanged<bool>? onPreparingChanged;
 
   const NovelHtmlContent({
     super.key,
@@ -22,6 +35,7 @@ class NovelHtmlContent extends StatefulWidget {
     required this.serverUrl,
     required this.textStyle,
     this.maxImageHeight,
+    this.onPreparingChanged,
   });
 
   @override
@@ -29,7 +43,8 @@ class NovelHtmlContent extends StatefulWidget {
 }
 
 class _NovelHtmlContentState extends State<NovelHtmlContent> {
-  late String _prepared;
+  String? _prepared;
+  int _prepareGeneration = 0;
 
   @override
   void initState() {
@@ -46,15 +61,63 @@ class _NovelHtmlContentState extends State<NovelHtmlContent> {
     }
   }
 
-  void _prepare() =>
-      _prepared = prepareNovelHtml(widget.content, widget.serverUrl);
+  @override
+  void dispose() {
+    _prepareGeneration++;
+    super.dispose();
+  }
+
+  void _prepare() {
+    final generation = ++_prepareGeneration;
+    final content = widget.content;
+    final serverUrl = widget.serverUrl;
+
+    if (!kIsWeb && content.length > NovelHtmlContent.asyncPrepareThreshold) {
+      _prepared = null;
+      widget.onPreparingChanged?.call(true);
+      final runner = NovelHtmlContent.debugPrepareHtmlAsync;
+      final future = runner != null
+          ? runner(content, serverUrl)
+          : compute(_prepareNovelHtmlInIsolate, (content, serverUrl));
+      unawaited(_finishAsyncPrepare(future, generation, content, serverUrl));
+      return;
+    }
+
+    _prepared = prepareNovelHtml(content, serverUrl);
+    widget.onPreparingChanged?.call(false);
+  }
+
+  Future<void> _finishAsyncPrepare(
+    Future<String> future,
+    int generation,
+    String content,
+    String serverUrl,
+  ) async {
+    String result;
+    try {
+      result = await future;
+    } catch (_) {
+      if (!mounted || generation != _prepareGeneration) return;
+      result = prepareNovelHtml(content, serverUrl);
+    }
+    if (!mounted || generation != _prepareGeneration) return;
+    widget.onPreparingChanged?.call(false);
+    setState(() => _prepared = result);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final prepared = _prepared;
+    if (prepared == null) {
+      return const SizedBox(
+        height: 64,
+        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+    }
     return _NovelImageConstraints(
       maxHeight: widget.maxImageHeight,
       child: HtmlWidget(
-        _prepared,
+        prepared,
         // Publish pagination only for the chapter itself, never for an async
         // loading placeholder that would incorrectly restore a saved page to 0.
         buildAsync: false,

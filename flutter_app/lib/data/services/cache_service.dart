@@ -121,8 +121,13 @@ typedef DownloadProgressCallback = void Function(
 /// 离线缓存服务
 /// 负责漫画图片和小说文本的本地持久化存储
 class CacheService {
+  CacheService({Future<Directory> Function()? tempDirectoryProvider})
+      : _tempDirectoryProvider = tempDirectoryProvider;
+
   static const String _kCacheMetaKey = 'offline_cache_meta';
   static const String _kCacheSettingsKey = 'offline_cache_settings';
+
+  final Future<Directory> Function()? _tempDirectoryProvider;
 
   // 缓存元数据（内存中）
   final Map<String, CacheEntry> _entries = {};
@@ -136,6 +141,9 @@ class CacheService {
 
   // 缓存根目录
   String? _cacheDir;
+
+  // PDF 临时缓存目录占用的字节数
+  int _pdfCacheBytes = 0;
 
   // 设置
   bool _wifiOnly = false;
@@ -152,6 +160,7 @@ class CacheService {
     await _loadSettings();
     final dir = await _getCacheDir();
     _cacheDir = dir;
+    await getPdfCacheBytes();
   }
 
   Future<String> _getCacheDir() async {
@@ -161,6 +170,41 @@ class CacheService {
       await dir.create(recursive: true);
     }
     return dir.path;
+  }
+
+  Future<Directory?> _getPdfCacheDir() async {
+    if (kIsWeb) return null;
+    try {
+      final base = await (_tempDirectoryProvider ?? getTemporaryDirectory)();
+      return Directory('${base.path}/pdf_cache');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 计算并刷新 PDF 临时缓存目录占用的字节数
+  Future<int> getPdfCacheBytes() async {
+    final pdfDir = await _getPdfCacheDir();
+    if (pdfDir == null) return 0;
+    try {
+      if (!await pdfDir.exists()) {
+        _pdfCacheBytes = 0;
+        return 0;
+      }
+      var bytes = 0;
+      await for (final entity
+          in pdfDir.list(recursive: true, followLinks: false)) {
+        if (entity is File) {
+          try {
+            bytes += await entity.length();
+          } catch (_) {}
+        }
+      }
+      _pdfCacheBytes = bytes;
+      return bytes;
+    } catch (_) {
+      return 0;
+    }
   }
 
   // ─── 元数据持久化 ───
@@ -215,9 +259,9 @@ class CacheService {
   /// 获取指定书籍的缓存条目
   CacheEntry? getEntry(String comicId) => _entries[comicId];
 
-  /// 总缓存大小（字节）
+  /// 总缓存大小（字节，包含离线缓存和 PDF 临时缓存）
   int get totalCacheBytes =>
-      _entries.values.fold(0, (sum, e) => sum + e.totalBytes);
+      _entries.values.fold(0, (sum, e) => sum + e.totalBytes) + _pdfCacheBytes;
 
   /// 格式化缓存大小
   String get totalCacheSizeStr => _formatBytes(totalCacheBytes);
@@ -629,6 +673,21 @@ class CacheService {
       }
     }
 
+    // 删除对应 PDF 临时缓存文件（如存在）
+    final pdfDir = await _getPdfCacheDir();
+    if (pdfDir != null) {
+      for (final name in ['$comicId.pdf', '$comicId.pdf.tmp']) {
+        try {
+          final pdfFile = File('${pdfDir.path}/$name');
+          if (await pdfFile.exists()) {
+            final size = await pdfFile.length();
+            await pdfFile.delete();
+            _pdfCacheBytes = (_pdfCacheBytes - size).clamp(0, 1 << 62);
+          }
+        } catch (_) {}
+      }
+    }
+
     _entries.remove(comicId);
     await _saveMeta();
   }
@@ -650,6 +709,17 @@ class CacheService {
         await dir.create();
       }
     }
+
+    // 删除 PDF 临时缓存目录
+    final pdfDir = await _getPdfCacheDir();
+    if (pdfDir != null) {
+      try {
+        if (await pdfDir.exists()) {
+          await pdfDir.delete(recursive: true);
+        }
+      } catch (_) {}
+    }
+    _pdfCacheBytes = 0;
 
     _entries.clear();
     await _saveMeta();

@@ -1,7 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +12,7 @@ import '../../data/api/api_client.dart';
 import '../../data/api/comic_api.dart';
 import '../../data/providers/auth_provider.dart';
 import '../../data/providers/comic_provider.dart';
+import '../../data/services/cache_service.dart';
 import '../../data/services/reading_activity_tracker.dart';
 
 /// PDF 阅读器 — 基于 pdfrx（PDFium），支持全平台
@@ -41,6 +42,7 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
 
   late final ComicApi _api;
   late final ReadingActivityTracker _activity;
+  CancelToken? _downloadCancelToken;
 
   @override
   void initState() {
@@ -56,23 +58,35 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
 
   @override
   void dispose() {
+    _downloadCancelToken?.cancel('PdfReaderScreen disposed');
+    _downloadCancelToken = null;
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _activity.dispose();
     super.dispose();
   }
 
-  /// 下载 PDF 文件到本地临时目录
-  Future<void> _downloadAndOpen() async {
+  Future<void> _deleteFileQuietly(File file) async {
     try {
-      final serverUrl = ref.read(authProvider).serverUrl;
-      final pdfUrl = '$serverUrl/api/comics/${widget.comicId}/pdf';
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
+  }
 
+  /// 流式下载 PDF 文件到本地临时目录（原子重命名，避免整本缓冲入内存）
+  Future<void> _downloadAndOpen() async {
+    _downloadCancelToken?.cancel('Restarting PDF download');
+    final cancelToken = CancelToken();
+    _downloadCancelToken = cancelToken;
+
+    File? tmpFile;
+    try {
       // 检查本地缓存
       final dir = await getTemporaryDirectory();
       final localFile = File('${dir.path}/pdf_cache/${widget.comicId}.pdf');
 
       if (await localFile.exists()) {
-        if (mounted) {
+        if (mounted && !cancelToken.isCancelled) {
           setState(() {
             _localPath = localFile.path;
             _loading = false;
@@ -81,18 +95,46 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
         return;
       }
 
-      // 下载 PDF
       await localFile.parent.create(recursive: true);
+      if (cancelToken.isCancelled || !mounted) return;
 
-      final dio = Dio(BaseOptions(
-        connectTimeout: const Duration(seconds: 30),
-        receiveTimeout: const Duration(minutes: 5),
-        responseType: ResponseType.bytes,
-      ));
-      dio.interceptors.add(CookieManager(persistCookieJar));
+      final apiClient = ref.read(apiClientProvider);
+      final String pdfUrl;
+      if (apiClient.dio.options.baseUrl.isNotEmpty) {
+        pdfUrl = '/comics/${widget.comicId}/pdf';
+      } else {
+        final serverUrl = apiClient.baseUrl.isNotEmpty
+            ? apiClient.baseUrl
+            : ref.read(authProvider).serverUrl;
+        final cleanUrl = serverUrl.endsWith('/')
+            ? serverUrl.substring(0, serverUrl.length - 1)
+            : serverUrl;
+        pdfUrl = '$cleanUrl/api/comics/${widget.comicId}/pdf';
+      }
 
-      final response = await dio.get<List<int>>(pdfUrl);
-      await localFile.writeAsBytes(response.data!);
+      tmpFile = File('${localFile.path}.tmp');
+      await apiClient.dio.download(
+        pdfUrl,
+        tmpFile.path,
+        cancelToken: cancelToken,
+        deleteOnError: true,
+        options: Options(
+          receiveTimeout: const Duration(minutes: 5),
+          headers: const {'Accept': 'application/pdf, */*'},
+        ),
+      );
+
+      if (cancelToken.isCancelled || !mounted) {
+        await _deleteFileQuietly(tmpFile);
+        return;
+      }
+
+      if (await localFile.exists()) {
+        await _deleteFileQuietly(tmpFile);
+      } else {
+        await tmpFile.rename(localFile.path);
+      }
+      unawaited(cacheService.getPdfCacheBytes());
 
       if (mounted) {
         setState(() {
@@ -100,12 +142,29 @@ class _PdfReaderScreenState extends ConsumerState<PdfReaderScreen> {
           _loading = false;
         });
       }
+    } on DioException catch (e) {
+      if (tmpFile != null) {
+        await _deleteFileQuietly(tmpFile);
+      }
+      if (CancelToken.isCancel(e) || cancelToken.isCancelled || !mounted) {
+        return;
+      }
+      setState(() {
+        _error = 'PDF 加载失败: $e';
+        _loading = false;
+      });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = 'PDF 加载失败: $e';
-          _loading = false;
-        });
+      if (tmpFile != null) {
+        await _deleteFileQuietly(tmpFile);
+      }
+      if (cancelToken.isCancelled || !mounted) return;
+      setState(() {
+        _error = 'PDF 加载失败: $e';
+        _loading = false;
+      });
+    } finally {
+      if (identical(_downloadCancelToken, cancelToken)) {
+        _downloadCancelToken = null;
       }
     }
   }

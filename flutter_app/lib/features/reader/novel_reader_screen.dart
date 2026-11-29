@@ -26,6 +26,42 @@ import 'novel_content.dart';
 import 'novel_html_content.dart';
 import 'novel_html_pages.dart';
 
+/// 按段落分割纯文本章节，HTML 章节返回空列表以避免无谓分割开销。
+List<String> splitNovelTextParagraphs(String content, String? mimeType) {
+  if (content.isEmpty || isNovelHtml(content, mimeType)) {
+    return const [];
+  }
+  return content
+      .split('\n')
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty)
+      .toList(growable: false);
+}
+
+/// 搜索/听书纯文本缓存：按需延迟填充，最多保留 [maxEntries] 章并淘汰最早写入的键。
+@visibleForTesting
+class BoundedChapterTextCache {
+  BoundedChapterTextCache({this.maxEntries = 32}) : assert(maxEntries > 0);
+
+  final int maxEntries;
+  final Map<int, String> _entries = <int, String>{};
+
+  int get length => _entries.length;
+  bool containsKey(int chapterIndex) => _entries.containsKey(chapterIndex);
+  String? operator [](int chapterIndex) => _entries[chapterIndex];
+  Iterable<int> get keys => _entries.keys;
+
+  void put(int chapterIndex, String plainText) {
+    _entries.remove(chapterIndex);
+    _entries[chapterIndex] = plainText;
+    while (_entries.length > maxEntries) {
+      _entries.remove(_entries.keys.first);
+    }
+  }
+
+  void clear() => _entries.clear();
+}
+
 /// 小说阅读器
 class NovelReaderScreen extends ConsumerStatefulWidget {
   final String comicId;
@@ -51,7 +87,9 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   String _chapterContent = '';
   String _chapterTitle = '';
   String? _chapterMimeType;
-  bool get _isHtml => isNovelHtml(_chapterContent, _chapterMimeType);
+  bool _isHtml = false;
+  bool _htmlPreparing = false;
+  List<String> _cachedParagraphs = const [];
   double _htmlDragDistance = 0;
   late final AnimationController _htmlPageAnimation;
   Animation<Offset> _htmlPageSlide = const AlwaysStoppedAnimation(Offset.zero);
@@ -110,8 +148,8 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   Timer? _prefsSaveTimer;
   String _userId = '';
 
-  // 搜索用：缓存章节内容
-  final Map<int, String> _chapterCache = {};
+  // 搜索/听书用：按需缓存章节纯文本（上限 32 章）
+  final BoundedChapterTextCache _chapterCache = BoundedChapterTextCache();
 
   // AI 前情提要状态
   bool _showRecap = false;
@@ -200,6 +238,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
         _totalChapters == 0) {
       return null;
     }
+    if (_htmlPreparing) return _positionToRestore ?? _lastKnownPosition;
     if (_positionToRestore != null) return _positionToRestore;
     if (_settings.pageMode == NovelPageMode.scroll &&
         (!_scrollController.hasClients ||
@@ -367,8 +406,12 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
 
   void _startTTS() {
     if (!_tts.isSupported) return;
-    final text = _stripHtml(_chapterContent);
+    final cached = _chapterCache[_currentChapter];
+    final text = cached ?? _stripHtml(_chapterContent, _chapterMimeType);
     if (text.trim().isEmpty) return;
+    if (cached == null) {
+      _chapterCache.put(_currentChapter, text);
+    }
     _tts.setSpeechRate(_ttsRate);
     _tts.speak(text);
     setState(() {
@@ -764,6 +807,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     _htmlPageSlide = const AlwaysStoppedAnimation(Offset.zero);
     _positionToRestore = position;
     _lastKnownPosition = position;
+    _htmlPreparing = false;
     final generation = ++_chapterLoadGeneration;
     setState(() {
       _chapterLoading = true;
@@ -779,17 +823,19 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     try {
       final data = await _chapterLoader.load(index);
       if (!mounted || generation != _chapterLoadGeneration) return;
-      final content = data['content'] ?? '';
-      final chapterTitle = data['title'] ?? '第${index + 1}章';
-      final chapterMimeType = data['mimeType'];
+      final content = (data['content'] as String?) ?? '';
+      final chapterTitle = (data['title'] as String?) ?? '第${index + 1}章';
+      final chapterMimeType = data['mimeType'] as String?;
+      final isHtml = isNovelHtml(content, chapterMimeType);
+      final paragraphs = splitNovelTextParagraphs(content, chapterMimeType);
       setState(() {
         _chapterContent = content;
         _chapterTitle = chapterTitle;
         _chapterMimeType = chapterMimeType;
+        _isHtml = isHtml;
+        _cachedParagraphs = paragraphs;
         _chapterLoading = false;
       });
-      // 缓存内容用于搜索
-      _chapterCache[index] = _stripHtml(content);
       // 重置翻页状态并滚动到顶部
       _swipePage = 0;
       if (_scrollController.hasClients) {
@@ -807,8 +853,12 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
       unawaited(_prefetchChapters(index));
     } catch (e) {
       if (mounted && generation == _chapterLoadGeneration) {
+        _htmlPreparing = false;
         setState(() {
           _chapterContent = '';
+          _chapterMimeType = null;
+          _isHtml = false;
+          _cachedParagraphs = const [];
           _chapterLoading = false;
           _loadError = '章节加载失败：$e';
         });
@@ -884,6 +934,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   void _onHtmlPageMetrics(NovelHtmlPageMetrics metrics) {
     if (!mounted ||
         _chapterLoading ||
+        _htmlPreparing ||
         _settings.pageMode != NovelPageMode.swipe) {
       return;
     }
@@ -905,7 +956,10 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   void _restoreScrollPosition({int attempt = 0}) {
     final generation = _chapterLoadGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _chapterLoading || generation != _chapterLoadGeneration) {
+      if (!mounted ||
+          _chapterLoading ||
+          _htmlPreparing ||
+          generation != _chapterLoadGeneration) {
         return;
       }
       final position = _positionToRestore;
@@ -1034,14 +1088,21 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     }
   }
 
-  /// 搜索用：获取章节纯文本内容
+  /// 搜索用：按需懒提取并缓存章节纯文本内容
   Future<String> _getChapterText(int index) async {
-    if (_chapterCache.containsKey(index)) return _chapterCache[index]!;
+    final cached = _chapterCache[index];
+    if (cached != null) return cached;
+    if (index == _currentChapter && _chapterContent.isNotEmpty) {
+      final text = _stripHtml(_chapterContent, _chapterMimeType);
+      _chapterCache.put(index, text);
+      return text;
+    }
     try {
       final data = await _chapterLoader.load(index);
-      final content = data['content'] ?? '';
-      final text = _stripHtml(content);
-      _chapterCache[index] = text;
+      final content = (data['content'] as String?) ?? '';
+      final mimeType = data['mimeType'] as String?;
+      final text = _stripHtml(content, mimeType);
+      _chapterCache.put(index, text);
       return text;
     } catch (_) {
       return '';
@@ -1181,7 +1242,8 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     }
   }
 
-  String _stripHtml(String content) => novelPlainText(content);
+  String _stripHtml(String content, [String? mimeType]) =>
+      novelPlainText(content, mimeType);
 
   // ============================================================
   // AI 前情提要
@@ -1741,11 +1803,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
       );
     }
 
-    // 将文本按段落分割
-    final paragraphs = _chapterContent
-        .split('\n')
-        .where((line) => line.trim().isNotEmpty)
-        .toList();
+    final paragraphs = _cachedParagraphs;
 
     final showChapterRecap = aiConfigured && _currentChapter > 0;
 
@@ -1786,7 +1844,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
                   padding: const EdgeInsets.only(bottom: 16),
                   child: _settings.pageMode == NovelPageMode.swipe
                       ? Text(
-                          '　　${p.trim()}',
+                          '　　$p',
                           style: TextStyle(
                             color: _settings.textColor,
                             fontSize: _settings.fontSize,
@@ -1795,7 +1853,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
                           ),
                         )
                       : SelectableText(
-                          '　　${p.trim()}',
+                          '　　$p',
                           style: TextStyle(
                             color: _settings.textColor,
                             fontSize: _settings.fontSize,
@@ -1853,9 +1911,11 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
                 _onHtmlPageMetrics(metrics);
               }
             },
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: contentWidgets(maxImageHeight: pageHeight),
+            child: RepaintBoundary(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: contentWidgets(maxImageHeight: pageHeight),
+              ),
             ),
           ),
         );
@@ -1915,11 +1975,24 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     );
   }
 
+  void _handleHtmlPreparingChanged(bool preparing) {
+    final wasPreparing = _htmlPreparing;
+    _htmlPreparing = preparing;
+    if (wasPreparing &&
+        !preparing &&
+        mounted &&
+        _settings.pageMode == NovelPageMode.scroll &&
+        _positionToRestore != null) {
+      _restoreScrollPosition();
+    }
+  }
+
   Widget _buildHtmlContent({double? maxImageHeight}) {
     final content = NovelHtmlContent(
       content: _chapterContent,
       serverUrl: ref.read(apiClientProvider).baseUrl,
       maxImageHeight: maxImageHeight,
+      onPreparingChanged: _handleHtmlPreparingChanged,
       textStyle: TextStyle(
         color: _settings.textColor,
         fontSize: _settings.fontSize,

@@ -164,13 +164,30 @@ class RenderNovelHtmlPages extends RenderProxyBox {
   Rect get _pageClip => Rect.fromLTWH(
       0, 0, size.width, math.min(size.height, visibleSlice.height));
 
+  final LayerHandle<ClipRectLayer> _clipRectLayer =
+      LayerHandle<ClipRectLayer>();
+
   @override
   void paint(PaintingContext context, Offset offset) {
-    if (child == null) return;
-    context.pushClipRect(needsCompositing, offset, _pageClip,
-        (context, offset) {
-      context.paintChild(child!, offset - Offset(0, visibleSlice.start));
-    });
+    if (child == null) {
+      _clipRectLayer.layer = null;
+      return;
+    }
+    _clipRectLayer.layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      _pageClip,
+      (context, offset) {
+        context.paintChild(child!, offset - Offset(0, visibleSlice.start));
+      },
+      oldLayer: _clipRectLayer.layer,
+    );
+  }
+
+  @override
+  void dispose() {
+    _clipRectLayer.layer = null;
+    super.dispose();
   }
 
   @override

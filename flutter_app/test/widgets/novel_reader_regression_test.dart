@@ -14,6 +14,8 @@ import 'package:nowen_reader/data/api/comic_api.dart';
 import 'package:nowen_reader/data/providers/app_version_provider.dart';
 import 'package:nowen_reader/data/services/novel_reading_position.dart';
 import 'package:nowen_reader/data/services/reading_activity_tracker.dart';
+import 'package:nowen_reader/features/reader/novel_content.dart';
+import 'package:nowen_reader/features/reader/novel_html_content.dart';
 import 'package:nowen_reader/features/reader/novel_panels.dart';
 import 'package:nowen_reader/features/reader/novel_html_pages.dart';
 import 'package:nowen_reader/features/reader/novel_reader_screen.dart';
@@ -387,6 +389,12 @@ void main() {
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(400, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
+    NovelHtmlContent.debugPrepareHtmlAsync = (content, serverUrl) =>
+        Future<String>.delayed(
+          const Duration(milliseconds: 50),
+          () => prepareNovelHtml(content, serverUrl),
+        );
+    addTearDown(() => NovelHtmlContent.debugPrepareHtmlAsync = null);
     final html = List.generate(
         180, (i) => '<p>第$i段，${'长章节的分页必须保留完整的文字行，并正确恢复阅读位置。' * 8}</p>').join();
     expect(html.length, greaterThan(10000));

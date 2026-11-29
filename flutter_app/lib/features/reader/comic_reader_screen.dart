@@ -19,6 +19,36 @@ import '../../widgets/reader_settings_panel.dart';
 import 'novel_reader_screen.dart';
 import 'webtoon_view.dart';
 
+/// 计算双页模式分组列表：
+/// - `doubleCoverAlone == true` : `[0], [1, 2], [3, 4], ...`（封面单独一页，对齐日漫见开页）
+/// - `doubleCoverAlone == false`: `[0, 1], [2, 3], [4, 5], ...`（首页起两两配对，适合欧美漫）
+List<List<int>> computeDoublePageGroups(
+  int totalPages, {
+  required bool doubleCoverAlone,
+}) {
+  if (totalPages <= 0) return const [];
+  final List<List<int>> pageGroups = [];
+  if (doubleCoverAlone) {
+    pageGroups.add(const [0]);
+    for (int i = 1; i < totalPages; i += 2) {
+      if (i + 1 < totalPages) {
+        pageGroups.add([i, i + 1]);
+      } else {
+        pageGroups.add([i]);
+      }
+    }
+  } else {
+    for (int i = 0; i < totalPages; i += 2) {
+      if (i + 1 < totalPages) {
+        pageGroups.add([i, i + 1]);
+      } else {
+        pageGroups.add([i]);
+      }
+    }
+  }
+  return pageGroups;
+}
+
 /// 漫画阅读器
 class ComicReaderScreen extends ConsumerStatefulWidget {
   final String comicId;
@@ -38,9 +68,13 @@ class ComicReaderScreen extends ConsumerStatefulWidget {
 
 class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
   late PageController _pageController;
+  PageController? _doublePageController;
   final WebtoonController _scrollController = WebtoonController();
   int _currentPage = 0;
   int _totalPages = 0;
+  List<List<int>> _cachedPageGroups = const [];
+  int _cachedPageGroupsTotal = -1;
+  bool _cachedPageGroupsCoverAlone = true;
   bool _showOverlay = false;
   bool _loading = true;
   bool _openingNextChapter = false;
@@ -96,8 +130,141 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
     _activity.dispose();
     _warmup.dispose();
     _pageController.dispose();
+    _doublePageController?.dispose();
+    _doublePageController = null;
     _scrollController.dispose();
     super.dispose();
+  }
+
+  List<List<int>> _getDoublePageGroups() {
+    if (_cachedPageGroupsTotal == _totalPages &&
+        _cachedPageGroupsCoverAlone == _settings.doubleCoverAlone) {
+      return _cachedPageGroups;
+    }
+    final groups = computeDoublePageGroups(
+      _totalPages,
+      doubleCoverAlone: _settings.doubleCoverAlone,
+    );
+    _cachedPageGroups = groups;
+    _cachedPageGroupsTotal = _totalPages;
+    _cachedPageGroupsCoverAlone = _settings.doubleCoverAlone;
+    return groups;
+  }
+
+  int _groupIndexForPage(int page, List<List<int>> pageGroups) {
+    for (int g = 0; g < pageGroups.length; g++) {
+      if (pageGroups[g].contains(page)) {
+        return g;
+      }
+    }
+    return 0;
+  }
+
+  PageController _ensureDoublePageController(int currentGroupIndex) {
+    final existing = _doublePageController;
+    if (existing != null) {
+      if (existing.hasClients || existing.initialPage == currentGroupIndex) {
+        return existing;
+      }
+      existing.dispose();
+    }
+    final controller = PageController(initialPage: currentGroupIndex);
+    _doublePageController = controller;
+    return controller;
+  }
+
+  void _syncControllersAfterSettingsChange(
+    ReaderSettings prev,
+    ReaderSettings next,
+  ) {
+    if (next.mode != prev.mode) {
+      if (next.mode == ComicReadingMode.webtoon) {
+        if (_scrollController.page != _currentPage) {
+          _scrollController.jumpToPage(_currentPage);
+        }
+      } else {
+        if (!_pageController.hasClients &&
+            _pageController.initialPage != _currentPage) {
+          _pageController.dispose();
+          _pageController = PageController(initialPage: _currentPage);
+        }
+        if (next.mode == ComicReadingMode.doublePage) {
+          final existing = _doublePageController;
+          if (existing != null && !existing.hasClients) {
+            existing.dispose();
+            _doublePageController = null;
+          } else if (existing != null && existing.hasClients) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted ||
+                  _settings.mode != ComicReadingMode.doublePage ||
+                  _doublePageController == null ||
+                  !_doublePageController!.hasClients) {
+                return;
+              }
+              final groups = _getDoublePageGroups();
+              if (groups.isEmpty) return;
+              final targetGroup = _groupIndexForPage(_currentPage, groups);
+              if (_doublePageController!.page?.round() != targetGroup) {
+                _doublePageController!.jumpToPage(targetGroup);
+              }
+            });
+          }
+        }
+      }
+      return;
+    }
+
+    if (next.mode == ComicReadingMode.doublePage &&
+        next.doubleCoverAlone != prev.doubleCoverAlone) {
+      final existing = _doublePageController;
+      if (existing != null && !existing.hasClients) {
+        existing.dispose();
+        _doublePageController = null;
+      } else if (existing != null && existing.hasClients) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              _settings.mode != ComicReadingMode.doublePage ||
+              _doublePageController == null ||
+              !_doublePageController!.hasClients) {
+            return;
+          }
+          final groups = _getDoublePageGroups();
+          if (groups.isEmpty) return;
+          final targetGroup = _groupIndexForPage(_currentPage, groups);
+          if (_doublePageController!.page?.round() != targetGroup) {
+            _doublePageController!.jumpToPage(targetGroup);
+          }
+        });
+      }
+    }
+  }
+
+  void _jumpToPage(int page) {
+    if (_totalPages <= 0) return;
+    final target = page.clamp(0, _totalPages - 1);
+    if (_settings.mode == ComicReadingMode.webtoon) {
+      _scrollController.jumpToPage(target);
+      return;
+    }
+    if (_settings.mode == ComicReadingMode.doublePage &&
+        _doublePageController != null &&
+        _doublePageController!.hasClients) {
+      final groups = _getDoublePageGroups();
+      if (groups.isEmpty) return;
+      final groupIndex = _groupIndexForPage(target, groups);
+      final currentGroup = _doublePageController!.page?.round();
+      if (currentGroup != groupIndex) {
+        _doublePageController!.jumpToPage(groupIndex);
+      } else if (target != _currentPage) {
+        _onPageChanged(target);
+      }
+      return;
+    }
+    if (_pageController.hasClients) {
+      _pageController.jumpToPage(target);
+    } else if (target != _currentPage) {
+      _onPageChanged(target);
+    }
   }
 
   /// 拦截返回操作，尽量在退出前完成最后一次活动同步
@@ -161,10 +328,12 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
   Future<void> _loadSettings() async {
     final local = await ReaderSettings.load();
     if (mounted) {
+      final prev = _settings;
       setState(() {
         _globalSettings = local;
         _settings = local;
       });
+      _syncControllersAfterSettingsChange(prev, local);
     }
     if (_userId.isEmpty) return;
 
@@ -201,17 +370,14 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
       }
 
       if (mounted) {
-        final modeChanged = effective.mode != _settings.mode;
+        final prev = _settings;
         setState(() {
           _globalSettings = nextGlobal;
           _settings = effective;
           _hasComicOverride = hasOverride;
           _settingsScope = hasOverride ? 'comic' : 'global';
         });
-        if (modeChanged && effective.mode != ComicReadingMode.webtoon) {
-          _pageController.dispose();
-          _pageController = PageController(initialPage: _currentPage);
-        }
+        _syncControllersAfterSettingsChange(prev, effective);
       }
     } catch (_) {
       // 离线或服务端异常时保留本机设置。
@@ -315,12 +481,7 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
   }
 
   void _jumpToBookmarkedPage(int page) {
-    final target = page.clamp(0, (_totalPages - 1).clamp(0, 1 << 30));
-    if (_settings.mode == ComicReadingMode.webtoon) {
-      _scrollController.jumpToPage(target);
-    } else {
-      _pageController.jumpToPage(target);
-    }
+    _jumpToPage(page);
   }
 
   void _showBookmarksSheet() {
@@ -493,6 +654,10 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
       final interval =
           _settings.autoPageInterval > 0 ? _settings.autoPageInterval : 10;
       _autoPageTimer = Timer.periodic(Duration(seconds: interval), (_) {
+        if (!mounted) {
+          _autoPageTimer?.cancel();
+          return;
+        }
         if (_settings.mode == ComicReadingMode.webtoon) {
           if (_scrollController.hasClients &&
               _scrollController.position.extentAfter > 0) {
@@ -508,19 +673,29 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
           }
           return;
         }
-        if (_currentPage < _totalPages - 1) {
-          if (_settings.mode == ComicReadingMode.doublePage) {
-            // 双页模式 — 翻两页
-            _pageController.nextPage(
+        if (_settings.mode == ComicReadingMode.doublePage &&
+            _doublePageController != null &&
+            _doublePageController!.hasClients) {
+          final groups = _getDoublePageGroups();
+          final currentGroup = _doublePageController!.page?.round() ??
+              _groupIndexForPage(_currentPage, groups);
+          if (currentGroup < groups.length - 1) {
+            _doublePageController!.animateToPage(
+              currentGroup + 1,
               duration: const Duration(milliseconds: 300),
               curve: Curves.easeInOut,
             );
           } else {
-            _pageController.nextPage(
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeInOut,
-            );
+            _autoPageTimer?.cancel();
+            setState(() => _autoPage = false);
           }
+          return;
+        }
+        if (_currentPage < _totalPages - 1 && _pageController.hasClients) {
+          _pageController.nextPage(
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeInOut,
+          );
         } else {
           _autoPageTimer?.cancel();
           setState(() => _autoPage = false);
@@ -546,14 +721,6 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
     if (s.mode != prev.mode) {
       _autoPageTimer?.cancel();
       _autoPage = false;
-      if (s.mode == ComicReadingMode.webtoon) {
-        if (_scrollController.page != _currentPage) {
-          _scrollController.jumpToPage(_currentPage);
-        }
-      } else if (prev.mode == ComicReadingMode.webtoon) {
-        _pageController.dispose();
-        _pageController = PageController(initialPage: _currentPage);
-      }
     }
 
     final layoutChanged = s.mode != prev.mode ||
@@ -569,6 +736,7 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
         _settings = s;
         if (layoutChanged) _hasComicOverride = true;
       });
+      _syncControllersAfterSettingsChange(prev, s);
       if (layoutChanged) {
         _scheduleCloudPrefsSave(
           'comic:${widget.comicId}',
@@ -589,25 +757,18 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
         _globalSettings = s;
         _settings = s;
       });
+      _syncControllersAfterSettingsChange(prev, s);
       unawaited(s.save());
       _scheduleCloudPrefsSave('global_comic', s.toGlobalCloudJson());
     }
   }
 
   void _resetComicOverride() {
-    final prevMode = _settings.mode;
+    final prev = _settings;
     final target = _globalSettings;
-    if (target.mode != prevMode) {
+    if (target.mode != prev.mode) {
       _autoPageTimer?.cancel();
       _autoPage = false;
-      if (target.mode == ComicReadingMode.webtoon) {
-        if (_scrollController.page != _currentPage) {
-          _scrollController.jumpToPage(_currentPage);
-        }
-      } else if (prevMode == ComicReadingMode.webtoon) {
-        _pageController.dispose();
-        _pageController = PageController(initialPage: _currentPage);
-      }
     }
     _prefsSaveTimers['comic:${widget.comicId}']?.cancel();
     _prefsSaveTimers.remove('comic:${widget.comicId}');
@@ -616,6 +777,7 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
       _settingsScope = 'global';
       _settings = target;
     });
+    _syncControllersAfterSettingsChange(prev, target);
     if (_userId.isNotEmpty) {
       unawaited(
         _api
@@ -709,7 +871,13 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
 
   /// 单页翻页模式
   Widget _buildPageView(String serverUrl) {
+    if (!_pageController.hasClients &&
+        _pageController.initialPage != _currentPage) {
+      _pageController.dispose();
+      _pageController = PageController(initialPage: _currentPage);
+    }
     return PageView.builder(
+      key: const ValueKey('comic-single-page-view'),
       controller: _pageController,
       itemCount: _totalPages,
       onPageChanged: _onPageChanged,
@@ -757,43 +925,12 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
       return _buildPageView(serverUrl);
     }
 
-    // 构建双页列表
-    //  - doubleCoverAlone=true : [0], [1,2], [3,4], ...   （封面单页，日漫见开页对齐）
-    //  - doubleCoverAlone=false: [0,1], [2,3], [4,5], ... （首页起两两配对，欧美漫合适）
-    final List<List<int>> pageGroups = [];
-    if (_settings.doubleCoverAlone) {
-      if (_totalPages > 0) {
-        pageGroups.add([0]); // 封面单独一页
-      }
-      for (int i = 1; i < _totalPages; i += 2) {
-        if (i + 1 < _totalPages) {
-          pageGroups.add([i, i + 1]);
-        } else {
-          pageGroups.add([i]);
-        }
-      }
-    } else {
-      for (int i = 0; i < _totalPages; i += 2) {
-        if (i + 1 < _totalPages) {
-          pageGroups.add([i, i + 1]);
-        } else {
-          pageGroups.add([i]);
-        }
-      }
-    }
-
-    // 找到当前页对应的 group index
-    int currentGroupIndex = 0;
-    for (int g = 0; g < pageGroups.length; g++) {
-      if (pageGroups[g].contains(_currentPage)) {
-        currentGroupIndex = g;
-        break;
-      }
-    }
-
-    final doublePageController = PageController(initialPage: currentGroupIndex);
+    final pageGroups = _getDoublePageGroups();
+    final currentGroupIndex = _groupIndexForPage(_currentPage, pageGroups);
+    final doublePageController = _ensureDoublePageController(currentGroupIndex);
 
     return PageView.builder(
+      key: const ValueKey('comic-double-page-view'),
       controller: doublePageController,
       itemCount: pageGroups.length,
       reverse: _settings.direction == ReadingDirection.rtl,
@@ -994,12 +1131,7 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
                     min: 0,
                     max: (_totalPages - 1).toDouble().clamp(0, double.infinity),
                     onChanged: (v) {
-                      final page = v.toInt();
-                      if (_settings.mode == ComicReadingMode.webtoon) {
-                        _scrollController.jumpToPage(page);
-                      } else {
-                        _pageController.jumpToPage(page);
-                      }
+                      _jumpToPage(v.toInt());
                     },
                   ),
                 ),
