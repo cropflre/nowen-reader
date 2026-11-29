@@ -15,26 +15,27 @@ import (
 // files open on Windows and clears metadata derived from the content file.
 func InvalidateContentFileCaches(comicID, absolutePath string) {
 	if absolutePath != "" {
+		var toClose []archive.Reader
 		readerPoolMu.Lock()
 		for cachedPath, cached := range readerPool {
 			if sameContentFilePath(cachedPath, absolutePath) {
-				cached.reader.Close()
+				if r := retireCachedReaderLocked(cached); r != nil {
+					toClose = append(toClose, r)
+				}
 				delete(readerPool, cachedPath)
 			}
 		}
 		readerPoolMu.Unlock()
+		for _, r := range toClose {
+			r.Close()
+		}
 
 		archive.ClearPdfPageCountCache(absolutePath)
 	}
 
 	if comicID != "" {
-		prefix := comicID + ":"
 		pageListCacheMu.Lock()
-		for cacheKey := range pageListCache {
-			if cacheKey == comicID || strings.HasPrefix(cacheKey, prefix) {
-				delete(pageListCache, cacheKey)
-			}
-		}
+		delete(pageListCache, comicID)
 		pageListCacheMu.Unlock()
 	}
 }

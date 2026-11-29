@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/md5"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -166,10 +167,82 @@ func DetectType(fp string) ArchiveType {
 	}
 }
 
+type epubZipCacheEntry struct {
+	size        int64
+	modTimeNano int64
+	isEpub      bool
+	seq         uint64
+}
+
+var (
+	epubZipCacheMu  sync.RWMutex
+	epubZipCache    = make(map[string]epubZipCacheEntry)
+	epubZipCacheMax = 2048
+	epubZipCacheSeq uint64
+	epubZipInspect  = inspectEpubZip
+)
+
+func clearEpubZipCache() {
+	epubZipCacheMu.Lock()
+	epubZipCache = make(map[string]epubZipCacheEntry)
+	epubZipCacheSeq = 0
+	epubZipCacheMu.Unlock()
+}
+
 func isEpubZip(fp string) bool {
+	key := filepath.Clean(fp)
+	info, err := os.Stat(key)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	size := info.Size()
+	modTimeNano := info.ModTime().UnixNano()
+
+	epubZipCacheMu.RLock()
+	if cached, ok := epubZipCache[key]; ok && cached.size == size && cached.modTimeNano == modTimeNano {
+		epubZipCacheMu.RUnlock()
+		return cached.isEpub
+	}
+	epubZipCacheMu.RUnlock()
+
+	isEpub, cacheable := epubZipInspect(key)
+	if cacheable {
+		epubZipCacheMu.Lock()
+		if _, exists := epubZipCache[key]; !exists && epubZipCacheMax > 0 {
+			for len(epubZipCache) >= epubZipCacheMax {
+				var oldestKey string
+				var oldestSeq uint64
+				first := true
+				for k, v := range epubZipCache {
+					if first || v.seq < oldestSeq {
+						oldestKey = k
+						oldestSeq = v.seq
+						first = false
+					}
+				}
+				if oldestKey == "" {
+					break
+				}
+				delete(epubZipCache, oldestKey)
+			}
+		}
+		epubZipCacheSeq++
+		epubZipCache[key] = epubZipCacheEntry{
+			size:        size,
+			modTimeNano: modTimeNano,
+			isEpub:      isEpub,
+			seq:         epubZipCacheSeq,
+		}
+		epubZipCacheMu.Unlock()
+	}
+
+	return isEpub
+}
+
+func inspectEpubZip(fp string) (bool, bool) {
 	rc, err := zip.OpenReader(fp)
 	if err != nil {
-		return false
+		return false, errors.Is(err, zip.ErrFormat) || errors.Is(err, zip.ErrAlgorithm) || errors.Is(err, zip.ErrChecksum)
 	}
 	defer rc.Close()
 
@@ -184,7 +257,7 @@ func isEpubZip(fp string) bool {
 			data, err := io.ReadAll(io.LimitReader(r, 128))
 			r.Close()
 			if err == nil && strings.TrimSpace(string(data)) == "application/epub+zip" {
-				return true
+				return true, true
 			}
 			continue
 		}
@@ -192,7 +265,7 @@ func isEpubZip(fp string) bool {
 			hasContainer = true
 		}
 	}
-	return hasContainer
+	return hasContainer, true
 }
 
 // IsNovelType returns true if the archive type is a novel/text format.

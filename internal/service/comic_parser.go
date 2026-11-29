@@ -22,13 +22,17 @@ type cachedReader struct {
 	reader    archive.Reader
 	lastUsed  time.Time
 	signature string
+	refs      int
+	evicted   bool
+	closed    bool
 }
 
 var (
-	readerPool    = make(map[string]*cachedReader)
-	readerPoolMu  sync.Mutex
-	readerPoolTTL = 5 * time.Minute // Increased from 60s: TXT/EPUB readers are expensive to create
-	readerPoolMax = 8               // Increased from 5: allow more concurrent readers
+	readerPool              = make(map[string]*cachedReader)
+	readerPoolMu            sync.Mutex
+	readerPoolTTL           = 5 * time.Minute // Increased from 60s: TXT/EPUB readers are expensive to create
+	readerPoolMax           = 8               // Increased from 5: allow more concurrent readers
+	openPooledArchiveReader = archive.NewReader
 )
 
 func init() {
@@ -42,61 +46,121 @@ func init() {
 	}()
 }
 
-func cleanExpiredReaders() {
-	readerPoolMu.Lock()
-	defer readerPoolMu.Unlock()
+// retireCachedReaderLocked marks a pooled reader as evicted and returns the
+// underlying archive.Reader to close immediately if no callers hold a reference.
+// Caller MUST hold readerPoolMu and call Close() on any returned reader after unlocking.
+func retireCachedReaderLocked(cached *cachedReader) archive.Reader {
+	if cached == nil {
+		return nil
+	}
+	cached.evicted = true
+	if cached.refs == 0 && !cached.closed {
+		cached.closed = true
+		return cached.reader
+	}
+	return nil
+}
 
-	now := time.Now()
-	for fp, cached := range readerPool {
-		if now.Sub(cached.lastUsed) > readerPoolTTL {
-			cached.reader.Close()
-			delete(readerPool, fp)
-		}
+func makeReaderRelease(cached *cachedReader) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			var toClose archive.Reader
+			readerPoolMu.Lock()
+			if cached.refs > 0 {
+				cached.refs--
+			}
+			if cached.evicted && cached.refs == 0 && !cached.closed {
+				cached.closed = true
+				toClose = cached.reader
+			}
+			readerPoolMu.Unlock()
+			if toClose != nil {
+				toClose.Close()
+			}
+		})
 	}
 }
 
-// getPooledReader returns a cached or new archive reader.
-// Caller must NOT call Close() on the returned reader.
-func getPooledReader(fp string) (archive.Reader, error) {
-	info, err := os.Stat(fp)
-	if err != nil {
-		return nil, err
-	}
-	signature := fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
-	// Fast path: check if reader is already cached
+func cleanExpiredReaders() {
+	var toClose []archive.Reader
+
 	readerPoolMu.Lock()
-	if cached, ok := readerPool[fp]; ok && cached.signature == signature {
-		cached.lastUsed = time.Now()
-		readerPoolMu.Unlock()
-		return cached.reader, nil
-	}
-	if stale := readerPool[fp]; stale != nil {
-		stale.reader.Close()
-		delete(readerPool, fp)
+	now := time.Now()
+	for fp, cached := range readerPool {
+		if cached.refs == 0 && now.Sub(cached.lastUsed) > readerPoolTTL {
+			if r := retireCachedReaderLocked(cached); r != nil {
+				toClose = append(toClose, r)
+			}
+			delete(readerPool, fp)
+		}
 	}
 	readerPoolMu.Unlock()
 
+	for _, r := range toClose {
+		r.Close()
+	}
+}
+
+// acquirePooledReader returns a cached or new archive reader along with an
+// idempotent release callback. Callers MUST invoke release() (typically via
+// defer release()) and must NOT call Close() directly on the returned reader.
+func acquirePooledReader(fp string) (archive.Reader, func(), error) {
+	info, err := os.Stat(fp)
+	if err != nil {
+		return nil, nil, err
+	}
+	signature := fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+
+	// Fast path: check if reader is already cached
+	var staleToClose archive.Reader
+	readerPoolMu.Lock()
+	if cached, ok := readerPool[fp]; ok && cached.signature == signature {
+		cached.lastUsed = time.Now()
+		cached.refs++
+		readerPoolMu.Unlock()
+		return cached.reader, makeReaderRelease(cached), nil
+	}
+	if stale := readerPool[fp]; stale != nil {
+		staleToClose = retireCachedReaderLocked(stale)
+		delete(readerPool, fp)
+	}
+	readerPoolMu.Unlock()
+	if staleToClose != nil {
+		staleToClose.Close()
+	}
+
 	// Slow path: create reader WITHOUT holding the lock
 	// (archive.NewReader can be very slow for large TXT/EPUB files)
-	reader, err := archive.NewReader(fp)
+	reader, err := openPooledArchiveReader(fp)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Re-acquire lock to store in pool
+	var toClose []archive.Reader
 	readerPoolMu.Lock()
-	defer readerPoolMu.Unlock()
 
 	// Double-check: another goroutine may have created the same reader
 	if cached, ok := readerPool[fp]; ok && cached.signature == signature {
+		cached.lastUsed = time.Now()
+		cached.refs++
+		readerPoolMu.Unlock()
 		// Someone else created it; close ours and use theirs
 		reader.Close()
-		cached.lastUsed = time.Now()
-		return cached.reader, nil
+		return cached.reader, makeReaderRelease(cached), nil
+	}
+
+	// Retire any entry replaced for the same fp while we were opening
+	if existing, ok := readerPool[fp]; ok {
+		if r := retireCachedReaderLocked(existing); r != nil {
+			toClose = append(toClose, r)
+		}
+		delete(readerPool, fp)
 	}
 
 	// Evict LRU if pool is full
-	if len(readerPool) >= readerPoolMax {
+	for readerPoolMax > 0 && len(readerPool) >= readerPoolMax {
 		var oldestKey string
 		var oldestTime time.Time
 		for k, v := range readerPool {
@@ -105,25 +169,48 @@ func getPooledReader(fp string) (archive.Reader, error) {
 				oldestTime = v.lastUsed
 			}
 		}
-		if oldestKey != "" {
-			readerPool[oldestKey].reader.Close()
-			delete(readerPool, oldestKey)
+		if oldestKey == "" {
+			break
 		}
+		if r := retireCachedReaderLocked(readerPool[oldestKey]); r != nil {
+			toClose = append(toClose, r)
+		}
+		delete(readerPool, oldestKey)
 	}
 
-	readerPool[fp] = &cachedReader{reader: reader, lastUsed: time.Now(), signature: signature}
-	return reader, nil
+	entry := &cachedReader{
+		reader:    reader,
+		lastUsed:  time.Now(),
+		signature: signature,
+		refs:      1,
+	}
+	readerPool[fp] = entry
+	readerPoolMu.Unlock()
+
+	for _, r := range toClose {
+		r.Close()
+	}
+
+	return reader, makeReaderRelease(entry), nil
 }
 
-// InvalidateReaderPool closes and clears all cached readers.
+// InvalidateReaderPool marks all cached readers evicted and closes those not in use.
+// Readers still referenced by active callers are closed when their last release() runs.
 func InvalidateReaderPool() {
-	readerPoolMu.Lock()
-	defer readerPoolMu.Unlock()
+	var toClose []archive.Reader
 
+	readerPoolMu.Lock()
 	for _, cached := range readerPool {
-		cached.reader.Close()
+		if r := retireCachedReaderLocked(cached); r != nil {
+			toClose = append(toClose, r)
+		}
 	}
 	readerPool = make(map[string]*cachedReader)
+	readerPoolMu.Unlock()
+
+	for _, r := range toClose {
+		r.Close()
+	}
 }
 
 // ============================================================
@@ -136,6 +223,8 @@ type pageListCacheEntry struct {
 	chapterInfos  []ChapterInfo
 	isPdf         bool
 	isNovel       bool
+	fileSize      int64
+	modTimeNano   int64
 	ts            time.Time
 }
 
@@ -143,6 +232,7 @@ var (
 	pageListCache    = make(map[string]*pageListCacheEntry)
 	pageListCacheMu  sync.RWMutex
 	pageListCacheTTL = 5 * time.Minute
+	pageListCacheMax = 512
 )
 
 func invalidatePageListCache() {
@@ -228,13 +318,18 @@ func GetComicPagesEx(comicID string) (*PagesResult, error) {
 		}
 	}
 
-	// Check cache for entries — 使用文件大小和修改时间作为缓存键，避免阅读进度更新导致缓存失效
-	cacheKey := comicID
-	if stat, statErr := os.Stat(fp); statErr == nil {
-		cacheKey = fmt.Sprintf("%s:%d:%d", comicID, stat.Size(), stat.ModTime().UnixNano())
+	// Check cache for entries — key by comicID and validate against file size + modTime
+	var fileSize, modTimeNano int64
+	stat, statErr := os.Stat(fp)
+	if statErr == nil {
+		fileSize = stat.Size()
+		modTimeNano = stat.ModTime().UnixNano()
 	}
 	pageListCacheMu.RLock()
-	if cached, ok := pageListCache[cacheKey]; ok && time.Since(cached.ts) < pageListCacheTTL && cached.isNovel == isNovel {
+	if cached, ok := pageListCache[comicID]; ok &&
+		time.Since(cached.ts) < pageListCacheTTL &&
+		cached.isNovel == isNovel &&
+		statErr == nil && cached.fileSize == fileSize && cached.modTimeNano == modTimeNano {
 		pageListCacheMu.RUnlock()
 		result := &PagesResult{Entries: cached.entries, IsNovel: isNovel, IsPdf: cached.isPdf}
 		if isNovel {
@@ -263,10 +358,11 @@ func GetComicPagesEx(comicID string) (*PagesResult, error) {
 		isPdf = true
 
 	case isNovel:
-		reader, err := getPooledReader(fp)
+		reader, release, err := acquirePooledReader(fp)
 		if err != nil {
 			return nil, err
 		}
+		defer release()
 		// Set comic ID for EPUB image URL rewriting
 		if archiveType == archive.TypeEpub || archiveType == archive.TypeMobi || archiveType == archive.TypeAzw3 {
 			archive.SetEpubComicID(reader, comicID)
@@ -281,10 +377,11 @@ func GetComicPagesEx(comicID string) (*PagesResult, error) {
 		chapterInfos = getChapterInfos(reader, archiveType, chapterTitles)
 
 	default:
-		reader, err := getPooledReader(fp)
+		reader, release, err := acquirePooledReader(fp)
 		if err != nil {
 			return nil, err
 		}
+		defer release()
 		// E-book archives in comic mode: treat embedded images as pages
 		// (epub/mobi/azw3 readers return chapter entries, not image files)
 		if archive.IsEbookType(archiveType) && !isNovel {
@@ -299,17 +396,38 @@ func GetComicPagesEx(comicID string) (*PagesResult, error) {
 		}
 	}
 
-	// Update cache — 使用包含 updatedAt 的 key
-	pageListCacheMu.Lock()
-	pageListCache[cacheKey] = &pageListCacheEntry{
-		entries:       entries,
-		chapterTitles: chapterTitles,
-		chapterInfos:  chapterInfos,
-		isPdf:         isPdf,
-		isNovel:       isNovel,
-		ts:            time.Now(),
+	// Update bounded cache keyed by comicID (evict oldest ts on overflow)
+	if statErr == nil {
+		now := time.Now()
+		pageListCacheMu.Lock()
+		if _, exists := pageListCache[comicID]; !exists && pageListCacheMax > 0 {
+			for len(pageListCache) >= pageListCacheMax {
+				var oldestKey string
+				var oldestTS time.Time
+				for k, v := range pageListCache {
+					if oldestKey == "" || v.ts.Before(oldestTS) {
+						oldestKey = k
+						oldestTS = v.ts
+					}
+				}
+				if oldestKey == "" {
+					break
+				}
+				delete(pageListCache, oldestKey)
+			}
+		}
+		pageListCache[comicID] = &pageListCacheEntry{
+			entries:       entries,
+			chapterTitles: chapterTitles,
+			chapterInfos:  chapterInfos,
+			isPdf:         isPdf,
+			isNovel:       isNovel,
+			fileSize:      fileSize,
+			modTimeNano:   modTimeNano,
+			ts:            now,
+		}
+		pageListCacheMu.Unlock()
 	}
-	pageListCacheMu.Unlock()
 
 	// Invalidate disk cache if page order changed (e.g. zip→spine order fix)
 	invalidatePageImageCacheIfNeeded(comicID, entries)
@@ -397,10 +515,11 @@ func GetChapterContent(comicID string, chapterIndex int) (*ChapterContent, error
 		return nil, fmt.Errorf("not a novel format: %s", fp)
 	}
 
-	reader, err := getPooledReader(fp)
+	reader, release, err := acquirePooledReader(fp)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 
 	// Set comic ID on EPUB reader for image URL rewriting
 	if archiveType == archive.TypeEpub || archiveType == archive.TypeMobi || archiveType == archive.TypeAzw3 {
@@ -426,25 +545,17 @@ func GetChapterContent(comicID string, chapterIndex int) (*ChapterContent, error
 	}
 
 	// Get chapter title — prefer cache to avoid re-computing
-	// 使用与 GetComicPagesEx 一致的 cacheKey 格式（含 updatedAt）
+	stat, statErr := os.Stat(fp)
 	title := ""
-	func() {
-		pageListCacheMu.RLock()
-		defer pageListCacheMu.RUnlock()
-		// 尝试用 updatedAt 增强的 key 查找
-		if comic, dbErr := store.GetComicByID(comicID); dbErr == nil && comic != nil && comic.UpdatedAt != "" {
-			key := comicID + ":" + comic.UpdatedAt
-			if cached, ok := pageListCache[key]; ok && cached.chapterTitles != nil && chapterIndex < len(cached.chapterTitles) {
-				title = cached.chapterTitles[chapterIndex]
-			}
-		}
-		// 兼容旧 key（纯 comicID）
-		if title == "" {
-			if cached, ok := pageListCache[comicID]; ok && cached.chapterTitles != nil && chapterIndex < len(cached.chapterTitles) {
-				title = cached.chapterTitles[chapterIndex]
-			}
-		}
-	}()
+	pageListCacheMu.RLock()
+	if cached, ok := pageListCache[comicID]; ok &&
+		time.Since(cached.ts) < pageListCacheTTL &&
+		cached.chapterTitles != nil &&
+		chapterIndex < len(cached.chapterTitles) &&
+		statErr == nil && cached.fileSize == stat.Size() && cached.modTimeNano == stat.ModTime().UnixNano() {
+		title = cached.chapterTitles[chapterIndex]
+	}
+	pageListCacheMu.RUnlock()
 	if title == "" {
 		titles := getChapterTitles(reader, archiveType)
 		if titles != nil && chapterIndex < len(titles) {
@@ -486,10 +597,11 @@ func GetEpubResource(comicID string, resourcePath string) (*EpubResource, error)
 		return nil, fmt.Errorf("not an EPUB file: %s", fp)
 	}
 
-	reader, err := getPooledReader(fp)
+	reader, release, err := acquirePooledReader(fp)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 
 	data, mimeType, err := archive.GetEpubResourceData(reader, resourcePath)
 	if err != nil {

@@ -251,6 +251,23 @@ func (h *ImageHandler) GetPageImage(c *gin.Context) {
 // GET /api/comics/:id/thumbnail — Get thumbnail
 // ============================================================
 
+func thumbnailETagFromStat(stat os.FileInfo) string {
+	return fmt.Sprintf(`"%s-%s"`,
+		strconv.FormatInt(stat.ModTime().UnixMilli(), 36),
+		strconv.FormatInt(stat.Size(), 36),
+	)
+}
+
+func setThumbnailCacheHeaders(c *gin.Context, etag string) {
+	cacheControl := "public, max-age=300, must-revalidate"
+	if c.GetBool(contextKeyPrivateImageCache) {
+		cacheControl = "private, max-age=300, must-revalidate"
+		c.Header("Vary", "Authorization, Cookie")
+	}
+	c.Header("Cache-Control", cacheControl)
+	c.Header("ETag", etag)
+}
+
 func (h *ImageHandler) GetThumbnail(c *gin.Context) {
 	id := c.Param("id")
 
@@ -273,6 +290,19 @@ func (h *ImageHandler) GetThumbnail(c *gin.Context) {
 	if err := checkComicAccess(c, id); err != nil {
 		return
 	}
+
+	cachePath := filepath.Join(config.GetThumbnailsDir(), archive.ThumbnailCacheName(id))
+	if ifNoneMatch := c.GetHeader("If-None-Match"); ifNoneMatch != "" && comic.CoverAspectRatio > 0 {
+		if stat, statErr := os.Stat(cachePath); statErr == nil && !stat.IsDir() && stat.Size() > 0 {
+			etag := thumbnailETagFromStat(stat)
+			if ifNoneMatch == etag {
+				setThumbnailCacheHeaders(c, etag)
+				c.Status(http.StatusNotModified)
+				return
+			}
+		}
+	}
+
 	thumbnail, mimeType, aspectRatio, err := service.GetComicThumbnail(id)
 	if err != nil || thumbnail == nil {
 		log.Printf("[thumbnail] Failed for %s (%s): %v", id, comic.Filename, err)
@@ -288,31 +318,20 @@ func (h *ImageHandler) GetThumbnail(c *gin.Context) {
 	}
 
 	// Generate ETag based on thumbnail file mtime + size
-	cachePath := filepath.Join(config.GetThumbnailsDir(), archive.ThumbnailCacheName(id))
 	etag := fmt.Sprintf(`"%d"`, len(thumbnail))
-	if stat, err := os.Stat(cachePath); err == nil {
-		etag = fmt.Sprintf(`"%s-%s"`,
-			strconv.FormatInt(stat.ModTime().UnixMilli(), 36),
-			strconv.FormatInt(stat.Size(), 36),
-		)
+	if stat, err := os.Stat(cachePath); err == nil && !stat.IsDir() {
+		etag = thumbnailETagFromStat(stat)
 	}
-	cacheControl := "public, max-age=300, must-revalidate"
-	if c.GetBool(contextKeyPrivateImageCache) {
-		cacheControl = "private, max-age=300, must-revalidate"
-		c.Header("Vary", "Authorization, Cookie")
-	}
-	c.Header("Cache-Control", cacheControl)
+	setThumbnailCacheHeaders(c, etag)
 
 	// Check If-None-Match for 304
 	if c.GetHeader("If-None-Match") == etag {
-		c.Header("ETag", etag)
 		c.Status(http.StatusNotModified)
 		return
 	}
 
 	c.Header("Content-Type", mimeType)
 	c.Header("Content-Length", strconv.Itoa(len(thumbnail)))
-	c.Header("ETag", etag)
 	c.Data(http.StatusOK, mimeType, thumbnail)
 }
 

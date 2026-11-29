@@ -113,10 +113,11 @@ func warmReaderPages(comicID string, requested []int) {
 	}
 	pageExtractSlots <- struct{}{}
 	defer func() { <-pageExtractSlots }()
-	reader, err := getPooledReader(fp)
+	reader, release, err := acquirePooledReader(fp)
 	if err != nil {
 		return
 	}
+	defer release()
 	calls := make(map[int]*pageFileCall)
 	names := make(map[string]int)
 	for _, page := range missing {

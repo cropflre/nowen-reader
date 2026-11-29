@@ -75,10 +75,11 @@ func extractReaderPage(comicID, fp, dir string, page int) (*PageFile, error) {
 		}
 		data, ext, err = archive.RenderPdfPage(fp, page, dpi)
 	} else {
-		reader, openErr := getPooledReader(fp)
+		reader, release, openErr := acquirePooledReader(fp)
 		if openErr != nil {
 			return nil, openErr
 		}
+		defer release()
 		var mime string
 		switch kind {
 		case archive.TypeMobi, archive.TypeAzw3:

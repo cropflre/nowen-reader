@@ -86,10 +86,12 @@ func SearchNovelContent(ctx context.Context, comicID, query string, limit int) (
 		}
 	}
 	if reader == nil {
-		reader, err = getPooledReader(fp)
+		var release func()
+		reader, release, err = acquirePooledReader(fp)
 		if err != nil {
 			return nil, err
 		}
+		defer release()
 	}
 
 	var entries []string
