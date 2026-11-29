@@ -30,8 +30,11 @@ func InitDB(dbPath string) error {
 
 	var err error
 	// modernc.org/sqlite connection-local PRAGMAs must live in the DSN so every
-	// pooled connection gets identical foreign-key and busy-timeout behavior.
-	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=busy_timeout(30000)&_time_format=sqlite", dbPath)
+	// pooled connection gets identical settings.
+	dsn := fmt.Sprintf(
+		"file:%s?_pragma=foreign_keys(1)&_pragma=busy_timeout(30000)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-32000)&_pragma=mmap_size(268435456)&_pragma=temp_store(MEMORY)&_time_format=sqlite",
+		dbPath,
+	)
 	db, err = sql.Open("sqlite", dsn)
 	if err != nil {
 		return fmt.Errorf("failed to open database: %w", err)
@@ -48,20 +51,10 @@ func InitDB(dbPath string) error {
 		return fmt.Errorf("failed to ping database: %w", err)
 	}
 
-	// Apply database-wide/performance PRAGMAs to the initial connection as well.
-	pragmas := []string{
-		"PRAGMA journal_mode = WAL",
-		"PRAGMA busy_timeout = 30000",
-		"PRAGMA synchronous = NORMAL",
-		"PRAGMA mmap_size = 268435456", // 256MB
-		"PRAGMA cache_size = -64000",   // 64MB
-		"PRAGMA temp_store = MEMORY",
-		"PRAGMA foreign_keys = ON",
-	}
-	for _, pragma := range pragmas {
-		if _, err := db.Exec(pragma); err != nil {
-			log.Printf("[DB] Warning: failed to set %s: %v", pragma, err)
-		}
+	// Apply database-wide WAL journal mode once; connection-local PRAGMAs are
+	// configured via the DSN above so all pooled connections inherit them.
+	if _, err := db.Exec("PRAGMA journal_mode = WAL"); err != nil {
+		log.Printf("[DB] Warning: failed to set PRAGMA journal_mode = WAL: %v", err)
 	}
 	log.Println("[DB] SQLite 内存加速引擎已启动 🚀")
 
@@ -84,15 +77,17 @@ func InitDB(dbPath string) error {
 
 // autoRepairIndexes 检查数据库索引完整性，发现损坏时自动执行 REINDEX 修复。
 func autoRepairIndexes() error {
-	rows, err := db.Query("PRAGMA integrity_check(1)")
+	rows, err := db.Query("PRAGMA quick_check(1)")
 	if err != nil {
-		return fmt.Errorf("integrity_check failed: %w", err)
+		return fmt.Errorf("quick_check failed: %w", err)
 	}
 	defer rows.Close()
 
 	var result string
 	if rows.Next() {
-		rows.Scan(&result)
+		if err := rows.Scan(&result); err != nil {
+			return fmt.Errorf("quick_check scan failed: %w", err)
+		}
 	}
 
 	if result == "ok" {

@@ -94,6 +94,115 @@ func TestComicUpdateTriggerNarrowedToIndexedColumns(t *testing.T) {
 	}
 }
 
+func TestEnsureFTSIndexReady(t *testing.T) {
+	t.Run("skips rebuild when empty and in sync", func(t *testing.T) {
+		setupTestDB(t)
+
+		before := GetDBWriteCoordinatorStats().Executed
+		if err := EnsureFTSIndexReady(); err != nil {
+			t.Fatalf("EnsureFTSIndexReady() on empty DB failed: %v", err)
+		}
+		if after := GetDBWriteCoordinatorStats().Executed; after != before {
+			t.Fatalf("expected no serialized rebuild on empty DB, executed went %d -> %d", before, after)
+		}
+	})
+
+	t.Run("skips rebuild when non-empty and counts match", func(t *testing.T) {
+		setupTestDB(t)
+
+		for _, item := range []struct{ id, filename, title string }{
+			{"fts-1", "a.cbz", "Dragon Ball"},
+			{"fts-2", "b.cbz", "One Piece"},
+		} {
+			if _, err := DB().Exec(`
+				INSERT INTO "Comic" ("id", "filename", "title", "type", "libraryId", "relativePath")
+				VALUES (?, ?, ?, 'comic', 'default', ?)
+			`, item.id, item.filename, item.title, item.filename); err != nil {
+				t.Fatalf("insert comic %s: %v", item.id, err)
+			}
+		}
+
+		before := GetDBWriteCoordinatorStats().Executed
+		if err := EnsureFTSIndexReady(); err != nil {
+			t.Fatalf("EnsureFTSIndexReady() on synced DB failed: %v", err)
+		}
+		if after := GetDBWriteCoordinatorStats().Executed; after != before {
+			t.Fatalf("expected rebuild skip when FTS count matches Comic count, executed went %d -> %d", before, after)
+		}
+	})
+
+	t.Run("rebuilds via serialized writer when FTS index is out of sync", func(t *testing.T) {
+		setupTestDB(t)
+
+		for _, item := range []struct{ id, filename, title string }{
+			{"fts-m1", "m1.cbz", "Berserk Vol 1"},
+			{"fts-m2", "m2.cbz", "Vagabond Vol 1"},
+		} {
+			if _, err := DB().Exec(`
+				INSERT INTO "Comic" ("id", "filename", "title", "type", "libraryId", "relativePath")
+				VALUES (?, ?, ?, 'comic', 'default', ?)
+			`, item.id, item.filename, item.title, item.filename); err != nil {
+				t.Fatalf("insert comic %s: %v", item.id, err)
+			}
+		}
+
+		// Simulate an empty/desynced FTS index while Comic still has 2 rows.
+		if _, err := DB().Exec(`DROP TABLE "ComicFTS"`); err != nil {
+			t.Fatalf("drop ComicFTS: %v", err)
+		}
+		if _, err := DB().Exec(`CREATE VIRTUAL TABLE "ComicFTS" USING fts5(title, author, filename, description, seriesName, genre, content="Comic", content_rowid="rowid", tokenize='trigram')`); err != nil {
+			t.Fatalf("recreate empty ComicFTS: %v", err)
+		}
+
+		var docCount int
+		if err := DB().QueryRow(`SELECT COUNT(*) FROM "ComicFTS_docsize"`).Scan(&docCount); err != nil {
+			t.Fatalf("count ComicFTS_docsize before repair: %v", err)
+		}
+		if docCount != 0 {
+			t.Fatalf("expected 0 indexed FTS docs before EnsureFTSIndexReady, got %d", docCount)
+		}
+
+		before := GetDBWriteCoordinatorStats().Executed
+		if err := EnsureFTSIndexReady(); err != nil {
+			t.Fatalf("EnsureFTSIndexReady() on mismatched DB failed: %v", err)
+		}
+		if after := GetDBWriteCoordinatorStats().Executed; after != before+1 {
+			t.Fatalf("expected 1 serialized rebuild on mismatch, executed went %d -> %d", before, after)
+		}
+
+		if err := DB().QueryRow(`SELECT COUNT(*) FROM "ComicFTS_docsize"`).Scan(&docCount); err != nil {
+			t.Fatalf("count ComicFTS_docsize after repair: %v", err)
+		}
+		if docCount != 2 {
+			t.Fatalf("expected 2 indexed FTS docs after EnsureFTSIndexReady, got %d", docCount)
+		}
+
+		res, err := GetAllComics(ComicListOptions{Page: 1, PageSize: 10, Search: "Berserk"})
+		if err != nil {
+			t.Fatalf("search after EnsureFTSIndexReady: %v", err)
+		}
+		if len(res.Comics) != 1 || res.Comics[0].ID != "fts-m1" {
+			t.Fatalf("expected FTS search to find fts-m1 after rebuild, got %+v", res.Comics)
+		}
+	})
+
+	t.Run("returns nil when ComicFTS table does not exist", func(t *testing.T) {
+		setupTestDB(t)
+
+		if _, err := DB().Exec(`DROP TABLE "ComicFTS"`); err != nil {
+			t.Fatalf("drop ComicFTS: %v", err)
+		}
+
+		before := GetDBWriteCoordinatorStats().Executed
+		if err := EnsureFTSIndexReady(); err != nil {
+			t.Fatalf("EnsureFTSIndexReady() without ComicFTS table failed: %v", err)
+		}
+		if after := GetDBWriteCoordinatorStats().Executed; after != before {
+			t.Fatalf("expected no rebuild when ComicFTS table is absent, executed went %d -> %d", before, after)
+		}
+	})
+}
+
 func containsAll(haystack string, needles []string) bool {
 	for _, n := range needles {
 		found := false

@@ -634,6 +634,45 @@ func initializeDefaultLibraryPaths() error {
 	return nil
 }
 
+// EnsureFTSIndexReady checks whether the ComicFTS index is already populated
+// and matches the Comic table row count. If counts match, it skips the full
+// rebuild; otherwise it runs RebuildFTSIndex inside the serialized DB write
+// coordinator so it does not collide with StartBackgroundSync.
+func EnsureFTSIndexReady() error {
+	var name string
+	err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='ComicFTS'`).Scan(&name)
+	if err == sql.ErrNoRows {
+		return nil // FTS 表不存在，跳过
+	}
+	if err != nil {
+		return fmt.Errorf("check ComicFTS existence: %w", err)
+	}
+
+	var comicCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM "Comic"`).Scan(&comicCount); err != nil {
+		return fmt.Errorf("count Comic rows for FTS check: %w", err)
+	}
+
+	// ComicFTS is an external-content FTS5 table (content="Comic"), so
+	// SELECT COUNT(*) FROM "ComicFTS" delegates to "Comic" and would mask
+	// an empty/stale index. Querying the FTS5 shadow table ComicFTS_docsize
+	// returns the actual number of indexed documents.
+	var ftsCount int
+	ftsCountErr := db.QueryRow(`SELECT COUNT(*) FROM "ComicFTS_docsize"`).Scan(&ftsCount)
+	if ftsCountErr == nil && ftsCount == comicCount {
+		log.Printf("[FTS] Full-text search index already ready (%d documents), skipping rebuild", ftsCount)
+		return nil
+	}
+
+	if ftsCountErr != nil {
+		log.Printf("[FTS] Could not read ComicFTS_docsize (%v); scheduling serialized FTS rebuild", ftsCountErr)
+	} else {
+		log.Printf("[FTS] Index row count mismatch (Comic=%d, ComicFTS=%d); scheduling serialized FTS rebuild", comicCount, ftsCount)
+	}
+
+	return runSerializedDBWrite("fts-rebuild", RebuildFTSIndex)
+}
+
 // RebuildFTSIndex 重建 FTS5 全文搜索索引。
 // 在 migration 8 首次应用后调用，或在数据迁移后手动调用。
 func RebuildFTSIndex() error {

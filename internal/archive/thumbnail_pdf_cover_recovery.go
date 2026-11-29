@@ -8,28 +8,71 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/nowen-reader/nowen-reader/internal/config"
 )
 
-var pngFileSignature = []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}
+const legacyPDFCoverRecoveryMarkerFile = ".pdf-cover-recovery-v1.done"
 
-func init() {
-	thumbnailDir := config.GetThumbnailsDir()
-	if _, err := os.Stat(thumbnailDir); err != nil {
-		if !os.IsNotExist(err) {
-			log.Printf("[thumbnail] inspect cache directory failed: %v", err)
+var (
+	pngFileSignature           = []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}
+	legacyPDFCoverRecoveryOnce sync.Once
+)
+
+// StartLegacyPDFTextCoverRecovery triggers a one-time background scan of the
+// thumbnail directory to clean up stale generated "PDF" placeholder covers.
+// Once a scan completes cleanly, a marker file is written so subsequent
+// restarts perform zero directory scanning.
+func StartLegacyPDFTextCoverRecovery() {
+	legacyPDFCoverRecoveryOnce.Do(func() {
+		thumbnailDir := config.GetThumbnailsDir()
+		if hasLegacyPDFCoverRecoveryMarker(thumbnailDir) {
+			return
 		}
-		return
+		go func() {
+			_, _, _ = runLegacyPDFTextCoverRecovery(thumbnailDir)
+		}()
+	})
+}
+
+func legacyPDFCoverRecoveryMarkerPath(thumbnailDir string) string {
+	return filepath.Join(thumbnailDir, legacyPDFCoverRecoveryMarkerFile)
+}
+
+func hasLegacyPDFCoverRecoveryMarker(thumbnailDir string) bool {
+	_, err := os.Stat(legacyPDFCoverRecoveryMarkerPath(thumbnailDir))
+	return err == nil
+}
+
+func runLegacyPDFTextCoverRecovery(thumbnailDir string) (removed int, skipped bool, err error) {
+	if hasLegacyPDFCoverRecoveryMarker(thumbnailDir) {
+		return 0, true, nil
 	}
 
-	removed, err := clearLegacyPDFTextCoverCache(thumbnailDir)
-	if err != nil {
-		log.Printf("[thumbnail] recover stale PDF cover cache with warnings: %v", err)
+	if _, statErr := os.Stat(thumbnailDir); statErr != nil {
+		if !os.IsNotExist(statErr) {
+			log.Printf("[thumbnail] inspect cache directory failed: %v", statErr)
+			return 0, false, statErr
+		}
+		return 0, false, nil
 	}
+
+	removed, err = clearLegacyPDFTextCoverCache(thumbnailDir)
 	if removed > 0 {
 		log.Printf("[thumbnail] removed %d stale PDF placeholder cover(s); first pages will be regenerated on demand", removed)
 	}
+	if err != nil {
+		log.Printf("[thumbnail] recover stale PDF cover cache with warnings: %v", err)
+		return removed, false, err
+	}
+
+	if writeErr := os.WriteFile(legacyPDFCoverRecoveryMarkerPath(thumbnailDir), []byte("done\n"), 0o644); writeErr != nil {
+		log.Printf("[thumbnail] write PDF cover recovery marker failed: %v", writeErr)
+		return removed, false, writeErr
+	}
+
+	return removed, false, nil
 }
 
 // clearLegacyPDFTextCoverCache removes the old generated "PDF" placeholder

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nowen-reader/nowen-reader/internal/archive"
 	"github.com/nowen-reader/nowen-reader/internal/config"
 	"github.com/nowen-reader/nowen-reader/internal/handler"
 	"github.com/nowen-reader/nowen-reader/internal/middleware"
@@ -63,10 +64,10 @@ func main() {
 	// Build existing-library projections before accepting the first shelf request.
 	handler.InitializeShelfMaintenance()
 
-	// Rebuild FTS5 full-text search index in background (non-blocking)
+	// Ensure FTS5 full-text search index is ready in background (non-blocking)
 	go func() {
-		if err := store.RebuildFTSIndex(); err != nil {
-			log.Printf("[Main] Warning: FTS index rebuild failed: %v", err)
+		if err := store.EnsureFTSIndexReady(); err != nil {
+			log.Printf("[Main] Warning: FTS index check/rebuild failed: %v", err)
 		}
 	}()
 
@@ -83,6 +84,7 @@ func main() {
 			log.Printf("[Main] Warning: failed to create directory %s: %v", dir, err)
 		}
 	}
+	archive.StartLegacyPDFTextCoverRecovery()
 	log.Printf("[Main] Comics dir: %s", config.GetComicsDir())
 	log.Printf("[Main] Data dir: %s", config.DataDir())
 
