@@ -63,20 +63,40 @@ export function useReadingActivity({
   const hasPages = totalPages > 0;
   const normalizedRatio = normalizePositionRatio(positionRatio);
   const sessionRef = useRef<ActiveReadingSession | null>(null);
+  const prevComicIdRef = useRef<string>(comicId);
+  const latestRatioRef = useRef<number | undefined>(normalizedRatio);
+  const debounceTimerRef = useRef<number | null>(null);
   const lastFlushedPageRef = useRef<number>(-1);
   const lastFlushedTotalPagesRef = useRef<number>(-1);
   const lastFlushedTrackProgressRef = useRef<boolean>(trackProgress);
   const lastFlushedRatioRef = useRef<number | null>(null);
 
+  if (prevComicIdRef.current !== comicId) {
+    prevComicIdRef.current = comicId;
+    latestRatioRef.current = normalizedRatio;
+  } else if (positionRatio !== undefined) {
+    latestRatioRef.current = normalizedRatio;
+  }
+
   const session = sessionRef.current;
   if (session?.comicId === comicId) {
     session.page = page;
     session.totalPages = totalPages;
-    session.positionRatio = normalizedRatio;
+    if (positionRatio !== undefined) {
+      session.positionRatio = normalizedRatio;
+    }
     session.trackProgress = trackProgress;
   }
 
+  const clearPendingFlush = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
   const flush = useCallback(async (finalize = false) => {
+    clearPendingFlush();
     const current = sessionRef.current;
     if (!current || current.finalized) return;
     try {
@@ -89,7 +109,15 @@ export function useReadingActivity({
     } catch {
       // A later heartbeat or the unload beacon will retry the cumulative state.
     }
-  }, []);
+  }, [clearPendingFlush]);
+
+  const scheduleDebouncedFlush = useCallback(() => {
+    clearPendingFlush();
+    debounceTimerRef.current = window.setTimeout(() => {
+      debounceTimerRef.current = null;
+      void flush();
+    }, 600);
+  }, [clearPendingFlush, flush]);
 
   useEffect(() => {
     if (!enabled || !comicId || !hasPages) return;
@@ -99,7 +127,7 @@ export function useReadingActivity({
       clientSessionId: createClientSessionId(),
       page,
       totalPages,
-      positionRatio: normalizedRatio,
+      positionRatio: latestRatioRef.current,
       activeSeconds: 0,
       sequence: 0,
       trackProgress,
@@ -127,6 +155,7 @@ export function useReadingActivity({
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => {
+      clearPendingFlush();
       window.clearInterval(activeTimer);
       window.clearInterval(heartbeatTimer);
       document.removeEventListener("visibilitychange", handleVisibility);
@@ -139,7 +168,7 @@ export function useReadingActivity({
       }
       if (sessionRef.current === current) sessionRef.current = null;
     };
-  }, [comicId, enabled, flush, hasPages]);
+  }, [comicId, enabled, flush, hasPages, clearPendingFlush]);
 
   useEffect(() => {
     const current = sessionRef.current;
@@ -153,11 +182,28 @@ export function useReadingActivity({
       totalPages !== lastFlushedTotalPagesRef.current ||
       trackProgress !== lastFlushedTrackProgressRef.current;
     if (!ratioChanged && !pageChanged) return;
-    const timer = window.setTimeout(() => { void flush(); }, 600);
-    return () => window.clearTimeout(timer);
-  }, [enabled, flush, page, totalPages, trackProgress, normalizedRatio]);
+    scheduleDebouncedFlush();
+  }, [enabled, scheduleDebouncedFlush, page, totalPages, trackProgress, normalizedRatio]);
+
+  const updatePositionRatio = useCallback(
+    (ratio: number | undefined) => {
+      const normalized = normalizePositionRatio(ratio);
+      latestRatioRef.current = normalized;
+      const current = sessionRef.current;
+      if (!current || current.finalized) return;
+      current.positionRatio = normalized;
+      if (
+        typeof normalized === "number" &&
+        (lastFlushedRatioRef.current === null ||
+          Math.abs(normalized - lastFlushedRatioRef.current) >= 0.01)
+      ) {
+        scheduleDebouncedFlush();
+      }
+    },
+    [scheduleDebouncedFlush]
+  );
 
   const finish = useCallback(() => flush(true), [flush]);
   const flushNow = useCallback(() => flush(false), [flush]);
-  return { finish, flush: flushNow };
+  return { finish, flush: flushNow, updatePositionRatio };
 }

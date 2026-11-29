@@ -12,14 +12,30 @@ const LEGACY_MIXED_OPTION_SELECTOR = 'select option[value="mixed"]';
  */
 export function LibraryTypeCompatibilityGuard() {
   useEffect(() => {
-    const removeLegacyOptions = () => {
-      document
+    const removeLegacyOptionsInElement = (element: Element) => {
+      if (element.matches(LEGACY_MIXED_OPTION_SELECTOR)) {
+        element.remove();
+        return;
+      }
+      if (element.childElementCount === 0) return;
+      element
         .querySelectorAll<HTMLOptionElement>(LEGACY_MIXED_OPTION_SELECTOR)
         .forEach((option) => option.remove());
     };
 
-    removeLegacyOptions();
-    const observer = new MutationObserver(removeLegacyOptions);
+    document
+      .querySelectorAll<HTMLOptionElement>(LEGACY_MIXED_OPTION_SELECTOR)
+      .forEach((option) => option.remove());
+
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        for (const node of mutation.addedNodes) {
+          if (node instanceof Element) {
+            removeLegacyOptionsInElement(node);
+          }
+        }
+      }
+    });
     observer.observe(document.body, { childList: true, subtree: true });
 
     return () => observer.disconnect();

@@ -7,31 +7,56 @@ interface SiteSettings {
   siteName: string;
   siteIcon: string;
   scraperEnabled: boolean;
+  iconVersion: number;
 }
+
+// 模块级图标版本号：仅在会话初始化或站点设置失效时更新，避免重渲染反复请求图标
+let iconVersion = Date.now();
 
 const defaultSettings: SiteSettings = {
   siteName: "NowenReader",
   siteIcon: "",
   scraperEnabled: false,
+  iconVersion,
 };
 
 // 模块级缓存，避免每个组件都重复请求
 let cachedSettings: SiteSettings | null = null;
 let fetchPromise: Promise<SiteSettings> | null = null;
+const listeners = new Set<(settings: SiteSettings) => void>();
 
 async function fetchSiteSettings(): Promise<SiteSettings> {
+  const version = iconVersion;
   try {
     const res = await fetch(apiPath("/api/site-settings"));
-    if (!res.ok) return defaultSettings;
+    if (!res.ok) return { ...defaultSettings, iconVersion: version };
     const data = await res.json();
     return {
       siteName: data.siteName || "NowenReader",
       siteIcon: data.siteIcon || "",
       scraperEnabled: data.scraperEnabled ?? false,
+      iconVersion: version,
     };
   } catch {
-    return defaultSettings;
+    return { ...defaultSettings, iconVersion: version };
   }
+}
+
+function loadSiteSettings(): Promise<SiteSettings> {
+  if (!fetchPromise) {
+    const requestVersion = iconVersion;
+    const pending = fetchSiteSettings().then((s) => {
+      if (requestVersion === iconVersion) {
+        cachedSettings = s;
+      }
+      if (fetchPromise === pending) {
+        fetchPromise = null;
+      }
+      return s;
+    });
+    fetchPromise = pending;
+  }
+  return fetchPromise;
 }
 
 /**
@@ -40,23 +65,26 @@ async function fetchSiteSettings(): Promise<SiteSettings> {
  * 同时自动同步浏览器 favicon 为用户上传的站点图标。
  */
 export function useSiteSettings(): SiteSettings {
-  const [settings, setSettings] = useState<SiteSettings>(cachedSettings || defaultSettings);
+  const [settings, setSettings] = useState<SiteSettings>(
+    () => cachedSettings || { ...defaultSettings, iconVersion }
+  );
 
   useEffect(() => {
+    let cancelled = false;
+    listeners.add(setSettings);
     if (cachedSettings) {
       setSettings(cachedSettings);
-      return;
-    }
-
-    if (!fetchPromise) {
-      fetchPromise = fetchSiteSettings().then((s) => {
-        cachedSettings = s;
-        fetchPromise = null;
-        return s;
+    } else {
+      loadSiteSettings().then((s) => {
+        if (!cancelled && s.iconVersion === iconVersion) {
+          setSettings(s);
+        }
       });
     }
-
-    fetchPromise.then((s) => setSettings(s));
+    return () => {
+      cancelled = true;
+      listeners.delete(setSettings);
+    };
   }, []);
 
   // 同步浏览器 favicon
@@ -65,19 +93,28 @@ export function useSiteSettings(): SiteSettings {
     if (!link) return;
 
     if (settings.siteIcon) {
-      link.href = apiPath(`/api/site-settings/icon?t=${Date.now()}`);
+      link.href = apiPath(`/api/site-settings/icon?t=${settings.iconVersion}`);
     } else {
       link.href = "./icons/icon-192.png";
     }
-  }, [settings.siteIcon]);
+  }, [settings.siteIcon, settings.iconVersion]);
 
   return settings;
 }
 
 /**
- * 使缓存失效，下次调用 useSiteSettings 时会重新请求。
+ * 使缓存失效，下次调用 useSiteSettings 时会重新请求，并刷新图标版本号。
  */
 export function invalidateSiteSettings() {
   cachedSettings = null;
   fetchPromise = null;
+  iconVersion = Math.max(iconVersion + 1, Date.now());
+  const version = iconVersion;
+  if (listeners.size > 0) {
+    loadSiteSettings().then((s) => {
+      if (version === iconVersion) {
+        listeners.forEach((listener) => listener(s));
+      }
+    });
+  }
 }

@@ -62,7 +62,7 @@ export default function Navbar({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const scraperT = (t as any).scraper || {};
   const { batchRunning } = useScraperStore();
-  const { siteName, siteIcon, scraperEnabled } = useSiteSettings();
+  const { siteName, siteIcon, scraperEnabled, iconVersion } = useSiteSettings();
 
   return (
     <nav className={`ambient-topbar fixed top-0 right-0 z-50 border-b border-border/50 ${secondaryNavigation ? "pb-11 lg:pb-0" : ""} ${
@@ -76,7 +76,7 @@ export default function Navbar({
           title={t.navbar?.backToDashboard || "返回仪表盘"}
         >
           {siteIcon ? (
-            <img src={apiPath(`/api/site-settings/icon?t=${Date.now()}`)} alt="Site Icon" className={`h-7 w-7 sm:h-8 sm:w-8 rounded-lg object-contain ${withinShell ? "lg:hidden" : ""}`} />
+            <img src={apiPath(`/api/site-settings/icon?t=${iconVersion}`)} alt="Site Icon" className={`h-7 w-7 sm:h-8 sm:w-8 rounded-lg object-contain ${withinShell ? "lg:hidden" : ""}`} />
           ) : (
             <div className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg bg-accent shadow-lg shadow-accent/20 ${withinShell ? "lg:hidden" : ""}`}>
               <BookMarked className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-white" />

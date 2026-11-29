@@ -43,7 +43,12 @@ export default function TextReaderView({
   initialPositionRatio,
   onPositionRatioChange,
   onReaderThemeChange,
-}: TextReaderViewProps) {
+  onChapterContentLoaded,
+}: TextReaderViewProps & {
+  onChapterContentLoaded?: (content: string) => void;
+}) {
+  const onChapterContentLoadedRef = useRef(onChapterContentLoaded);
+  onChapterContentLoadedRef.current = onChapterContentLoaded;
   const { locale } = useLocale();
   const t = useTranslation();
   const { aiConfigured } = useAIStatus();
@@ -517,30 +522,42 @@ export default function TextReaderView({
     if (!chapters[currentPage]) return;
 
     const url = chapters[currentPage].url;
+    const controller = new AbortController();
     setLoading(true);
     chapterLoadedRef.current = false;
 
-    fetch(apiPath(url))
+    fetch(apiPath(url), { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error("Failed to load chapter");
         return res.json();
       })
       .then((data) => {
-        setContent(data.content || "");
+        if (controller.signal.aborted) return;
+        const loadedContent = data.content || "";
+        setContent(loadedContent);
         setChapterTitle(data.title || chapters[currentPage].title || "");
         // Detect if content is HTML (from EPUB)
         const mime = data.mimeType || "";
         setIsHTML(mime.includes("html"));
         chapterLoadedRef.current = true;
+        onChapterContentLoadedRef.current?.(loadedContent);
       })
-      .catch(() => {
+      .catch((err) => {
+        if (controller.signal.aborted || err?.name === "AbortError") return;
         setContent(t.reader.loadError);
         setIsHTML(false);
         chapterLoadedRef.current = true;
+        onChapterContentLoadedRef.current?.("");
       })
       .finally(() => {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       });
+
+    return () => {
+      controller.abort();
+    };
   }, [currentPage, chapters]);
 
   // Scroll to top on chapter change + reset swipe page + reset TTS state

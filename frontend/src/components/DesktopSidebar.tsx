@@ -26,8 +26,11 @@ export default function DesktopSidebar() {
   const pathname = location.pathname;
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
-  const { siteName, siteIcon } = useSiteSettings();
-  const siteIconSrc = useMemo(() => apiPath(`/api/site-settings/icon?t=${Date.now()}`), [siteIcon]);
+  const { siteName, siteIcon, iconVersion } = useSiteSettings();
+  const siteIconSrc = useMemo(
+    () => apiPath(`/api/site-settings/icon?t=${iconVersion ?? Date.now()}`),
+    [siteIcon, iconVersion]
+  );
   const [tooltip, setTooltip] = useState<{ label: string; top: number } | null>(null);
   const dockRef = useRef<HTMLElement>(null);
   const isActive = (href: string) => pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));

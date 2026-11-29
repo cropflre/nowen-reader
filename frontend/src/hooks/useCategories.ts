@@ -10,6 +10,7 @@ import type { ApiCategory } from "./useComicTypes";
 export function useCategories() {
   const [categories, setCategories] = useState<ApiCategory[]>([]);
   const [groupCategories, setGroupCategories] = useState<ApiCategory[]>([]);
+  const [loaded, setLoaded] = useState(false);
 
   const fetchCategories = useCallback(async () => {
     try {
@@ -20,6 +21,8 @@ export function useCategories() {
       }
     } catch {
       // ignore
+    } finally {
+      setLoaded(true);
     }
   }, []);
 
@@ -62,6 +65,7 @@ export function useCategories() {
   return {
     categories,
     groupCategories,
+    loaded,
     refetch: fetchCategories,
     refetchGroupCategories: fetchGroupCategories,
     initCategories,

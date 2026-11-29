@@ -105,7 +105,7 @@ export default function ComicDetailPage() {
 
   const { comic, loading, error: comicError, statusCode, refetch } = useComicDetail(comicId);
   const canManage = isAdmin || !!(comic as any)?.canManage; // use as any to suppress TS error for now, since it might not be in ComicData yet
-  const { categories: allCategories, refetch: refetchCategories, initCategories } = useCategories();
+  const { categories: allCategories, loaded: categoriesLoaded, refetch: refetchCategories, initCategories } = useCategories();
 
   // 监听来自刮削页面/其他标签页的同步事件，自动刷新数据
   useSyncEvent(comicId, (event) => {
@@ -261,10 +261,10 @@ export default function ComicDetailPage() {
 
   // Auto-init categories on first load
   useEffect(() => {
-    if (allCategories.length === 0) {
+    if (categoriesLoaded && allCategories.length === 0) {
       initCategories(locale);
     }
-  }, [allCategories.length, initCategories, locale]);
+  }, [categoriesLoaded, allCategories.length, initCategories, locale]);
 
   // 开始编辑标题
   const startEditTitle = useCallback(() => {

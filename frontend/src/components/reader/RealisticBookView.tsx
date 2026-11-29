@@ -244,6 +244,9 @@ export default function RealisticBookView({
   const [reducedMotion, setReducedMotion] = useState(false);
 
   const textureCache = useRef(new Map<string, HTMLImageElement>());
+  const rafIdRef = useRef<number | null>(null);
+  const unmountedRef = useRef(false);
+  const loopRef = useRef<() => void>(() => {});
 
   const metricsRef = useRef({
     width: 0,
@@ -268,6 +271,17 @@ export default function RealisticBookView({
     tapStartY: 0,
   });
 
+  const scheduleRender = useCallback(() => {
+    stateRef.current.needsRender = true;
+    if (unmountedRef.current || rafIdRef.current !== null) return;
+    rafIdRef.current = requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      if (!unmountedRef.current) {
+        loopRef.current();
+      }
+    });
+  }, []);
+
   // Ensure offscreen canvas exists
   const getOffscreen = useCallback(() => {
     if (!offscreenRef.current) {
@@ -282,13 +296,15 @@ export default function RealisticBookView({
     if (stateRef.current.flipState === "idle") {
       setInternalPage(externalPage);
       stateRef.current.internalPage = externalPage;
+      scheduleRender();
     }
-  }, [externalPage]);
+  }, [externalPage, scheduleRender]);
 
   // Sync internal → stateRef
   useEffect(() => {
     stateRef.current.internalPage = internalPage;
-  }, [internalPage]);
+    scheduleRender();
+  }, [internalPage, scheduleRender]);
 
   // ── Reduced motion detection ──
   useEffect(() => {
@@ -300,19 +316,46 @@ export default function RealisticBookView({
   }, []);
 
   // ── Image cache ──
-  const ensureImage = useCallback((url: string) => {
-    if (!url) return null;
-    const cached = textureCache.current.get(url);
-    if (cached) return cached;
-    const img = new Image();
-    img.decoding = "async";
-    img.src = url;
-    textureCache.current.set(url, img);
-    return img;
-  }, []);
+  const evictDistantTextures = useCallback(
+    (centerPage: number) => {
+      const keepUrls = new Set<string>();
+      const minIdx = Math.max(0, centerPage - 4);
+      const maxIdx = Math.min(pages.length - 1, centerPage + 4);
+      for (let i = minIdx; i <= maxIdx; i++) {
+        const url = pages[i];
+        if (url) keepUrls.add(url);
+      }
+      for (const [url, img] of textureCache.current.entries()) {
+        if (!keepUrls.has(url)) {
+          img.onload = null;
+          textureCache.current.delete(url);
+        }
+      }
+    },
+    [pages],
+  );
 
-  // Preload adjacent pages
+  const ensureImage = useCallback(
+    (url: string) => {
+      if (!url) return null;
+      const cached = textureCache.current.get(url);
+      if (cached) return cached;
+      const img = new Image();
+      img.decoding = "async";
+      img.onload = () => {
+        scheduleRender();
+      };
+      img.src = url;
+      textureCache.current.set(url, img);
+      evictDistantTextures(stateRef.current.internalPage);
+      return img;
+    },
+    [scheduleRender, evictDistantTextures],
+  );
+
+  // Preload adjacent pages and evict textures outside [internalPage - 4, internalPage + 4]
   useEffect(() => {
+    evictDistantTextures(internalPage);
     const indices = [internalPage - 1, internalPage, internalPage + 1, internalPage + 2];
     for (const idx of indices) {
       if (idx >= 0 && idx < totalPages) {
@@ -320,7 +363,7 @@ export default function RealisticBookView({
         img?.decode().catch(() => {});
       }
     }
-  }, [internalPage, pages, totalPages, ensureImage]);
+  }, [internalPage, pages, totalPages, ensureImage, evictDistantTextures]);
 
   // ── Canvas resize ──
   const resize = useCallback(() => {
@@ -341,8 +384,8 @@ export default function RealisticBookView({
     metricsRef.current.width = width;
     metricsRef.current.height = height;
     metricsRef.current.dpr = dpr;
-    stateRef.current.needsRender = true;
-  }, []);
+    scheduleRender();
+  }, [scheduleRender]);
 
   useEffect(() => {
     resize();
@@ -471,54 +514,71 @@ export default function RealisticBookView({
     ctx.restore();
   }, [ensureImage, pages, getOffscreen]);
 
-  // ── Animation loop ──
-  useEffect(() => {
-    let raf = 0;
-    const loop = () => {
-      const local = stateRef.current;
+  // ── On-demand animation loop ──
+  const runFrame = useCallback(() => {
+    const local = stateRef.current;
 
-      if (
-        local.flipState === "animating-complete" ||
-        local.flipState === "animating-cancel"
-      ) {
-        const elapsed = performance.now() - local.animationStart;
-        const duration =
-          local.flipState === "animating-complete"
-            ? FINISH_DURATION
-            : CANCEL_DURATION;
-        const t = clamp(elapsed / duration, 0, 1);
-        const eased =
-          local.flipState === "animating-complete"
-            ? easeOutCubic(t)
-            : easeInOutCubic(t);
-        local.flipProgress =
-          local.animationFrom +
-          (local.animationTo - local.animationFrom) * eased;
+    if (
+      local.flipState === "animating-complete" ||
+      local.flipState === "animating-cancel"
+    ) {
+      const elapsed = performance.now() - local.animationStart;
+      const duration =
+        local.flipState === "animating-complete"
+          ? FINISH_DURATION
+          : CANCEL_DURATION;
+      const t = clamp(elapsed / duration, 0, 1);
+      const eased =
+        local.flipState === "animating-complete"
+          ? easeOutCubic(t)
+          : easeInOutCubic(t);
+      local.flipProgress =
+        local.animationFrom +
+        (local.animationTo - local.animationFrom) * eased;
 
-        if (t >= 1) {
-          if (local.flipState === "animating-complete") {
-            const targetPage =
-              local.flipDirection === "next"
-                ? Math.min(totalPages - 1, local.internalPage + 1)
-                : Math.max(0, local.internalPage - 1);
-            setInternalPage(targetPage);
-            local.internalPage = targetPage;
-            // Notify parent only after animation completes
-            onPageChange(targetPage);
-          }
-          local.flipState = "idle";
-          local.flipProgress = 0;
-          setFlipState("idle");
+      if (t >= 1) {
+        if (local.flipState === "animating-complete") {
+          const targetPage =
+            local.flipDirection === "next"
+              ? Math.min(totalPages - 1, local.internalPage + 1)
+              : Math.max(0, local.internalPage - 1);
+          setInternalPage(targetPage);
+          local.internalPage = targetPage;
+          // Notify parent only after animation completes
+          onPageChange(targetPage);
         }
+        local.flipState = "idle";
+        local.flipProgress = 0;
+        setFlipState("idle");
       }
+    }
 
-      renderFrame();
-      raf = requestAnimationFrame(loop);
+    local.needsRender = false;
+    renderFrame();
+
+    // Only keep rAF running while actively flipping or another render was requested.
+    if (local.flipState !== "idle" || local.needsRender) {
+      scheduleRender();
+    }
+  }, [totalPages, renderFrame, onPageChange, scheduleRender]);
+
+  loopRef.current = runFrame;
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    scheduleRender();
+    return () => {
+      unmountedRef.current = true;
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
     };
+  }, [scheduleRender]);
 
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [totalPages, renderFrame, onPageChange]);
+  useEffect(() => {
+    scheduleRender();
+  }, [renderFrame, scheduleRender]);
 
   // ── Pointer handlers ──
   const beginFlip = useCallback(
@@ -548,27 +608,32 @@ export default function RealisticBookView({
       local.tapStartY = clientY;
 
       setFlipState(local.flipState);
+      scheduleRender();
     },
-    [totalPages],
+    [totalPages, scheduleRender],
   );
 
-  const moveFlip = useCallback((clientX: number) => {
-    const local = stateRef.current;
-    if (
-      local.flipState !== "dragging-next" &&
-      local.flipState !== "dragging-prev"
-    )
-      return;
+  const moveFlip = useCallback(
+    (clientX: number) => {
+      const local = stateRef.current;
+      if (
+        local.flipState !== "dragging-next" &&
+        local.flipState !== "dragging-prev"
+      )
+        return;
 
-    local.currentPointerX = clientX;
-    const dx =
-      local.flipDirection === "next"
-        ? local.startPointerX - clientX
-        : clientX - local.startPointerX;
-    const containerWidth =
-      containerRef.current?.getBoundingClientRect().width ?? 1;
-    local.flipProgress = clamp(dx / containerWidth, 0, 1);
-  }, []);
+      local.currentPointerX = clientX;
+      const dx =
+        local.flipDirection === "next"
+          ? local.startPointerX - clientX
+          : clientX - local.startPointerX;
+      const containerWidth =
+        containerRef.current?.getBoundingClientRect().width ?? 1;
+      local.flipProgress = clamp(dx / containerWidth, 0, 1);
+      scheduleRender();
+    },
+    [scheduleRender],
+  );
 
   const endFlip = useCallback(() => {
     const local = stateRef.current;
@@ -584,7 +649,8 @@ export default function RealisticBookView({
     local.animationFrom = local.flipProgress;
     local.animationTo = finish ? 1 : 0;
     setFlipState(local.flipState);
-  }, []);
+    scheduleRender();
+  }, [scheduleRender]);
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {

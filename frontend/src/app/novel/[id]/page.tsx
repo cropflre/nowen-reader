@@ -1,6 +1,5 @@
 "use client";
 
-import { apiPath } from "@/lib/base-path";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -58,7 +57,6 @@ export default function NovelReaderPage() {
 
   // State
   const [currentPage, setCurrentPage] = useState(0);
-  const [positionRatio, setPositionRatio] = useState<number | undefined>(undefined);
   const [initialPositionRatio, setInitialPositionRatio] = useState<number | undefined>(undefined);
   const initialProgressAppliedForRef = useRef<string | null>(null);
   const [toolbarVisible, setToolbarVisible] = useState(false);
@@ -74,7 +72,9 @@ export default function NovelReaderPage() {
     return "night";
   });
   const { theme: globalTheme } = useTheme();
-  // 章节文本缓存（用于 AI Chat 上下文）
+  // 章节文本缓存（用于 AI Chat 上下文，按需惰性提取以避免冗余请求和重渲染）
+  const rawChapterContentRef = useRef("");
+  const aiChatOpenedRef = useRef(false);
   const [currentChapterText, setCurrentChapterText] = useState("");
 
   // TOC 和 Settings 的外部控制状态
@@ -108,12 +108,14 @@ export default function NovelReaderPage() {
   }, []);
 
   const [activityReadyComicID, setActivityReadyComicID] = useState("");
-  const { finish: finishReadingActivity } = useReadingActivity({
+  const {
+    finish: finishReadingActivity,
+    updatePositionRatio,
+  } = useReadingActivity({
     comicId,
     enabled: activityReadyComicID === comicId && totalChapters > 0,
     page: currentPage,
     totalPages: totalChapters,
-    positionRatio,
   });
   const handleBack = useCallback(async () => {
     await finishReadingActivity();
@@ -134,32 +136,48 @@ export default function NovelReaderPage() {
         ) {
           const clampedRatio = Math.max(0, Math.min(1, comicDetail.lastReadPositionRatio));
           setInitialPositionRatio(clampedRatio);
-          setPositionRatio(clampedRatio);
+          updatePositionRatio(clampedRatio);
+        } else {
+          setInitialPositionRatio(undefined);
+          updatePositionRatio(undefined);
         }
       }
       setIsFavorite(comicDetail.isFavorite);
       setRating(comicDetail.rating || 0);
       setActivityReadyComicID(comicId);
     }
-  }, [comicDetail, comicId, totalChapters]);
+  }, [comicDetail, comicId, totalChapters, updatePositionRatio]);
 
-  // 获取当前章节文本（用于 AI Chat 上下文）
+  // 从 TextReaderView 已加载的章节内容中惰性提取纯文本（仅在打开 AI Chat 后计算）
+  const extractChapterContext = useCallback((raw: string) => {
+    if (!raw) return "";
+    const text = raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    return text.length > 3000 ? text.slice(0, 3000) : text;
+  }, []);
+
+  const handleChapterContentLoaded = useCallback(
+    (rawContent: string) => {
+      rawChapterContentRef.current = rawContent;
+      if (aiChatOpenedRef.current) {
+        setCurrentChapterText(extractChapterContext(rawContent));
+      }
+    },
+    [extractChapterContext]
+  );
+
+  const handleAIChatInteract = useCallback(() => {
+    if (!aiChatOpenedRef.current) {
+      aiChatOpenedRef.current = true;
+      setCurrentChapterText(extractChapterContext(rawChapterContentRef.current));
+    }
+  }, [extractChapterContext]);
+
   useEffect(() => {
-    if (totalChapters === 0) return;
-    const chapter = apiChapters[currentPage];
-    if (!chapter) return;
-
-    fetch(apiPath(`/api/comics/${comicId}/chapter/${currentPage}`))
-      .then((res) => res.ok ? res.json() : null)
-      .then((data) => {
-        if (data?.content) {
-          // 简单 strip HTML tags
-          const text = data.content.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-          setCurrentChapterText(text.length > 3000 ? text.slice(0, 3000) : text);
-        }
-      })
-      .catch(() => {});
-  }, [currentPage, totalChapters, comicId, apiChapters]);
+    rawChapterContentRef.current = "";
+    if (aiChatOpenedRef.current) {
+      setCurrentChapterText("");
+    }
+  }, [comicId, currentPage]);
 
   // 监听 TTS 和自动翻页状态变化（从 TextReaderView 同步到工具栏）
   useEffect(() => {
@@ -263,10 +281,10 @@ export default function NovelReaderPage() {
     (page: number) => {
       const clamped = Math.max(0, Math.min(totalChapters - 1, page));
       setInitialPositionRatio(undefined);
-      setPositionRatio(0);
+      updatePositionRatio(0);
       setCurrentPage(clamped);
     },
-    [totalChapters]
+    [totalChapters, updatePositionRatio]
   );
 
   // Favorite toggle
@@ -384,8 +402,9 @@ export default function NovelReaderPage() {
         onShowSettingsChange={setShowSettingsPanel}
         comicId={comicId}
         initialPositionRatio={initialPositionRatio}
-        onPositionRatioChange={setPositionRatio}
+        onPositionRatioChange={updatePositionRatio}
         onReaderThemeChange={setReaderTheme}
+        onChapterContentLoaded={handleChapterContentLoaded}
       />
 
       {/* Novel Toolbar */}
@@ -425,13 +444,15 @@ export default function NovelReaderPage() {
 
       {/* AI Chat Panel */}
       {aiConfigured && (
-        <AIChatPanel
-          comicId={comicId}
-          locale={locale}
-          contextText={currentChapterText}
-          contextLabel={`${apiChapters[currentPage]?.title || `Chapter ${currentPage + 1}`} (${currentPage + 1}/${totalChapters})`}
-          readerTheme={readerTheme}
-        />
+        <div onClickCapture={handleAIChatInteract}>
+          <AIChatPanel
+            comicId={comicId}
+            locale={locale}
+            contextText={currentChapterText}
+            contextLabel={`${apiChapters[currentPage]?.title || `Chapter ${currentPage + 1}`} (${currentPage + 1}/${totalChapters})`}
+            readerTheme={readerTheme}
+          />
+        </div>
       )}
 
       {/* Info Panel (slide-in from right) */}
