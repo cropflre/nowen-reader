@@ -428,8 +428,8 @@ void main() {
       expect(find.text('重试成功后的前情提要。'), findsOneWidget);
     });
 
-    testWidgets('aiConfiguredProvider returns true for non-admin with aiEnabled',
-        (tester) async {
+    test('aiConfiguredProvider returns true for non-admin with aiEnabled',
+        () async {
       final api = _RecapReaderApi(aiConfigured: true);
       final container = ProviderContainer(
         overrides: [
