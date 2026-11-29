@@ -5,37 +5,22 @@ import '../../l10n/app_localizations.dart';
 
 /// 底部导航壳 — 极简优雅风格
 class AppShell extends StatelessWidget {
-  final Widget child;
-  const AppShell({super.key, required this.child});
+  final StatefulNavigationShell navigationShell;
+  const AppShell({super.key, required this.navigationShell});
 
-  static int _calculateIndex(BuildContext context) {
-    final location = GoRouterState.of(context).matchedLocation;
-    if (location.startsWith('/search')) return 1;
-    if (location.startsWith('/stats')) return 2;
-    if (location.startsWith('/settings')) return 3;
-    return 0;
-  }
-
-  void _onTap(BuildContext context, int index) {
-    switch (index) {
-      case 0:
-        context.go('/');
-      case 1:
-        context.go('/search');
-      case 2:
-        context.go('/stats');
-      case 3:
-        context.go('/settings');
-    }
+  void _onTap(int index) {
+    navigationShell.goBranch(
+      index,
+      initialLocation: index == navigationShell.currentIndex,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final index = _calculateIndex(context);
     final l10n = AppLocalizations.of(context);
 
     return Scaffold(
-      body: child,
+      body: navigationShell,
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           border: Border(
@@ -46,8 +31,8 @@ class AppShell extends StatelessWidget {
           ),
         ),
         child: NavigationBar(
-          selectedIndex: index,
-          onDestinationSelected: (i) => _onTap(context, i),
+          selectedIndex: navigationShell.currentIndex,
+          onDestinationSelected: _onTap,
           destinations: [
             NavigationDestination(
               icon: const Icon(Icons.library_books_outlined),

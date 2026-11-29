@@ -134,27 +134,45 @@ final routerProvider = Provider<GoRouter>((ref) {
           return PdfReaderScreen(comicId: comicId, initialPage: initialPage);
         },
       ),
-      ShellRoute(
-        builder: (_, __, child) => AppShell(child: child),
-        routes: [
-          GoRoute(
-            path: '/',
-            pageBuilder: (_, __) => const NoTransitionPage(child: HomeScreen()),
+      StatefulShellRoute.indexedStack(
+        builder: (_, __, navigationShell) =>
+            AppShell(navigationShell: navigationShell),
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/',
+                pageBuilder: (_, __) =>
+                    const NoTransitionPage(child: HomeScreen()),
+              ),
+            ],
           ),
-          GoRoute(
-            path: '/search',
-            pageBuilder: (_, __) =>
-                const NoTransitionPage(child: SearchScreen()),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/search',
+                pageBuilder: (_, __) =>
+                    const NoTransitionPage(child: SearchScreen()),
+              ),
+            ],
           ),
-          GoRoute(
-            path: '/stats',
-            pageBuilder: (_, __) =>
-                const NoTransitionPage(child: StatsScreen()),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/stats',
+                pageBuilder: (_, __) =>
+                    const NoTransitionPage(child: StatsScreen()),
+              ),
+            ],
           ),
-          GoRoute(
-            path: '/settings',
-            pageBuilder: (_, __) =>
-                const NoTransitionPage(child: SettingsScreen()),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/settings',
+                pageBuilder: (_, __) =>
+                    const NoTransitionPage(child: SettingsScreen()),
+              ),
+            ],
           ),
         ],
       ),

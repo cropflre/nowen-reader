@@ -314,22 +314,17 @@ class _ContinueReadingCard extends StatelessWidget {
                       // 播放按钮覆盖层
                       Positioned.fill(
                         child: Center(
-                          child: BreathingPulse(
-                            minScale: 0.92,
-                            maxScale: 1.08,
-                            duration: const Duration(milliseconds: 1800),
-                            child: Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: Colors.black.withOpacity(0.35),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.play_arrow_rounded,
-                                color: Colors.white,
-                                size: 22,
-                              ),
+                          child: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.35),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.play_arrow_rounded,
+                              color: Colors.white,
+                              size: 22,
                             ),
                           ),
                         ),
