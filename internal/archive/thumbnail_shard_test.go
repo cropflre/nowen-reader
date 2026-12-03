@@ -94,42 +94,54 @@ func TestThumbnailConcurrentLazyMigrationNoENOENT(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	comicID := "concurrent-legacy-thumb"
-	legacyPath := filepath.Join(thumbDir, ThumbnailCacheName(comicID))
-	payload := []byte("concurrent-webp-payload")
-	if err := os.WriteFile(legacyPath, payload, 0644); err != nil {
-		t.Fatal(err)
-	}
-
+	// Hammer multiple distinct legacy files concurrently with both ResolveThumbnailCachePath
+	// and read-only StatThumbnailCache/HasThumbnailCache to catch any sharded/legacy TOCTOU window.
+	const rounds = 20
 	const workers = 16
-	start := make(chan struct{})
-	errCh := make(chan error, workers)
-	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-start
-			resolved, info, ok := ResolveThumbnailCachePath(comicID)
-			if !ok || info == nil {
-				errCh <- fmt.Errorf("ResolveThumbnailCachePath failed")
-				return
-			}
-			data, err := os.ReadFile(resolved)
-			if err != nil {
-				errCh <- fmt.Errorf("ReadFile(%q) failed: %w", resolved, err)
-				return
-			}
-			if string(data) != string(payload) {
-				errCh <- fmt.Errorf("unexpected payload %q", string(data))
-			}
-		}()
-	}
-	close(start)
-	wg.Wait()
-	close(errCh)
-	for err := range errCh {
-		t.Fatal(err)
+	payload := []byte("concurrent-webp-payload")
+
+	for round := 0; round < rounds; round++ {
+		comicID := fmt.Sprintf("concurrent-legacy-thumb-%02d", round)
+		legacyPath := filepath.Join(thumbDir, ThumbnailCacheName(comicID))
+		if err := os.WriteFile(legacyPath, payload, 0644); err != nil {
+			t.Fatal(err)
+		}
+
+		start := make(chan struct{})
+		errCh := make(chan error, workers)
+		var wg sync.WaitGroup
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				if idx%4 == 0 {
+					if !HasThumbnailCache(comicID) {
+						errCh <- fmt.Errorf("round %d worker %d: HasThumbnailCache returned false during concurrent migration", round, idx)
+						return
+					}
+				}
+				resolved, info, ok := ResolveThumbnailCachePath(comicID)
+				if !ok || info == nil {
+					errCh <- fmt.Errorf("round %d worker %d: ResolveThumbnailCachePath failed", round, idx)
+					return
+				}
+				data, err := os.ReadFile(resolved)
+				if err != nil {
+					errCh <- fmt.Errorf("round %d worker %d: ReadFile(%q) failed: %w", round, idx, resolved, err)
+					return
+				}
+				if string(data) != string(payload) {
+					errCh <- fmt.Errorf("round %d worker %d: unexpected payload %q", round, idx, string(data))
+				}
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatal(err)
+		}
 	}
 }
 

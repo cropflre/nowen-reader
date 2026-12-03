@@ -80,9 +80,13 @@ func TestSyncLibraryIncrementalDirSnapshotSkip(t *testing.T) {
 		t.Fatalf("second sync = (%d, %d), want (0, 0)", added, removed)
 	}
 
-	// Add a file to SeriesB and bump its mtime so only SeriesB is re-walked.
-	time.Sleep(15 * time.Millisecond)
+	// Add a file to SeriesB and explicitly bump its mtime so coarse-timestamp filesystems
+	// always observe a changed directory mtime and re-walk SeriesB.
 	if err := os.WriteFile(filepath.Join(dirB, "ch02.cbz"), []byte("zip3"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	bumped := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(dirB, bumped, bumped); err != nil {
 		t.Fatal(err)
 	}
 	added, removed, err = SyncLibraryByID(lib.ID)

@@ -59,6 +59,11 @@ func resolveOrMigrateThumbnailPath(thumbDir, ownerKey, cacheName string) (string
 	legacyPath := filepath.Join(thumbDir, cacheName)
 	info, err := os.Stat(legacyPath)
 	if err != nil || info.IsDir() || info.Size() == 0 {
+		// Another goroutine may have atomically renamed legacyPath -> shardedPath
+		// between our first os.Stat(shardedPath) and os.Stat(legacyPath).
+		if migratedInfo, statErr := os.Stat(shardedPath); statErr == nil && !migratedInfo.IsDir() && migratedInfo.Size() > 0 {
+			return shardedPath, migratedInfo, true
+		}
 		return shardedPath, nil, false
 	}
 
@@ -70,12 +75,12 @@ func resolveOrMigrateThumbnailPath(thumbDir, ownerKey, cacheName string) (string
 			}
 			return shardedPath, info, true
 		}
-		// Another goroutine may have just migrated legacyPath -> shardedPath concurrently.
-		if migratedInfo, statErr := os.Stat(shardedPath); statErr == nil && !migratedInfo.IsDir() && migratedInfo.Size() > 0 {
-			return shardedPath, migratedInfo, true
-		}
 	}
 
+	// Re-check shardedPath in case another goroutine finished migrating concurrently.
+	if migratedInfo, statErr := os.Stat(shardedPath); statErr == nil && !migratedInfo.IsDir() && migratedInfo.Size() > 0 {
+		return shardedPath, migratedInfo, true
+	}
 	if legacyInfo, statErr := os.Stat(legacyPath); statErr == nil && !legacyInfo.IsDir() && legacyInfo.Size() > 0 {
 		return legacyPath, legacyInfo, true
 	}
@@ -89,6 +94,11 @@ func statThumbnailPath(thumbDir, ownerKey, cacheName string) (os.FileInfo, bool)
 	}
 	legacyPath := filepath.Join(thumbDir, cacheName)
 	if info, err := os.Stat(legacyPath); err == nil && !info.IsDir() && info.Size() > 0 {
+		return info, true
+	}
+	// Re-check shardedPath in case a concurrent Resolve* call migrated legacyPath -> shardedPath
+	// between the two stats above.
+	if info, err := os.Stat(shardedPath); err == nil && !info.IsDir() && info.Size() > 0 {
 		return info, true
 	}
 	return nil, false

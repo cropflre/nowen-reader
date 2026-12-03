@@ -669,7 +669,10 @@ func TestGetComicSourceIdentitiesLargeBatch(t *testing.T) {
 	if err := CreateLibrary(lib); err != nil {
 		t.Fatal(err)
 	}
-	const n = 1200
+	n := 1200
+	if testing.Short() {
+		n = 600 // still crosses the 500-item SQLite chunk boundary under CI -short -race
+	}
 	ids := make([]string, n)
 	tx, err := beginImmediateTx()
 	if err != nil {
