@@ -67,6 +67,7 @@ type ComicListOptions struct {
 	SortOrder             string // "asc" | "desc"
 	Page                  int
 	PageSize              int
+	Cursor                string // 可选游标分页令牌（为空时保持原有 page/pageSize 语义）
 	Category              string
 	ContentType           string   // "comic" | "novel" | "" (全部)
 	ReadingStatus         string   // "want" | "reading" | "finished" | "shelved" | "" (全部)
@@ -152,6 +153,8 @@ type ComicListResult struct {
 	Page       int             `json:"page"`
 	PageSize   int             `json:"pageSize"`
 	TotalPages int             `json:"totalPages"`
+	NextCursor string          `json:"nextCursor,omitempty"`
+	HasMore    bool            `json:"hasMore,omitempty"`
 }
 
 // ============================================================
@@ -345,10 +348,11 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 	}
 	joinClause, whereClause, joinArgs, args := comicListFilter(opts)
 
-	// Sort
+	// Sort — normalize whitespace and unknown values so ORDER BY and cursor encoding always agree.
+	opts.SortBy, opts.SortOrder = normalizeComicListSort(opts.SortBy, opts.SortOrder)
 	sortField := `c."titleSortKey"`
 	switch opts.SortBy {
-	case "", "title":
+	case "title":
 		sortField = `c."titleSortKey"`
 	case "addedAt":
 		sortField = "c.\"addedAt\""
@@ -376,7 +380,7 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 		sortField = "c.\"metadataSource\""
 	}
 	sortDir := "ASC"
-	if strings.ToLower(opts.SortOrder) == "desc" {
+	if opts.SortOrder == "desc" {
 		sortDir = "DESC"
 	}
 	orderClause := fmt.Sprintf(`ORDER BY %s %s, c."title" %s, c."id" ASC`, sortField, sortDir, sortDir)
@@ -388,28 +392,89 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 		orderClause = fmt.Sprintf(`ORDER BY c."pageCount" %s, c."titleSortKey" ASC, c."id" ASC`, sortDir)
 	}
 
-	// Count total
-	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM "Comic" c %s %s`, joinClause, whereClause)
-	countArgs := append(append([]interface{}{}, joinArgs...), args...)
+	// Count total (use materialized library count cache when unfiltered; otherwise skip
+	// unnecessary LEFT JOIN UserComicState whenever WHERE does not reference ucs.*)
 	var total int
-	if err := db.QueryRow(countQuery, countArgs...).Scan(&total); err != nil {
-		return nil, fmt.Errorf("count comics: %w", err)
+	if cachedTotal, ok := tryCachedComicListTotal(opts, false); ok {
+		total = cachedTotal
+	} else {
+		countJoin := joinClause
+		countArgs := make([]interface{}, 0, len(joinArgs)+len(args))
+		if opts.UserID != "" && !opts.FavoritesOnly && opts.ReadingStatus == "" {
+			countJoin = ""
+			countArgs = append(countArgs, args...)
+		} else {
+			countArgs = append(countArgs, joinArgs...)
+			countArgs = append(countArgs, args...)
+		}
+		countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM "Comic" c %s %s`, countJoin, whereClause)
+		if err := db.QueryRow(countQuery, countArgs...).Scan(&total); err != nil {
+			return nil, fmt.Errorf("count comics: %w", err)
+		}
 	}
 
-	// Pagination
+	// Pagination (supports optional O(log N) keyset cursor when opts.Cursor != "")
 	page := opts.Page
 	pageSize := opts.PageSize
 	if page < 1 {
 		page = 1
 	}
 
+	var decodedCursor *comicListCursor
+	if strings.TrimSpace(opts.Cursor) != "" {
+		var cErr error
+		decodedCursor, cErr = decodeComicCursor(opts.Cursor, opts.SortBy, sortDir)
+		if cErr != nil {
+			return nil, cErr
+		}
+	}
+
+	baseOffset := 0
+	if decodedCursor != nil {
+		if decodedCursor.IsOffset {
+			baseOffset = decodedCursor.Offset
+		} else if decodedCursor.FallbackOffset > 0 {
+			baseOffset = decodedCursor.FallbackOffset
+		}
+	} else if pageSize > 0 {
+		baseOffset = (page - 1) * pageSize
+	}
+
+	mainWhere := whereClause
 	limitClause := ""
-	// 主查询参数顺序：joinArgs(UserID) + args(WHERE) + LIMIT/OFFSET
+	// 主查询参数顺序：joinArgs(UserID) + args(WHERE) + cursorArgs + LIMIT/OFFSET
 	paginationArgs := append(append([]interface{}{}, joinArgs...), args...)
+	fetchLimit := 0
 	if pageSize > 0 {
+		fetchLimit = pageSize + 1 // fetch one extra row to determine HasMore accurately
+	}
+	if decodedCursor != nil && !decodedCursor.IsOffset {
+		cond, cArgs, cErr := buildComicCursorCondition(decodedCursor, opts.SortBy, sortDir, sortField)
+		if cErr != nil {
+			return nil, cErr
+		}
+		if cond != "" {
+			if mainWhere == "" {
+				mainWhere = "WHERE " + cond
+			} else {
+				mainWhere += " AND " + cond
+			}
+			paginationArgs = append(paginationArgs, cArgs...)
+		}
+		if fetchLimit > 0 {
+			limitClause = "LIMIT ?"
+			paginationArgs = append(paginationArgs, fetchLimit)
+		}
+	} else if fetchLimit > 0 {
 		offset := (page - 1) * pageSize
+		if decodedCursor != nil && decodedCursor.IsOffset {
+			offset = decodedCursor.Offset
+		}
 		limitClause = "LIMIT ? OFFSET ?"
-		paginationArgs = append(paginationArgs, pageSize, offset)
+		paginationArgs = append(paginationArgs, fetchLimit, offset)
+	} else if decodedCursor != nil && decodedCursor.IsOffset && decodedCursor.Offset > 0 {
+		limitClause = "LIMIT -1 OFFSET ?"
+		paginationArgs = append(paginationArgs, decodedCursor.Offset)
 	}
 
 	totalPages := 1
@@ -435,10 +500,11 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 		       c."author", c."publisher", c."year", c."description",
 		       c."language", c."genre", c."metadataSource",
 		       COALESCE(ucs."readingStatus", '') AS readingStatus, c."type", COALESCE(c."libraryId", ''), c."coverAspectRatio",
-		       c."externalRating", c."externalRatingMax", c."externalRatingSource", c."externalRatingUpdatedAt"
+		       c."externalRating", c."externalRatingMax", c."externalRatingSource", c."externalRatingUpdatedAt",
+		       CAST(c."addedAt" AS TEXT), CAST(c."updatedAt" AS TEXT), CAST(ucs."lastReadAt" AS TEXT)
 		FROM "Comic" c
 		%s %s %s %s
-	`, joinClause, whereClause, orderClause, limitClause)
+	`, joinClause, mainWhere, orderClause, limitClause)
 	} else {
 		query = fmt.Sprintf(`
 		SELECT c."id", c."filename", c."title", c."titleSortKey", c."pageCount", c."fileSize",
@@ -447,10 +513,11 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 		       c."author", c."publisher", c."year", c."description",
 		       c."language", c."genre", c."metadataSource",
 		       c."readingStatus", c."type", COALESCE(c."libraryId", ''), c."coverAspectRatio",
-		       c."externalRating", c."externalRatingMax", c."externalRatingSource", c."externalRatingUpdatedAt"
+		       c."externalRating", c."externalRatingMax", c."externalRatingSource", c."externalRatingUpdatedAt",
+		       CAST(c."addedAt" AS TEXT), CAST(c."updatedAt" AS TEXT), CAST(c."lastReadAt" AS TEXT)
 		FROM "Comic" c
 		%s %s %s
-	`, whereClause, orderClause, limitClause)
+	`, mainWhere, orderClause, limitClause)
 	}
 
 	rows, err := db.Query(query, paginationArgs...)
@@ -459,7 +526,15 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 	}
 	defer rows.Close()
 
+	type rowCursorMeta struct {
+		rawAddedAt    string
+		rawUpdatedAt  string
+		rawLastReadAt string
+		hasLastReadAt bool
+	}
+
 	var comics []ComicListItem
+	var cursorMetas []rowCursorMeta
 	for rows.Next() {
 		var c ComicListItem
 		var addedAt, updatedAt time.Time
@@ -476,6 +551,7 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 		var extRatingMax sql.NullFloat64
 		var extRatingSource sql.NullString
 		var extRatingUpdatedAtStr sql.NullString
+		var rawAddedAtStr, rawUpdatedAtStr, rawLastReadAtStr sql.NullString
 
 		if err := rows.Scan(
 			&c.ID, &c.Filename, &c.Title, &c.TitleSortKey, &c.PageCount, &c.FileSize,
@@ -485,6 +561,7 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 			&c.Language, &c.Genre, &c.MetadataSource,
 			&c.ReadingStatus, &c.ComicType, &c.LibraryID, &c.CoverAspectRatio,
 			&extRating, &extRatingMax, &extRatingSource, &extRatingUpdatedAtStr,
+			&rawAddedAtStr, &rawUpdatedAtStr, &rawLastReadAtStr,
 		); err != nil {
 			return nil, fmt.Errorf("scan comic: %w", err)
 		}
@@ -531,6 +608,23 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 		c.Categories = []ComicCategoryInfo{}
 
 		comics = append(comics, c)
+		cursorMetas = append(cursorMetas, rowCursorMeta{
+			rawAddedAt:    rawAddedAtStr.String,
+			rawUpdatedAt:  rawUpdatedAtStr.String,
+			rawLastReadAt: rawLastReadAtStr.String,
+			hasLastReadAt: rawLastReadAtStr.Valid,
+		})
+	}
+
+	hasMore := false
+	nextCursor := ""
+	if opts.PageSize > 0 && len(comics) > opts.PageSize {
+		hasMore = true
+		comics = comics[:opts.PageSize]
+		cursorMetas = cursorMetas[:opts.PageSize]
+		lastIdx := len(comics) - 1
+		meta := cursorMetas[lastIdx]
+		nextCursor = buildKeysetCursorFromRow(opts.SortBy, sortDir, comics[lastIdx], meta.rawAddedAt, meta.rawUpdatedAt, meta.rawLastReadAt, meta.hasLastReadAt, baseOffset+len(comics))
 	}
 
 	if comics == nil {
@@ -568,6 +662,8 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 		Page:       page,
 		PageSize:   pageSize,
 		TotalPages: totalPages,
+		NextCursor: nextCursor,
+		HasMore:    hasMore,
 	}, nil
 }
 

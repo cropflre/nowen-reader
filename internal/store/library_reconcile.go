@@ -48,7 +48,7 @@ func ReconcileComicOwnership(keeperID string, duplicateIDs []string, newID, libr
 		return fmt.Errorf("invalid ownership reconciliation identity")
 	}
 	return runSerializedDBWrite("scanner-reconcile-library-ownership", func() error {
-		tx, err := db.Begin()
+		tx, err := beginImmediateTx()
 		if err != nil {
 			return err
 		}

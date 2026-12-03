@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"hash/fnv"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -40,104 +41,101 @@ func RecordReadingActivityWithPosition(comicID, userID, clientSessionID string, 
 		sequence = 0
 	}
 
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return runWriteTx("record-reading-activity", func(tx *sql.Tx) error {
+		var pageCount int
+		if err := tx.QueryRow(`SELECT "pageCount" FROM "Comic" WHERE "id" = ?`, comicID).Scan(&pageCount); err != nil {
+			return err
+		}
+		effectiveTotal := totalPages
+		if pageCount > 0 {
+			effectiveTotal = pageCount
+		}
+		normPage := normalizePageIndex(page, effectiveTotal)
+		clampedRatio := clampPositionRatio(positionRatio)
+		now := time.Now().UTC()
 
-	var pageCount int
-	if err := tx.QueryRow(`SELECT "pageCount" FROM "Comic" WHERE "id" = ?`, comicID).Scan(&pageCount); err != nil {
-		return err
-	}
-	if pageCount > 0 {
-		totalPages = pageCount
-	}
-	page = normalizePageIndex(page, totalPages)
-	clampedRatio := clampPositionRatio(positionRatio)
-	now := time.Now().UTC()
-
-	var sessionID int64
-	var storedComicID string
-	var storedDuration, storedSequence int
-	err = tx.QueryRow(`
-		SELECT "id", "comicId", "duration", "lastSequence" FROM "ReadingSession"
-		WHERE "userId" = ? AND "clientSessionId" = ?
-	`, userID, clientSessionID).Scan(&sessionID, &storedComicID, &storedDuration, &storedSequence)
-	if err == sql.ErrNoRows {
-		if trackProgress {
-			if err := updateReadingProgressTx(tx, comicID, userID, page, totalPages, clampedRatio, now); err != nil {
+		var sessionID int64
+		var storedComicID string
+		var storedDuration, storedSequence int
+		err := tx.QueryRow(`
+			SELECT "id", "comicId", "duration", "lastSequence" FROM "ReadingSession"
+			WHERE "userId" = ? AND "clientSessionId" = ?
+		`, userID, clientSessionID).Scan(&sessionID, &storedComicID, &storedDuration, &storedSequence)
+		if err == sql.ErrNoRows {
+			if trackProgress {
+				if err := updateReadingProgressTx(tx, comicID, userID, normPage, effectiveTotal, clampedRatio, now); err != nil {
+					return err
+				}
+			}
+			var endedAt interface{}
+			if finalize {
+				endedAt = now
+			}
+			_, err = tx.Exec(`
+				INSERT INTO "ReadingSession"
+					("comicId", "userId", "clientSessionId", "startedAt", "lastActiveAt", "endedAt", "startPage", "endPage", "duration", "lastSequence")
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, comicID, userID, clientSessionID, now, now, endedAt, normPage, normPage, activeSeconds, sequence)
+			if err != nil {
 				return err
 			}
+			if activeSeconds > 0 {
+				if err := incrementReadingTimeTx(tx, comicID, userID, activeSeconds); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
-		var endedAt interface{}
-		if finalize {
-			endedAt = now
-		}
-		_, err = tx.Exec(`
-			INSERT INTO "ReadingSession"
-				("comicId", "userId", "clientSessionId", "startedAt", "lastActiveAt", "endedAt", "startPage", "endPage", "duration", "lastSequence")
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, comicID, userID, clientSessionID, now, now, endedAt, page, page, activeSeconds, sequence)
 		if err != nil {
 			return err
 		}
-		if activeSeconds > 0 {
-			if err := incrementReadingTimeTx(tx, comicID, userID, activeSeconds); err != nil {
+		if storedComicID != comicID {
+			return fmt.Errorf("clientSessionId belongs to another comic")
+		}
+		isCurrent := sequence > storedSequence
+		if trackProgress && isCurrent {
+			if err := updateReadingProgressTx(tx, comicID, userID, normPage, effectiveTotal, clampedRatio, now); err != nil {
 				return err
 			}
 		}
-		return tx.Commit()
-	}
-	if err != nil {
-		return err
-	}
-	if storedComicID != comicID {
-		return fmt.Errorf("clientSessionId belongs to another comic")
-	}
-	isCurrent := sequence > storedSequence
-	if trackProgress && isCurrent {
-		if err := updateReadingProgressTx(tx, comicID, userID, page, totalPages, clampedRatio, now); err != nil {
-			return err
-		}
-	}
 
-	newDuration := activeSeconds
-	if storedDuration > newDuration {
-		newDuration = storedDuration
-	}
-	if isCurrent {
-		if finalize {
-			_, err = tx.Exec(`
-				UPDATE "ReadingSession"
-				SET "endPage" = ?, "duration" = ?, "lastActiveAt" = ?, "lastSequence" = ?, "endedAt" = COALESCE("endedAt", ?)
-				WHERE "id" = ?
-			`, page, newDuration, now, sequence, now, sessionID)
-		} else {
-			_, err = tx.Exec(`
-				UPDATE "ReadingSession"
-				SET "endPage" = ?, "duration" = ?, "lastActiveAt" = ?, "lastSequence" = ?
-				WHERE "id" = ?
-			`, page, newDuration, now, sequence, sessionID)
+		newDuration := activeSeconds
+		if storedDuration > newDuration {
+			newDuration = storedDuration
 		}
-	} else if finalize {
-		_, err = tx.Exec(`
-			UPDATE "ReadingSession"
-			SET "duration" = ?, "lastActiveAt" = ?, "endedAt" = COALESCE("endedAt", ?)
-			WHERE "id" = ?
-		`, newDuration, now, now, sessionID)
-	} else if newDuration > storedDuration {
-		_, err = tx.Exec(`UPDATE "ReadingSession" SET "duration" = ?, "lastActiveAt" = ? WHERE "id" = ?`, newDuration, now, sessionID)
-	}
-	if err != nil {
-		return err
-	}
-	if delta := newDuration - storedDuration; delta > 0 {
-		if err := incrementReadingTimeTx(tx, comicID, userID, delta); err != nil {
+		if isCurrent {
+			if finalize {
+				_, err = tx.Exec(`
+					UPDATE "ReadingSession"
+					SET "endPage" = ?, "duration" = ?, "lastActiveAt" = ?, "lastSequence" = ?, "endedAt" = COALESCE("endedAt", ?)
+					WHERE "id" = ?
+				`, normPage, newDuration, now, sequence, now, sessionID)
+			} else {
+				_, err = tx.Exec(`
+					UPDATE "ReadingSession"
+					SET "endPage" = ?, "duration" = ?, "lastActiveAt" = ?, "lastSequence" = ?
+					WHERE "id" = ?
+				`, normPage, newDuration, now, sequence, sessionID)
+			}
+		} else if finalize {
+			_, err = tx.Exec(`
+				UPDATE "ReadingSession"
+				SET "duration" = ?, "lastActiveAt" = ?, "endedAt" = COALESCE("endedAt", ?)
+				WHERE "id" = ?
+			`, newDuration, now, now, sessionID)
+		} else if newDuration > storedDuration {
+			_, err = tx.Exec(`UPDATE "ReadingSession" SET "duration" = ?, "lastActiveAt" = ? WHERE "id" = ?`, newDuration, now, sessionID)
+		}
+		if err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		if delta := newDuration - storedDuration; delta > 0 {
+			if err := incrementReadingTimeTx(tx, comicID, userID, delta); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func incrementReadingTimeTx(tx *sql.Tx, comicID, userID string, seconds int) error {
@@ -187,71 +185,66 @@ func GetReadingSessionComicID(sessionID int) (string, error) {
 
 // EndReadingSession 完成一个阅读会话并更新漫画的总阅读时间。
 func EndReadingSession(sessionID int, endPage int, duration int, userID ...string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	var comicID, sessionUserID string
-	var endedAt sql.NullTime
-	var pageCount int
-	err = tx.QueryRow(`
-		SELECT rs."comicId", rs."userId", rs."endedAt", c."pageCount"
-		FROM "ReadingSession" rs
-		JOIN "Comic" c ON c."id" = rs."comicId"
-		WHERE rs."id" = ?
-	`, sessionID).Scan(&comicID, &sessionUserID, &endedAt, &pageCount)
-	if err != nil {
-		return err
-	}
-	if endedAt.Valid {
-		return nil
-	}
-
-	endPage = normalizePageIndex(endPage, pageCount)
-	if duration < 0 {
-		duration = 0
-	}
-
-	now := time.Now().UTC().Format(time.RFC3339)
-	result, err := tx.Exec(`
-		UPDATE "ReadingSession" SET "endedAt" = ?, "endPage" = ?, "duration" = ?
-		WHERE "id" = ? AND "endedAt" IS NULL
-	`, now, endPage, duration, sessionID)
-	if err != nil {
-		return err
-	}
-	updated, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if updated == 0 {
-		return tx.Commit()
-	}
-
-	_, err = tx.Exec(`
-		UPDATE "Comic" SET "totalReadTime" = "totalReadTime" + ? WHERE "id" = ?
-	`, duration, comicID)
-	if err != nil {
-		return err
-	}
-
-	uid := sessionUserID
-	if uid == "" && len(userID) > 0 {
-		uid = userID[0]
-	}
-	if uid != "" {
-		_, err = tx.Exec(`
-			INSERT INTO "UserComicState" ("userId", "comicId", "totalReadTime")
-			VALUES (?, ?, ?)
-			ON CONFLICT("userId", "comicId") DO UPDATE SET "totalReadTime" = "totalReadTime" + ?
-		`, uid, comicID, duration, duration)
+	return runWriteTx("end-reading-session", func(tx *sql.Tx) error {
+		var comicID, sessionUserID string
+		var endedAt sql.NullTime
+		var pageCount int
+		err := tx.QueryRow(`
+			SELECT rs."comicId", rs."userId", rs."endedAt", c."pageCount"
+			FROM "ReadingSession" rs
+			JOIN "Comic" c ON c."id" = rs."comicId"
+			WHERE rs."id" = ?
+		`, sessionID).Scan(&comicID, &sessionUserID, &endedAt, &pageCount)
 		if err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		if endedAt.Valid {
+			return nil
+		}
+
+		normEndPage := normalizePageIndex(endPage, pageCount)
+		dur := duration
+		if dur < 0 {
+			dur = 0
+		}
+
+		now := time.Now().UTC().Format(time.RFC3339)
+		result, err := tx.Exec(`
+			UPDATE "ReadingSession" SET "endedAt" = ?, "endPage" = ?, "duration" = ?
+			WHERE "id" = ? AND "endedAt" IS NULL
+		`, now, normEndPage, dur, sessionID)
+		if err != nil {
+			return err
+		}
+		updated, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if updated == 0 {
+			return nil
+		}
+
+		if _, err := tx.Exec(`
+			UPDATE "Comic" SET "totalReadTime" = "totalReadTime" + ? WHERE "id" = ?
+		`, dur, comicID); err != nil {
+			return err
+		}
+
+		uid := sessionUserID
+		if uid == "" && len(userID) > 0 {
+			uid = userID[0]
+		}
+		if uid != "" {
+			if _, err := tx.Exec(`
+				INSERT INTO "UserComicState" ("userId", "comicId", "totalReadTime")
+				VALUES (?, ?, ?)
+				ON CONFLICT("userId", "comicId") DO UPDATE SET "totalReadTime" = "totalReadTime" + ?
+			`, uid, comicID, dur, dur); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // ============================================================
@@ -432,241 +425,497 @@ type DuplicateComicInfo struct {
 	Format    string `json:"format,omitempty"` // cbz, cbr, pdf, zip 等
 }
 
+type dupComicRow struct {
+	ID        string
+	Filename  string
+	Title     string
+	FileSize  int64
+	PageCount int
+	AddedAt   time.Time
+	Author    string
+	Genre     string
+	MD5Hash   string
+}
+
+func dupRowToInfo(c dupComicRow) DuplicateComicInfo {
+	ext := strings.ToLower(filepath.Ext(c.Filename))
+	if ext != "" {
+		ext = ext[1:]
+	}
+	return DuplicateComicInfo{
+		ID:        c.ID,
+		Filename:  c.Filename,
+		Title:     c.Title,
+		FileSize:  c.FileSize,
+		PageCount: c.PageCount,
+		AddedAt:   c.AddedAt.UTC().Format(time.RFC3339Nano),
+		CoverURL:  BuildComicCoverURL(c.ID),
+		Author:    c.Author,
+		Genre:     c.Genre,
+		Format:    ext,
+	}
+}
+
+func fetchDupComicRowsByIDs(ids []string) (map[string]dupComicRow, error) {
+	result := make(map[string]dupComicRow, len(ids))
+	for start := 0; start < len(ids); start += seriesMembershipBatchSize {
+		end := start + seriesMembershipBatchSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		batch := ids[start:end]
+		args := make([]interface{}, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		rows, err := db.Query(`
+			SELECT "id", "filename", "title", "fileSize", "pageCount", "addedAt",
+			       COALESCE("author", ''), COALESCE("genre", ''), COALESCE("md5Hash", '')
+			FROM "Comic"
+			WHERE "id" IN (`+placeholders(len(batch))+`)
+		`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var c dupComicRow
+			if rows.Scan(&c.ID, &c.Filename, &c.Title, &c.FileSize, &c.PageCount, &c.AddedAt, &c.Author, &c.Genre, &c.MD5Hash) == nil {
+				result[c.ID] = c
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return result, nil
+}
+
+func fnv64aHash(s string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s))
+	return h.Sum64()
+}
+
+func titleQGrams(s string) []string {
+	runes := []rune(s)
+	n := len(runes)
+	if n < 2 {
+		return nil
+	}
+	seen := make(map[string]struct{}, n)
+	grams := make([]string, 0, n)
+	emit := func(q int) {
+		for i := 0; i <= n-q; i++ {
+			g := string(runes[i : i+q])
+			if _, ok := seen[g]; !ok {
+				seen[g] = struct{}{}
+				grams = append(grams, g)
+			}
+		}
+	}
+	// Emit 2-grams for n<=6 and 3-grams for n>=6 so length-6 titles bridge both
+	// 5<->6 (5/6=83.3%) and 6<->7 (6/7=85.7%) similarity boundaries with zero blind spot.
+	if n <= 6 {
+		emit(2)
+	}
+	if n >= 6 {
+		emit(3)
+	}
+	return grams
+}
+
 // DetectDuplicates 通过多种策略查找重复漫画。
-// 4 pass 检测：MD5 哈希（数据库预计算）→ 大小+页数 → 标准化标题 → 模糊标题匹配。
-// libraryIDs 可选：如果非空，只在指定书库范围内检测重复。
-// filterLibraryIDs 为 true 且 libraryIDs 为空时，强制返回空结果，用于无书库权限用户。
+// 4 pass 检测：MD5 哈希（SQL GROUP BY）→ 大小+页数（SQL GROUP BY）→ 标准化标题（流式分批哈希）→ 模糊标题匹配（q-gram 倒排索引）。
+// 避免在百万级书库中一次性加载全表或执行 O(N^2) 两两编辑距离对比。
 func DetectDuplicates(comicsDir string, libraryIDs []string, filterLibraryIDs bool) ([]DuplicateGroup, error) {
-	var rows *sql.Rows
-	var err error
 	if filterLibraryIDs && len(libraryIDs) == 0 {
 		return []DuplicateGroup{}, nil
 	}
+
+	var libFilterClause string
+	var libArgs []interface{}
 	if len(libraryIDs) > 0 {
-		// 按书库过滤
-		query := `SELECT "id", "filename", "title", "fileSize", "pageCount", "addedAt",
-		        COALESCE("author", ''), COALESCE("genre", ''), COALESCE("md5Hash", '')
-			FROM "Comic" WHERE "libraryId" IN (` + placeholders(len(libraryIDs)) + `) ` + TitleSortOrderSQL("", "ASC")
-		args := make([]interface{}, len(libraryIDs))
+		libFilterClause = `"libraryId" IN (` + placeholders(len(libraryIDs)) + `)`
+		libArgs = make([]interface{}, len(libraryIDs))
 		for i, id := range libraryIDs {
-			args[i] = id
-		}
-		rows, err = db.Query(query, args...)
-	} else {
-		rows, err = db.Query(`
-			SELECT "id", "filename", "title", "fileSize", "pageCount", "addedAt",
-			       COALESCE("author", ''), COALESCE("genre", ''), COALESCE("md5Hash", '')
-			FROM "Comic" ` + TitleSortOrderSQL("", "ASC") + `
-		`)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	type comicInfo struct {
-		ID        string
-		Filename  string
-		Title     string
-		FileSize  int64
-		PageCount int
-		AddedAt   time.Time
-		Author    string
-		Genre     string
-		MD5Hash   string
-	}
-
-	var comics []comicInfo
-	for rows.Next() {
-		var c comicInfo
-		if rows.Scan(&c.ID, &c.Filename, &c.Title, &c.FileSize, &c.PageCount, &c.AddedAt, &c.Author, &c.Genre, &c.MD5Hash) == nil {
-			comics = append(comics, c)
-		}
-	}
-
-	// 提取文件扩展名作为格式
-	fileFormat := func(filename string) string {
-		ext := strings.ToLower(filepath.Ext(filename))
-		if ext != "" {
-			ext = ext[1:] // 去掉点
-		}
-		return ext
-	}
-
-	toInfo := func(c comicInfo) DuplicateComicInfo {
-		return DuplicateComicInfo{
-			ID:        c.ID,
-			Filename:  c.Filename,
-			Title:     c.Title,
-			FileSize:  c.FileSize,
-			PageCount: c.PageCount,
-			AddedAt:   c.AddedAt.UTC().Format(time.RFC3339Nano),
-			CoverURL:  BuildComicCoverURL(c.ID),
-			Author:    c.Author,
-			Genre:     c.Genre,
-			Format:    fileFormat(c.Filename),
+			libArgs[i] = id
 		}
 	}
 
 	var groups []DuplicateGroup
 	usedIDs := make(map[string]bool)
 
-	// ─── Pass 1: MD5 哈希匹配（数据库预计算）───
-	// 置信度 100%: 文件 MD5 完全相同，内容一定相同
-	hashMap := make(map[string][]comicInfo)
-	var unhashed int
-	for _, c := range comics {
-		if c.MD5Hash == "" {
-			unhashed++
-			continue // MD5 尚未计算，跳过
+	// ─── Pass 1: MD5 哈希匹配（SQLite 侧利用 Comic_md5Hash_idx 预筛候选组）───
+	// 排除空值及图片文件夹哨兵值 'folder'（md5Sync 会把图片文件夹标记为 'folder'）。
+	{
+		subWhere := `"md5Hash" != '' AND "md5Hash" != 'folder'`
+		outerWhere := `c."md5Hash" IN (SELECT "md5Hash" FROM "Comic" WHERE ` + subWhere
+		args := make([]interface{}, 0, len(libArgs)*2)
+		if libFilterClause != "" {
+			outerWhere += ` AND ` + libFilterClause
+			args = append(args, libArgs...)
 		}
-		hashMap[c.MD5Hash] = append(hashMap[c.MD5Hash], c)
-	}
-	for _, arr := range hashMap {
-		if len(arr) > 1 {
-			var infos []DuplicateComicInfo
-			for _, c := range arr {
-				usedIDs[c.ID] = true
-				infos = append(infos, toInfo(c))
+		outerWhere += ` GROUP BY "md5Hash" HAVING COUNT(*) > 1)`
+		if libFilterClause != "" {
+			outerWhere += ` AND c.` + libFilterClause
+			args = append(args, libArgs...)
+		}
+		rows, err := db.Query(`
+			SELECT c."id", c."filename", c."title", c."fileSize", c."pageCount", c."addedAt",
+			       COALESCE(c."author", ''), COALESCE(c."genre", ''), c."md5Hash"
+			FROM "Comic" c
+			WHERE `+outerWhere+`
+			ORDER BY c."md5Hash", c."titleSortKey", c."title", c."id"
+		`, args...)
+		if err != nil {
+			return nil, err
+		}
+		hashGroups := make(map[string][]dupComicRow)
+		var hashOrder []string
+		for rows.Next() {
+			var c dupComicRow
+			if rows.Scan(&c.ID, &c.Filename, &c.Title, &c.FileSize, &c.PageCount, &c.AddedAt, &c.Author, &c.Genre, &c.MD5Hash) == nil {
+				if _, exists := hashGroups[c.MD5Hash]; !exists {
+					hashOrder = append(hashOrder, c.MD5Hash)
+				}
+				hashGroups[c.MD5Hash] = append(hashGroups[c.MD5Hash], c)
 			}
-			groups = append(groups, DuplicateGroup{
-				Reason:     "sameFile",
-				Confidence: 100,
-				Details:    fmt.Sprintf("MD5 hash identical (%s)", arr[0].MD5Hash),
-				Comics:     infos,
-			})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+
+		for _, h := range hashOrder {
+			arr := hashGroups[h]
+			if len(arr) > 1 {
+				infos := make([]DuplicateComicInfo, 0, len(arr))
+				for _, c := range arr {
+					usedIDs[c.ID] = true
+					infos = append(infos, dupRowToInfo(c))
+				}
+				groups = append(groups, DuplicateGroup{
+					Reason:     "sameFile",
+					Confidence: 100,
+					Details:    fmt.Sprintf("MD5 hash identical (%s)", arr[0].MD5Hash),
+					Comics:     infos,
+				})
+			}
 		}
 	}
 
-	// ─── Pass 2: Same fileSize + pageCount ───
-	// 置信度 80%: 大小和页数完全一致
-	sizePageMap := make(map[string][]comicInfo)
-	for _, c := range comics {
-		if usedIDs[c.ID] {
-			continue
+	// ─── Pass 2: Same fileSize + pageCount（SQLite 侧利用 Comic_fileSize_pageCount_idx 预筛）───
+	// 排除 fileSize <= 0 或尚未解析/解析失败（pageCount <= 0）的记录，避免大库入库期误判重复。
+	{
+		subSQL := `SELECT "fileSize", "pageCount" FROM "Comic" WHERE "fileSize" > 0 AND "pageCount" > 0`
+		args := make([]interface{}, 0, len(libArgs)*2)
+		if libFilterClause != "" {
+			subSQL += ` AND ` + libFilterClause
+			args = append(args, libArgs...)
 		}
-		key := fmt.Sprintf("%d_%d", c.FileSize, c.PageCount)
-		sizePageMap[key] = append(sizePageMap[key], c)
-	}
-	for _, arr := range sizePageMap {
-		if len(arr) > 1 {
-			var infos []DuplicateComicInfo
-			for _, c := range arr {
-				usedIDs[c.ID] = true
-				infos = append(infos, toInfo(c))
+		subSQL += ` GROUP BY "fileSize", "pageCount" HAVING COUNT(*) > 1`
+		outerSQL := `
+			SELECT c."id", c."filename", c."title", c."fileSize", c."pageCount", c."addedAt",
+			       COALESCE(c."author", ''), COALESCE(c."genre", ''), COALESCE(c."md5Hash", '')
+			FROM "Comic" c
+			JOIN (` + subSQL + `) d ON d."fileSize" = c."fileSize" AND d."pageCount" = c."pageCount"
+			WHERE c."fileSize" > 0 AND c."pageCount" > 0
+		`
+		if libFilterClause != "" {
+			outerSQL += ` AND c.` + libFilterClause
+			args = append(args, libArgs...)
+		}
+		outerSQL += ` ORDER BY c."fileSize", c."pageCount", c."titleSortKey", c."title", c."id"`
+
+		rows, err := db.Query(outerSQL, args...)
+		if err != nil {
+			return nil, err
+		}
+		type sizePageKey struct {
+			size  int64
+			pages int
+		}
+		sizePageGroups := make(map[sizePageKey][]dupComicRow)
+		var spOrder []sizePageKey
+		for rows.Next() {
+			var c dupComicRow
+			if rows.Scan(&c.ID, &c.Filename, &c.Title, &c.FileSize, &c.PageCount, &c.AddedAt, &c.Author, &c.Genre, &c.MD5Hash) == nil {
+				if usedIDs[c.ID] {
+					continue
+				}
+				k := sizePageKey{size: c.FileSize, pages: c.PageCount}
+				if _, exists := sizePageGroups[k]; !exists {
+					spOrder = append(spOrder, k)
+				}
+				sizePageGroups[k] = append(sizePageGroups[k], c)
 			}
-			groups = append(groups, DuplicateGroup{
-				Reason:     "sameSize",
-				Confidence: 80,
-				Details:    fmt.Sprintf("File size: %d bytes, Pages: %d", arr[0].FileSize, arr[0].PageCount),
-				Comics:     infos,
-			})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+
+		for _, k := range spOrder {
+			arr := sizePageGroups[k]
+			if len(arr) > 1 {
+				infos := make([]DuplicateComicInfo, 0, len(arr))
+				for _, c := range arr {
+					usedIDs[c.ID] = true
+					infos = append(infos, dupRowToInfo(c))
+				}
+				groups = append(groups, DuplicateGroup{
+					Reason:     "sameSize",
+					Confidence: 80,
+					Details:    fmt.Sprintf("File size: %d bytes, Pages: %d", arr[0].FileSize, arr[0].PageCount),
+					Comics:     infos,
+				})
+			}
 		}
 	}
 
-	// ─── Pass 3: Normalized title ───
-	// 置信度 70%: 去除标点/空格/卷号后标题相同
-	titleMap := make(map[string][]comicInfo)
-	for _, c := range comics {
-		if usedIDs[c.ID] {
-			continue
-		}
-		normalized := normalizeTitle(c.Title)
-		if normalized == "" {
-			continue
-		}
-		titleMap[normalized] = append(titleMap[normalized], c)
-	}
-	for _, arr := range titleMap {
-		if len(arr) > 1 {
-			var infos []DuplicateComicInfo
-			for _, c := range arr {
-				usedIDs[c.ID] = true
-				infos = append(infos, toInfo(c))
-			}
-			// 如果同组漫画有相同作者，提高置信度
-			confidence := 70
-			var authors []string
-			for _, c := range arr {
-				authors = append(authors, c.Author)
-			}
-			if hasDuplicateAuthor(authors) {
-				confidence = 85
-			}
-			groups = append(groups, DuplicateGroup{
-				Reason:     "sameName",
-				Confidence: confidence,
-				Details:    fmt.Sprintf("Normalized title: %s", normalizeTitle(arr[0].Title)),
-				Comics:     infos,
-			})
-		}
-	}
-
-	// ─── Pass 4: Fuzzy title matching (编辑距离/相似度) ───
-	// 置信度 40-65%: 标题高度相似但不完全相同
-	type fuzzyCandidate struct {
-		comic      comicInfo
+	// ─── Pass 3: Normalized title（按 id 游标流式扫轻量 (id, title)，仅回查冲突桶）───
+	const streamBatch = 2000
+	const maxFuzzyCandidates = 100000
+	type fuzzyRef struct {
+		id         string
 		normalized string
-	}
-	var fuzzyCandidates []fuzzyCandidate
-	for _, c := range comics {
-		if usedIDs[c.ID] {
-			continue
-		}
-		norm := normalizeTitle(c.Title)
-		if norm == "" || utf8.RuneCountInString(norm) < 3 {
-			continue
-		}
-		fuzzyCandidates = append(fuzzyCandidates, fuzzyCandidate{comic: c, normalized: norm})
+		runeLen    int
 	}
 
-	// 两两比较模糊候选项
-	fuzzyUsed := make(map[string]bool)
-	fuzzyGroups := make(map[int][]fuzzyCandidate) // groupID -> candidates
-	groupCounter := 0
-	candidateGroup := make(map[string]int) // comicID -> groupID
+	firstByHash := make(map[uint64]string)
+	dupHashIDs := make(map[uint64][]string)
+	var fuzzyRefs []fuzzyRef
 
-	for i := 0; i < len(fuzzyCandidates); i++ {
-		if fuzzyUsed[fuzzyCandidates[i].comic.ID] {
-			continue
+	lastID := ""
+	for {
+		var query string
+		var args []interface{}
+		if libFilterClause != "" {
+			query = `SELECT "id", "title" FROM "Comic" WHERE ` + libFilterClause + ` AND "id" > ? ORDER BY "id" ASC LIMIT ?`
+			args = append(args, libArgs...)
+			args = append(args, lastID, streamBatch)
+		} else {
+			query = `SELECT "id", "title" FROM "Comic" WHERE "id" > ? ORDER BY "id" ASC LIMIT ?`
+			args = append(args, lastID, streamBatch)
 		}
-		for j := i + 1; j < len(fuzzyCandidates); j++ {
-			if fuzzyUsed[fuzzyCandidates[j].comic.ID] {
+		rows, err := db.Query(query, args...)
+		if err != nil {
+			return nil, err
+		}
+		count := 0
+		for rows.Next() {
+			var id, title string
+			if rows.Scan(&id, &title) != nil {
 				continue
 			}
-			sim := titleSimilarity(fuzzyCandidates[i].normalized, fuzzyCandidates[j].normalized)
-			if sim >= 0.80 {
-				// 查找或创建组
-				gid, ok := candidateGroup[fuzzyCandidates[i].comic.ID]
-				if !ok {
-					gid = groupCounter
-					groupCounter++
-					candidateGroup[fuzzyCandidates[i].comic.ID] = gid
-					fuzzyGroups[gid] = append(fuzzyGroups[gid], fuzzyCandidates[i])
-					fuzzyUsed[fuzzyCandidates[i].comic.ID] = true
+			lastID = id
+			count++
+			if usedIDs[id] {
+				continue
+			}
+			norm := normalizeTitle(title)
+			if norm == "" {
+				continue
+			}
+			h := fnv64aHash(norm)
+			if firstID, exists := firstByHash[h]; exists {
+				if len(dupHashIDs[h]) == 0 {
+					dupHashIDs[h] = []string{firstID, id}
+				} else {
+					dupHashIDs[h] = append(dupHashIDs[h], id)
 				}
-				if _, already := candidateGroup[fuzzyCandidates[j].comic.ID]; !already {
-					candidateGroup[fuzzyCandidates[j].comic.ID] = gid
-					fuzzyGroups[gid] = append(fuzzyGroups[gid], fuzzyCandidates[j])
-					fuzzyUsed[fuzzyCandidates[j].comic.ID] = true
+			} else {
+				firstByHash[h] = id
+				rLen := utf8.RuneCountInString(norm)
+				if rLen >= 3 && len(fuzzyRefs) < maxFuzzyCandidates {
+					fuzzyRefs = append(fuzzyRefs, fuzzyRef{id: id, normalized: norm, runeLen: rLen})
+				}
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+		if count < streamBatch {
+			break
+		}
+	}
+	// Release hash map before hydrating candidate rows
+	firstByHash = nil
+
+	if len(dupHashIDs) > 0 {
+		candidateIDs := make([]string, 0, len(dupHashIDs)*2)
+		for _, ids := range dupHashIDs {
+			candidateIDs = append(candidateIDs, ids...)
+		}
+		rowMap, err := fetchDupComicRowsByIDs(candidateIDs)
+		if err != nil {
+			return nil, err
+		}
+		titleMap := make(map[string][]dupComicRow, len(dupHashIDs))
+		for _, ids := range dupHashIDs {
+			for _, id := range ids {
+				if c, ok := rowMap[id]; ok && !usedIDs[c.ID] {
+					norm := normalizeTitle(c.Title)
+					if norm != "" {
+						titleMap[norm] = append(titleMap[norm], c)
+					}
+				}
+			}
+		}
+		for norm, arr := range titleMap {
+			if len(arr) > 1 {
+				sort.Slice(arr, func(i, j int) bool {
+					return arr[i].Title < arr[j].Title || (arr[i].Title == arr[j].Title && arr[i].ID < arr[j].ID)
+				})
+				infos := make([]DuplicateComicInfo, 0, len(arr))
+				authors := make([]string, 0, len(arr))
+				for _, c := range arr {
+					usedIDs[c.ID] = true
+					infos = append(infos, dupRowToInfo(c))
+					authors = append(authors, c.Author)
+				}
+				confidence := 70
+				if hasDuplicateAuthor(authors) {
+					confidence = 85
+				}
+				groups = append(groups, DuplicateGroup{
+					Reason:     "sameName",
+					Confidence: confidence,
+					Details:    fmt.Sprintf("Normalized title: %s", norm),
+					Comics:     infos,
+				})
+			}
+		}
+	}
+
+	// ─── Pass 4: Fuzzy title matching（长度带 + q-gram 倒排索引替代 O(N^2)）───
+	filteredFuzzy := fuzzyRefs[:0]
+	for _, fr := range fuzzyRefs {
+		if !usedIDs[fr.id] {
+			filteredFuzzy = append(filteredFuzzy, fr)
+		}
+	}
+	fuzzyRefs = filteredFuzzy
+
+	fuzzyUsed := make(map[int]bool)
+	fuzzyGroups := make(map[int][]int) // groupID -> indices into fuzzyRefs
+	groupCounter := 0
+	candidateGroup := make(map[int]int)
+
+	linkPair := func(i, j int) {
+		if fuzzyUsed[i] && fuzzyUsed[j] {
+			return
+		}
+		lenA, lenB := fuzzyRefs[i].runeLen, fuzzyRefs[j].runeLen
+		// Length-band lower bound: sim >= 0.80 requires min/max >= 0.80
+		if lenB*5 < lenA*4 || lenA*5 < lenB*4 {
+			return
+		}
+		if titleSimilarity(fuzzyRefs[i].normalized, fuzzyRefs[j].normalized) >= 0.80 {
+			gid, ok := candidateGroup[i]
+			if !ok {
+				gid = groupCounter
+				groupCounter++
+				candidateGroup[i] = gid
+				fuzzyGroups[gid] = append(fuzzyGroups[gid], i)
+				fuzzyUsed[i] = true
+			}
+			if _, already := candidateGroup[j]; !already {
+				candidateGroup[j] = gid
+				fuzzyGroups[gid] = append(fuzzyGroups[gid], j)
+				fuzzyUsed[j] = true
+			}
+		}
+	}
+
+	if len(fuzzyRefs) <= 200 {
+		for i := 0; i < len(fuzzyRefs); i++ {
+			if fuzzyUsed[i] {
+				continue
+			}
+			for j := i + 1; j < len(fuzzyRefs); j++ {
+				if fuzzyUsed[j] {
+					continue
+				}
+				linkPair(i, j)
+			}
+		}
+	} else {
+		const maxPostingList = 200
+		inverted := make(map[string][]int, len(fuzzyRefs)*2)
+		for i, fr := range fuzzyRefs {
+			for _, g := range titleQGrams(fr.normalized) {
+				list := inverted[g]
+				if len(list) <= maxPostingList {
+					inverted[g] = append(list, i)
+				}
+			}
+		}
+		for i, fr := range fuzzyRefs {
+			if fuzzyUsed[i] {
+				continue
+			}
+			seenPeer := make(map[int]struct{})
+			for _, g := range titleQGrams(fr.normalized) {
+				postings := inverted[g]
+				if len(postings) > maxPostingList {
+					continue // skip ultra-high-frequency stopword q-grams
+				}
+				for _, j := range postings {
+					if j <= i || fuzzyUsed[j] {
+						continue
+					}
+					if _, done := seenPeer[j]; done {
+						continue
+					}
+					seenPeer[j] = struct{}{}
+					linkPair(i, j)
 				}
 			}
 		}
 	}
 
-	for _, arr := range fuzzyGroups {
-		if len(arr) > 1 {
-			var infos []DuplicateComicInfo
-			var titles []string
-			for _, fc := range arr {
-				infos = append(infos, toInfo(fc.comic))
-				titles = append(titles, fc.comic.Title)
+	if len(fuzzyGroups) > 0 {
+		fuzzyIDs := make([]string, 0, len(fuzzyGroups)*2)
+		for _, idxs := range fuzzyGroups {
+			if len(idxs) > 1 {
+				for _, idx := range idxs {
+					fuzzyIDs = append(fuzzyIDs, fuzzyRefs[idx].id)
+				}
 			}
-			// 计算组内最低相似度作为置信度参考
+		}
+		rowMap, err := fetchDupComicRowsByIDs(fuzzyIDs)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, idxs := range fuzzyGroups {
+			if len(idxs) <= 1 {
+				continue
+			}
+			infos := make([]DuplicateComicInfo, 0, len(idxs))
+			titles := make([]string, 0, len(idxs))
+			authors := make([]string, 0, len(idxs))
+			for _, idx := range idxs {
+				if c, ok := rowMap[fuzzyRefs[idx].id]; ok {
+					infos = append(infos, dupRowToInfo(c))
+					titles = append(titles, c.Title)
+					authors = append(authors, c.Author)
+				}
+			}
+			if len(infos) <= 1 {
+				continue
+			}
 			minSim := 1.0
-			for a := 0; a < len(arr); a++ {
-				for b := a + 1; b < len(arr); b++ {
-					s := titleSimilarity(arr[a].normalized, arr[b].normalized)
+			for a := 0; a < len(idxs); a++ {
+				for b := a + 1; b < len(idxs); b++ {
+					s := titleSimilarity(fuzzyRefs[idxs[a]].normalized, fuzzyRefs[idxs[b]].normalized)
 					if s < minSim {
 						minSim = s
 					}
@@ -675,11 +924,6 @@ func DetectDuplicates(comicsDir string, libraryIDs []string, filterLibraryIDs bo
 			confidence := int(minSim * 65) // 0.80 → 52, 1.0 → 65
 			if confidence < 40 {
 				confidence = 40
-			}
-			// 如果有相同作者，提高置信度
-			var authors []string
-			for _, fc := range arr {
-				authors = append(authors, fc.comic.Author)
 			}
 			if hasDuplicateAuthor(authors) {
 				confidence += 15

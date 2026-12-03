@@ -1,9 +1,11 @@
 ﻿package handler
 
 import (
+	"bufio"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -11,6 +13,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
+
+const exportStreamBatchSize = 1000
 
 // ExportHandler 处理数据导出相关的API请求。
 type ExportHandler struct{}
@@ -20,18 +24,96 @@ func NewExportHandler() *ExportHandler {
 	return &ExportHandler{}
 }
 
-// ExportJSON 导出所有阅读数据为JSON格式。
+// ExportJSON 流式导出所有阅读数据为JSON格式，避免百万级书库全量装入内存 OOM。
 func (h *ExportHandler) ExportJSON(c *gin.Context) {
-	data, err := collectExportData(getUserID(c))
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
+	userID := getUserID(c)
+	var libraryIDs []string
+	if userID != "" {
+		if ids, err := store.GetUserAccessibleLibraryIDs(userID); err == nil {
+			libraryIDs = ids
+		}
 	}
 
+	stats, statsErr := store.GetEnhancedReadingStats(userID)
+	tags, tagsErr := store.GetAllTags()
+	categories, catsErr := store.GetAllCategories()
+
 	filename := fmt.Sprintf("nowen-reader-export-%s.json", time.Now().Format("2006-01-02"))
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
-	c.Header("Content-Type", "application/json; charset=utf-8")
-	c.JSON(http.StatusOK, data)
+	var bw *bufio.Writer
+	started := false
+	startStream := func() {
+		if started {
+			return
+		}
+		started = true
+		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
+		c.Header("Content-Type", "application/json; charset=utf-8")
+		c.Status(http.StatusOK)
+		bw = bufio.NewWriterSize(c.Writer, 64*1024)
+		exportedAt, _ := json.Marshal(time.Now().UTC().Format(time.RFC3339))
+		_, _ = bw.WriteString(`{"exportedAt":`)
+		_, _ = bw.Write(exportedAt)
+		_, _ = bw.WriteString(`,"version":"1.0","comics":[`)
+	}
+
+	first := true
+	totalComics, err := store.StreamComicsForExport(store.ComicListOptions{
+		FilterLibraryIDs: true,
+		LibraryIDs:       libraryIDs,
+		UserID:           userID,
+	}, exportStreamBatchSize, func(batch []store.ComicListItem) error {
+		startStream()
+		for _, item := range batch {
+			if !first {
+				if err := bw.WriteByte(','); err != nil {
+					return err
+				}
+			}
+			first = false
+			raw, mErr := json.Marshal(item)
+			if mErr != nil {
+				return mErr
+			}
+			if _, err := bw.Write(raw); err != nil {
+				return err
+			}
+		}
+		return bw.Flush()
+	})
+	if err != nil {
+		if !started {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		log.Printf("[ExportJSON] stream comics failed mid-stream: %v", err)
+		_ = bw.Flush()
+		return
+	}
+	startStream()
+	defer bw.Flush()
+
+	_, _ = bw.WriteString(`],"totalComics":`)
+	_, _ = bw.WriteString(strconv.Itoa(totalComics))
+
+	if statsErr == nil && stats != nil {
+		if raw, mErr := json.Marshal(stats); mErr == nil {
+			_, _ = bw.WriteString(`,"readingStats":`)
+			_, _ = bw.Write(raw)
+		}
+	}
+	if tagsErr == nil {
+		if raw, mErr := json.Marshal(tags); mErr == nil {
+			_, _ = bw.WriteString(`,"tags":`)
+			_, _ = bw.Write(raw)
+		}
+	}
+	if catsErr == nil {
+		if raw, mErr := json.Marshal(categories); mErr == nil {
+			_, _ = bw.WriteString(`,"categories":`)
+			_, _ = bw.Write(raw)
+		}
+	}
+	_, _ = bw.WriteString("}\n")
 }
 
 // ExportCSV 导出阅读会话数据为CSV格式。
@@ -80,7 +162,7 @@ func (h *ExportHandler) ExportCSV(c *gin.Context) {
 	}
 }
 
-// ExportComicsCSV 导出漫画库为CSV格式。
+// ExportComicsCSV 流式导出漫画库为CSV格式。
 func (h *ExportHandler) ExportComicsCSV(c *gin.Context) {
 	uid := getUserID(c)
 	var libraryIDs []string
@@ -90,137 +172,91 @@ func (h *ExportHandler) ExportComicsCSV(c *gin.Context) {
 		}
 	}
 
-	result, err := store.GetAllComics(store.ComicListOptions{
-		Page:             1,
-		PageSize:         0, // 全部
-		SortBy:           "title",
+	filename := fmt.Sprintf("nowen-reader-comics-%s.csv", time.Now().Format("2006-01-02"))
+	var w *csv.Writer
+	started := false
+	startStream := func() {
+		if started {
+			return
+		}
+		started = true
+		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
+		c.Header("Content-Type", "text/csv; charset=utf-8")
+		c.Status(http.StatusOK)
+		_, _ = c.Writer.Write([]byte{0xEF, 0xBB, 0xBF})
+		w = csv.NewWriter(c.Writer)
+		_ = w.Write([]string{
+			"ID", "标题", "文件名", "作者", "出版社", "年份",
+			"类型", "题材", "语言", "页数", "文件大小(bytes)",
+			"阅读进度(%)", "总阅读时长(秒)", "评分", "收藏",
+			"标签", "分类", "添加时间", "最后阅读时间",
+		})
+	}
+
+	_, err := store.StreamComicsForExport(store.ComicListOptions{
 		FilterLibraryIDs: uid != "",
 		LibraryIDs:       libraryIDs,
 		UserID:           uid,
+	}, exportStreamBatchSize, func(batch []store.ComicListItem) error {
+		startStream()
+		for _, item := range batch {
+			tags := ""
+			for i, t := range item.Tags {
+				if i > 0 {
+					tags += "; "
+				}
+				tags += t.Name
+			}
+			cats := ""
+			for i, cat := range item.Categories {
+				if i > 0 {
+					cats += "; "
+				}
+				cats += cat.Name
+			}
+			progress := 0
+			if item.PageCount > 0 {
+				progress = item.LastReadPage * 100 / item.PageCount
+			}
+			rating := ""
+			if item.Rating != nil {
+				rating = strconv.Itoa(*item.Rating)
+			}
+			fav := "否"
+			if item.IsFavorite {
+				fav = "是"
+			}
+			year := ""
+			if item.Year != nil {
+				year = strconv.Itoa(*item.Year)
+			}
+			lastRead := ""
+			if item.LastReadAt != nil {
+				lastRead = *item.LastReadAt
+			}
+
+			if err := w.Write([]string{
+				item.ID, item.Title, item.Filename, item.Author, item.Publisher, year,
+				item.ComicType, item.Genre, item.Language,
+				strconv.Itoa(item.PageCount), strconv.FormatInt(item.FileSize, 10),
+				strconv.Itoa(progress), strconv.Itoa(item.TotalReadTime), rating, fav,
+				tags, cats, item.AddedAt, lastRead,
+			}); err != nil {
+				return err
+			}
+		}
+		w.Flush()
+		return w.Error()
 	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		if !started {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		log.Printf("[ExportComicsCSV] stream comics failed mid-stream: %v", err)
+		w.Flush()
 		return
 	}
-
-	filename := fmt.Sprintf("nowen-reader-comics-%s.csv", time.Now().Format("2006-01-02"))
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
-	c.Header("Content-Type", "text/csv; charset=utf-8")
-	c.Writer.Write([]byte{0xEF, 0xBB, 0xBF})
-
-	w := csv.NewWriter(c.Writer)
-	defer w.Flush()
-
-	w.Write([]string{
-		"ID", "标题", "文件名", "作者", "出版社", "年份",
-		"类型", "题材", "语言", "页数", "文件大小(bytes)",
-		"阅读进度(%)", "总阅读时长(秒)", "评分", "收藏",
-		"标签", "分类", "添加时间", "最后阅读时间",
-	})
-
-	for _, c := range result.Comics {
-		// 组合标签名
-		tags := ""
-		for i, t := range c.Tags {
-			if i > 0 {
-				tags += "; "
-			}
-			tags += t.Name
-		}
-		// 组合分类名
-		cats := ""
-		for i, cat := range c.Categories {
-			if i > 0 {
-				cats += "; "
-			}
-			cats += cat.Name
-		}
-		// 阅读进度
-		progress := 0
-		if c.PageCount > 0 {
-			progress = c.LastReadPage * 100 / c.PageCount
-		}
-		// 评分
-		rating := ""
-		if c.Rating != nil {
-			rating = strconv.Itoa(*c.Rating)
-		}
-		// 收藏
-		fav := "否"
-		if c.IsFavorite {
-			fav = "是"
-		}
-		// 年份
-		year := ""
-		if c.Year != nil {
-			year = strconv.Itoa(*c.Year)
-		}
-		// 最后阅读
-		lastRead := ""
-		if c.LastReadAt != nil {
-			lastRead = *c.LastReadAt
-		}
-
-		w.Write([]string{
-			c.ID, c.Title, c.Filename, c.Author, c.Publisher, year,
-			c.ComicType, c.Genre, c.Language,
-			strconv.Itoa(c.PageCount), strconv.FormatInt(c.FileSize, 10),
-			strconv.Itoa(progress), strconv.Itoa(c.TotalReadTime), rating, fav,
-			tags, cats, c.AddedAt, lastRead,
-		})
-	}
-}
-
-// collectExportData 收集完整的导出数据。
-func collectExportData(userID string) (map[string]interface{}, error) {
-	data := make(map[string]interface{})
-	data["exportedAt"] = time.Now().UTC().Format(time.RFC3339)
-	data["version"] = "1.0"
-
-	// 漫画列表
-	var libraryIDs []string
-	if userID != "" {
-		if ids, err := store.GetUserAccessibleLibraryIDs(userID); err == nil {
-			libraryIDs = ids
-		}
-	}
-
-	result, err := store.GetAllComics(store.ComicListOptions{
-		Page:     1,
-		PageSize: 0, // 全部
-		SortBy:   "title",
-		FilterLibraryIDs: true, LibraryIDs: libraryIDs,
-		UserID:   userID,
-	})
-	if err != nil {
-		return nil, err
-	}
-	data["comics"] = result.Comics
-	data["totalComics"] = result.Total
-
-	// 阅读统计
-	stats, err := store.GetEnhancedReadingStats(userID)
-	if err == nil {
-		data["readingStats"] = stats
-	}
-
-	// 标签
-	tags, err := store.GetAllTags()
-	if err == nil {
-		data["tags"] = tags
-	}
-
-	// 分类
-	categories, err := store.GetAllCategories()
-	if err == nil {
-		data["categories"] = categories
-	}
-
-	// 格式化为美化JSON
-	_, err = json.MarshalIndent(data, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-
-	return data, nil
+	startStream()
+	w.Flush()
 }

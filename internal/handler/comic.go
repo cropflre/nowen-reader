@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"mime"
@@ -66,6 +67,7 @@ func (h *ComicHandler) ListComics(c *gin.Context) {
 
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "0"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "0"))
+	cursor := strings.TrimSpace(c.Query("cursor"))
 
 	result, err := store.GetAllComics(store.ComicListOptions{
 		Search:           search,
@@ -75,6 +77,7 @@ func (h *ComicHandler) ListComics(c *gin.Context) {
 		SortOrder:        sortOrder,
 		Page:             page,
 		PageSize:         pageSize,
+		Cursor:           cursor,
 		Category:         category,
 		ContentType:      contentType,
 		ReadingStatus:    c.Query("readingStatus"),
@@ -88,6 +91,10 @@ func (h *ComicHandler) ListComics(c *gin.Context) {
 		SeriesView:    seriesView,
 	})
 	if err != nil {
+		if errors.Is(err, store.ErrInvalidCursor) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid pagination cursor"})
+			return
+		}
 		log.Printf("[API] ListComics error: %v (sortBy=%s, contentType=%s, readingStatus=%s)",
 			err, sortBy, contentType, c.Query("readingStatus"))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch comics"})

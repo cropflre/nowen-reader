@@ -215,16 +215,9 @@ func UpdateReadingProgressWithPosition(comicID string, page int, totalPages int,
 	page = normalizePageIndex(page, actualTotalPages)
 	clampedRatio := clampPositionRatio(positionRatio)
 
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	if err := updateReadingProgressTx(tx, comicID, uid, page, actualTotalPages, clampedRatio, now); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return runWriteTx("update-reading-progress", func(tx *sql.Tx) error {
+		return updateReadingProgressTx(tx, comicID, uid, page, actualTotalPages, clampedRatio, now)
+	})
 }
 
 func clampPositionRatio(v *float64) *float64 {
@@ -581,51 +574,44 @@ func DeleteTag(tagName string) error {
 
 // RenameTag 重命名标签，目标标签已存在时自动合并。
 func RenameTag(oldName, newName string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	// Check if target tag exists
-	var existingID int
-	err = tx.QueryRow(`SELECT "id" FROM "Tag" WHERE "name" = ?`, newName).Scan(&existingID)
-	if err != nil && err != sql.ErrNoRows {
-		return err
-	}
-
-	var oldID int
-	err2 := tx.QueryRow(`SELECT "id" FROM "Tag" WHERE "name" = ?`, oldName).Scan(&oldID)
-	if err2 == sql.ErrNoRows {
-		return nil // old tag doesn't exist
-	}
-	if err2 != nil {
-		return err2
-	}
-	if oldID == existingID {
-		return nil
-	}
-
-	if err == sql.ErrNoRows {
-		// Simple rename
-		if _, err := tx.Exec(`UPDATE "Tag" SET "name" = ? WHERE "id" = ?`, newName, oldID); err != nil {
+	return runWriteTx("rename-tag", func(tx *sql.Tx) error {
+		// Check if target tag exists
+		var existingID int
+		err := tx.QueryRow(`SELECT "id" FROM "Tag" WHERE "name" = ?`, newName).Scan(&existingID)
+		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
-		return tx.Commit()
-	}
 
-	// Target exists: merge
-	for _, table := range []string{"ComicTag", "ComicSeriesTag", "ComicGroupTag"} {
-		if _, err := tx.Exec(`UPDATE OR IGNORE "`+table+`" SET "tagId" = ? WHERE "tagId" = ?`, existingID, oldID); err != nil {
+		var oldID int
+		err2 := tx.QueryRow(`SELECT "id" FROM "Tag" WHERE "name" = ?`, oldName).Scan(&oldID)
+		if err2 == sql.ErrNoRows {
+			return nil // old tag doesn't exist
+		}
+		if err2 != nil {
+			return err2
+		}
+		if oldID == existingID {
+			return nil
+		}
+
+		if err == sql.ErrNoRows {
+			// Simple rename
+			_, err := tx.Exec(`UPDATE "Tag" SET "name" = ? WHERE "id" = ?`, newName, oldID)
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM "`+table+`" WHERE "tagId" = ?`, oldID); err != nil {
-			return err
+
+		// Target exists: merge
+		for _, table := range []string{"ComicTag", "ComicSeriesTag", "ComicGroupTag"} {
+			if _, err := tx.Exec(`UPDATE OR IGNORE "`+table+`" SET "tagId" = ? WHERE "tagId" = ?`, existingID, oldID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM "`+table+`" WHERE "tagId" = ?`, oldID); err != nil {
+				return err
+			}
 		}
-	}
-	if _, err := tx.Exec(`DELETE FROM "Tag" WHERE "id" = ?`, oldID); err != nil {
+		_, err = tx.Exec(`DELETE FROM "Tag" WHERE "id" = ?`, oldID)
 		return err
-	}
-	return tx.Commit()
+	})
 }
 
 // ============================================================

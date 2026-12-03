@@ -652,11 +652,13 @@ func GetPageImageData(comicID string, pageIndex int) ([]byte, error) {
 func GetComicThumbnail(comicID string) ([]byte, string, float64, error) {
 	comic, dbErr := store.GetComicByID(comicID)
 	if dbErr == nil && comic != nil && strings.TrimSpace(comic.CoverImageURL) != "" {
-		cachePath := filepath.Join(config.GetThumbnailsDir(), archive.ThumbnailCacheName(comicID))
-		if data, err := os.ReadFile(cachePath); err == nil && len(data) > 0 {
-			return data, archive.ThumbnailMimeType(data), 0, nil
+		if resolvedPath, _, ok := archive.ResolveThumbnailCachePath(comicID); ok {
+			if data, err := os.ReadFile(resolvedPath); err == nil && len(data) > 0 {
+				return data, archive.ThumbnailMimeType(data), 0, nil
+			}
 		}
 		if err := cacheCoverAsThumbnail(comicID, comic.CoverImageURL); err == nil {
+			cachePath := archive.ThumbnailCachePath(comicID)
 			if data, readErr := os.ReadFile(cachePath); readErr == nil && len(data) > 0 {
 				return data, archive.ThumbnailMimeType(data), 0, nil
 			}

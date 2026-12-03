@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -16,7 +17,7 @@ import (
 // safe store path. Non-series requests keep using the existing compatibility
 // handler so Android/pageCount behavior is unchanged.
 func (h *ComicHandler) ListComicsShelfSafe(c *gin.Context) {
-	if c.Query("seriesView") != "true" || c.Query("sortBy") == "pageCount" {
+	if c.Query("seriesView") != "true" || strings.TrimSpace(c.Query("sortBy")) == "pageCount" {
 		h.ListComicsCompatible(c)
 		return
 	}
@@ -43,6 +44,7 @@ func (h *ComicHandler) ListComicsShelfSafe(c *gin.Context) {
 
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "0"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "0"))
+	cursor := strings.TrimSpace(c.Query("cursor"))
 
 	queryStarted := time.Now()
 	result, err := store.GetAllComicsShelfSafe(store.ComicListOptions{
@@ -53,6 +55,7 @@ func (h *ComicHandler) ListComicsShelfSafe(c *gin.Context) {
 		SortOrder:        c.DefaultQuery("sortOrder", "asc"),
 		Page:             page,
 		PageSize:         pageSize,
+		Cursor:           cursor,
 		Category:         c.Query("category"),
 		ContentType:      c.Query("contentType"),
 		ReadingStatus:    c.Query("readingStatus"),
@@ -66,6 +69,10 @@ func (h *ComicHandler) ListComicsShelfSafe(c *gin.Context) {
 		SeriesView:       true,
 	})
 	if err != nil {
+		if errors.Is(err, store.ErrInvalidCursor) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid pagination cursor"})
+			return
+		}
 		log.Printf("[API] ListComics shelf error: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch library contents"})
 		return

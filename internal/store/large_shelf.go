@@ -35,6 +35,51 @@ func canBypassSeriesCollapse(opts ComicListOptions) (bool, error) {
 		return true, nil
 	}
 
+	// Title/default logical shelf sorting respects ComicGroup.shelfSeries=1 blocks.
+	sortBy, _ := normalizeComicListSort(opts.SortBy, opts.SortOrder)
+	if sortBy == "title" {
+		var hasShelfGroups int
+		if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM "ComicGroup" WHERE "shelfSeries" = 1 LIMIT 1)`).Scan(&hasShelfGroups); err == nil && hasShelfGroups != 0 {
+			return false, nil
+		}
+	}
+
+	// Fast-path via materialized LibraryCountCache (avoids per-request EXISTS scans on ComicSeriesItem/BookEditionItem).
+	var scopeIDs []string
+	if opts.FilterLibraryIDs {
+		scopeIDs = ids
+	} else if len(ids) > 0 {
+		scopeIDs = ids
+	}
+	if cached, ok, err := ensureLibraryCountCacheFresh(scopeIDs); err == nil && ok {
+		needsSeriesMetadataMatch := len(opts.Tags) > 0 || opts.Category != "" || opts.Uncategorized || opts.Untagged
+		allMatched := true
+		for _, id := range scopeIDs {
+			if _, exists := cached[id]; !exists {
+				allMatched = false
+				break
+			}
+		}
+		if allMatched {
+			hasSeries := false
+			hasEditions := false
+			for _, row := range cached {
+				if opts.ContentType != "novel" {
+					if row.HasActiveSeries || (needsSeriesMetadataMatch && row.HasAnySeriesItem) {
+						hasSeries = true
+					}
+				}
+				if row.HasAnyEditionItem {
+					hasEditions = true
+				}
+				if hasSeries || hasEditions {
+					break
+				}
+			}
+			return !hasSeries && !hasEditions, nil
+		}
+	}
+
 	hasSeries := false
 	if opts.ContentType != "novel" {
 		checkSeries := true

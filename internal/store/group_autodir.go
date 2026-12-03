@@ -138,7 +138,7 @@ func AutoGroupByDirectory() (int, error) {
 		var newlyCreatedIDs []int
 
 		err := runSerializedDBWrite("scanner-auto-group-directory", func() error {
-			tx, err := db.Begin()
+			tx, err := beginImmediateTx()
 			if err != nil {
 				return err
 			}

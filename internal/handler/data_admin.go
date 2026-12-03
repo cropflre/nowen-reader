@@ -450,15 +450,23 @@ func shouldDeleteFile(p string, info os.FileInfo, cutoff time.Time, minSize int6
 		// thumbnails: <id>.jpg ；pages: <id>/<page>.webp
 		parts := strings.Split(filepath.ToSlash(p), "/")
 		var id string
-		// 优先用倒数第二段（pages 子目录）
+		// 检查 base 自身（thumbnails 文件名，兼容 <id>.webp 与 <id>_WxH.webp）
+		thumbID := base
+		if idx := strings.Index(base, "_"); idx > 0 {
+			thumbID = base[:idx]
+		}
 		if len(parts) >= 2 {
 			parent := parts[len(parts)-2]
 			if _, ok := validIDs[parent]; ok {
 				return false
 			}
-			// 检查 base 自身（thumbnails 文件名）
 			if _, ok := validIDs[base]; ok {
 				return false
+			}
+			if thumbID != base {
+				if _, ok := validIDs[thumbID]; ok {
+					return false
+				}
 			}
 			// 父目录像 id（12 hex）则视为孤儿
 			if looksLikeComicID(parent) {
@@ -467,6 +475,9 @@ func shouldDeleteFile(p string, info os.FileInfo, cutoff time.Time, minSize int6
 		}
 		if id == "" && looksLikeComicID(base) {
 			id = base
+		}
+		if id == "" && thumbID != base && looksLikeComicID(thumbID) {
+			id = thumbID
 		}
 		if id == "" {
 			return false // 无法识别就保守不删

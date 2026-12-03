@@ -94,6 +94,10 @@ func clearLegacyPDFTextCoverCache(thumbnailDir string) (int, error) {
 		cachePath := filepath.Join(thumbnailDir, entry.Name())
 		data, readErr := os.ReadFile(cachePath)
 		if readErr != nil {
+			if os.IsNotExist(readErr) {
+				// Concurrent lazy shard migration may have already moved this legacy flat file.
+				continue
+			}
 			if firstErr == nil {
 				firstErr = fmt.Errorf("read %s: %w", entry.Name(), readErr)
 			}
@@ -103,6 +107,9 @@ func clearLegacyPDFTextCoverCache(thumbnailDir string) (int, error) {
 			continue
 		}
 		if removeErr := os.Remove(cachePath); removeErr != nil {
+			if os.IsNotExist(removeErr) {
+				continue
+			}
 			if firstErr == nil {
 				firstErr = fmt.Errorf("remove %s: %w", entry.Name(), removeErr)
 			}

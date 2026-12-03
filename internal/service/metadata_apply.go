@@ -149,8 +149,8 @@ func cacheCoverAsThumbnail(comicID, coverURL string) error {
 	// 但显式转为 https 更安全
 	coverURL = strings.Replace(coverURL, "http://", "https://", 1)
 
-	thumbDir := config.GetThumbnailsDir()
-	if err := os.MkdirAll(thumbDir, 0755); err != nil {
+	thumbPath := archive.ThumbnailCachePath(comicID)
+	if err := archive.EnsureThumbnailParentDir(thumbPath); err != nil {
 		return err
 	}
 
@@ -181,12 +181,14 @@ func cacheCoverAsThumbnail(comicID, coverURL string) error {
 		return fmt.Errorf("cover download too large")
 	}
 
-	thumbPath := filepath.Join(thumbDir, archive.ThumbnailCacheName(comicID))
 	webpData, _, err := archive.ResizeImageToWebP(imgData, config.GetThumbnailWidth(), config.GetThumbnailHeight(), 85)
 	if err != nil {
 		return fmt.Errorf("convert cover: %w", err)
 	}
 	archive.ClearThumbnailCache(comicID)
+	if err := archive.EnsureThumbnailParentDir(thumbPath); err != nil {
+		return err
+	}
 	if err := os.WriteFile(thumbPath, webpData, 0644); err != nil {
 		return err
 	}
@@ -218,16 +220,16 @@ func DownloadGroupCover(groupID int, coverURL string) {
 // downloadGroupCoverToLocal 下载合集封面图片并保存为本地 WebP 缩略图。
 // 使用去重机制确保同一 groupID 同时只有一个下载任务。
 func downloadGroupCoverToLocal(groupID int, coverURL string) {
-	thumbDir := config.GetThumbnailsDir()
-	if err := os.MkdirAll(thumbDir, 0755); err != nil {
+	cachePath := archive.GroupCoverCachePath(groupID)
+	if err := archive.EnsureThumbnailParentDir(cachePath); err != nil {
 		return
 	}
 
-	// 快速路径：磁盘缓存命中
-	cacheName := archive.GroupCoverCacheName(groupID)
-	cachePath := filepath.Join(thumbDir, cacheName)
-	if data, err := os.ReadFile(cachePath); err == nil && len(data) > 0 {
-		return
+	// 快速路径：磁盘缓存命中（含旧平铺路径懒迁移）
+	if resolvedPath, _, ok := archive.ResolveGroupCoverCachePath(groupID); ok {
+		if data, err := os.ReadFile(resolvedPath); err == nil && len(data) > 0 {
+			return
+		}
 	}
 
 	// 去重：如果同一 groupID 正在下载，等待其完成后重新检查缓存
@@ -250,7 +252,7 @@ func downloadGroupCoverToLocal(groupID int, coverURL string) {
 		groupCoverDownload.Delete(groupID)
 	}()
 
-	downloadGroupCoverToLocalInternal(groupID, coverURL, thumbDir, cachePath)
+	downloadGroupCoverToLocalInternal(groupID, coverURL, filepath.Dir(cachePath), cachePath)
 }
 
 // downloadGroupCoverToLocalInternal 执行实际的封面下载和保存逻辑。
@@ -284,6 +286,9 @@ func downloadGroupCoverToLocalInternal(groupID int, coverURL string, thumbDir st
 		return
 	}
 	archive.ClearGroupCoverCache(groupID)
+	if err := archive.EnsureThumbnailParentDir(cachePath); err != nil {
+		return
+	}
 	_ = os.WriteFile(cachePath, webpData, 0644)
 	log.Printf("[metadata] Group cover cached locally for group %d", groupID)
 }
@@ -305,8 +310,8 @@ func CacheGroupCoverDataURL(groupID int, coverDataURL string) error {
 		return fmt.Errorf("invalid image size")
 	}
 
-	thumbDir := config.GetThumbnailsDir()
-	if err := os.MkdirAll(thumbDir, 0755); err != nil {
+	cachePath := archive.GroupCoverCachePath(groupID)
+	if err := archive.EnsureThumbnailParentDir(cachePath); err != nil {
 		return err
 	}
 	webpData, _, err := archive.ResizeImageToWebP(imgData, config.GetThumbnailWidth(), config.GetThumbnailHeight(), 85)
@@ -314,7 +319,9 @@ func CacheGroupCoverDataURL(groupID int, coverDataURL string) error {
 		return err
 	}
 	archive.ClearGroupCoverCache(groupID)
-	cachePath := filepath.Join(thumbDir, archive.GroupCoverCacheName(groupID))
+	if err := archive.EnsureThumbnailParentDir(cachePath); err != nil {
+		return err
+	}
 	if err := os.WriteFile(cachePath, webpData, 0644); err != nil {
 		return err
 	}
@@ -332,11 +339,10 @@ func DownloadSeriesCover(seriesID, coverURL string) {
 		return
 	}
 
-	thumbDir := config.GetThumbnailsDir()
-	if err := os.MkdirAll(thumbDir, 0755); err != nil {
+	cachePath := archive.SeriesCoverCachePath(seriesID)
+	if err := archive.EnsureThumbnailParentDir(cachePath); err != nil {
 		return
 	}
-	cachePath := filepath.Join(thumbDir, archive.SeriesCoverCacheName(seriesID))
 	ch, loaded := seriesCoverDownload.LoadOrStore(seriesID, make(chan struct{}))
 	done := ch.(chan struct{})
 	if loaded {
@@ -371,6 +377,9 @@ func DownloadSeriesCover(seriesID, coverURL string) {
 		return
 	}
 	archive.ClearSeriesCoverCache(seriesID)
+	if err := archive.EnsureThumbnailParentDir(cachePath); err != nil {
+		return
+	}
 	if err := os.WriteFile(cachePath, webpData, 0644); err != nil {
 		return
 	}

@@ -831,7 +831,7 @@ func pruneLibrarySeriesSnapshotsTx(tx *sql.Tx, libraryID string) error {
 func ExecuteLibrarySeriesDepthChange(input SeriesLayoutTxPlanInput) (*SeriesLayoutTxResult, error) {
 	var out *SeriesLayoutTxResult
 	err := runSerializedDBWrite("library-series-depth-change", func() error {
-		tx, err := db.Begin()
+		tx, err := beginImmediateTx()
 		if err != nil {
 			return err
 		}
@@ -1000,7 +1000,7 @@ func ExecuteLibrarySeriesDepthChange(input SeriesLayoutTxPlanInput) (*SeriesLayo
 func ExecuteRestoreLibrarySeriesSnapshot(libraryID, snapshotID, userID string) (*SeriesLayoutTxResult, error) {
 	var out *SeriesLayoutTxResult
 	err := runSerializedDBWrite("restore-library-series-snapshot", func() error {
-		tx, err := db.Begin()
+		tx, err := beginImmediateTx()
 		if err != nil {
 			return err
 		}

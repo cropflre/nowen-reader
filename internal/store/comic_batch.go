@@ -18,18 +18,10 @@ func BatchDeleteComics(comicIDs []string) (int64, error) {
 	}
 
 	var rowsAffected int64
-	err := runSerializedDBWrite("batch-delete-comics", func() error {
-		tx, err := db.Begin()
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-
+	err := runWriteTx("batch-delete-comics", func(tx *sql.Tx) error {
+		var err error
 		rowsAffected, err = deleteComicsByIDBatches(tx, comicIDs)
-		if err != nil {
-			return err
-		}
-		return tx.Commit()
+		return err
 	})
 	if err != nil {
 		return 0, err
@@ -49,26 +41,24 @@ func BatchSetFavorite(userID string, comicIDs []string, isFavorite bool) (int64,
 		val = 1
 	}
 
-	tx, err := db.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-
 	var rowsAffected int64
-	for _, id := range comicIDs {
-		res, err := tx.Exec(`
-			INSERT INTO "UserComicState" ("userId", "comicId", "isFavorite")
-			VALUES (?, ?, ?)
-			ON CONFLICT("userId", "comicId") DO UPDATE SET "isFavorite" = ?
-		`, userID, id, val, val)
-		if err != nil {
-			return 0, err
+	err := runWriteTx("batch-set-favorite", func(tx *sql.Tx) error {
+		rowsAffected = 0
+		for _, id := range comicIDs {
+			res, err := tx.Exec(`
+				INSERT INTO "UserComicState" ("userId", "comicId", "isFavorite")
+				VALUES (?, ?, ?)
+				ON CONFLICT("userId", "comicId") DO UPDATE SET "isFavorite" = ?
+			`, userID, id, val, val)
+			if err != nil {
+				return err
+			}
+			n, _ := res.RowsAffected()
+			rowsAffected += n
 		}
-		n, _ := res.RowsAffected()
-		rowsAffected += n
-	}
-	if err := tx.Commit(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return 0, err
 	}
 	return rowsAffected, nil
@@ -144,61 +134,56 @@ func BatchSetReadingStatus(userID string, comicIDs []string, status string) erro
 		return fmt.Errorf("invalid reading status: %s", status)
 	}
 
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	for _, comicID := range comicIDs {
-		if status == "finished" {
-			var pageCount int
-			if err := tx.QueryRow(`SELECT "pageCount" FROM "Comic" WHERE "id" = ?`, comicID).Scan(&pageCount); err != nil {
-				return err
+	return runWriteTx("batch-set-reading-status", func(tx *sql.Tx) error {
+		for _, comicID := range comicIDs {
+			if status == "finished" {
+				var pageCount int
+				if err := tx.QueryRow(`SELECT "pageCount" FROM "Comic" WHERE "id" = ?`, comicID).Scan(&pageCount); err != nil {
+					return err
+				}
+				if pageCount > 0 {
+					now := time.Now().UTC()
+					lastPage := pageCount - 1
+					if _, err := tx.Exec(`
+						INSERT INTO "UserComicState" ("userId", "comicId", "lastReadPage", "lastReadAt", "readingStatus")
+						VALUES (?, ?, ?, ?, ?)
+						ON CONFLICT("userId", "comicId") DO UPDATE SET
+							"lastReadPage" = ?, "lastReadAt" = ?, "readingStatus" = ?
+					`, userID, comicID, lastPage, now, status, lastPage, now, status); err != nil {
+						return err
+					}
+					continue
+				}
 			}
-			if pageCount > 0 {
-				now := time.Now().UTC()
-				lastPage := pageCount - 1
-				if _, err := tx.Exec(`
-					INSERT INTO "UserComicState" ("userId", "comicId", "lastReadPage", "lastReadAt", "readingStatus")
-					VALUES (?, ?, ?, ?, ?)
-					ON CONFLICT("userId", "comicId") DO UPDATE SET
-						"lastReadPage" = ?, "lastReadAt" = ?, "readingStatus" = ?
-				`, userID, comicID, lastPage, now, status, lastPage, now, status); err != nil {
+			if status == "" {
+				if userID != "" {
+					if _, err := tx.Exec(`
+						INSERT INTO "UserComicState" ("userId", "comicId", "lastReadPage", "lastReadAt", "readingStatus")
+						VALUES (?, ?, 0, NULL, '')
+						ON CONFLICT("userId", "comicId") DO UPDATE SET "lastReadPage" = 0, "lastReadAt" = NULL, "readingStatus" = ''
+					`, userID, comicID); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.Exec(`UPDATE "Comic" SET "lastReadPage" = 0, "lastReadAt" = NULL, "readingStatus" = '' WHERE "id" = ?`, comicID); err != nil {
 					return err
 				}
 				continue
 			}
-		}
-		if status == "" {
+
 			if userID != "" {
-				if _, err := tx.Exec(`
-					INSERT INTO "UserComicState" ("userId", "comicId", "lastReadPage", "lastReadAt", "readingStatus")
-					VALUES (?, ?, 0, NULL, '')
-					ON CONFLICT("userId", "comicId") DO UPDATE SET "lastReadPage" = 0, "lastReadAt" = NULL, "readingStatus" = ''
-				`, userID, comicID); err != nil {
+				_, err := tx.Exec(`
+					INSERT INTO "UserComicState" ("userId", "comicId", "readingStatus")
+					VALUES (?, ?, ?)
+					ON CONFLICT("userId", "comicId") DO UPDATE SET "readingStatus" = ?
+				`, userID, comicID, status, status)
+				if err != nil {
 					return err
 				}
 			}
-			if _, err := tx.Exec(`UPDATE "Comic" SET "lastReadPage" = 0, "lastReadAt" = NULL, "readingStatus" = '' WHERE "id" = ?`, comicID); err != nil {
-				return err
-			}
-			continue
 		}
-
-		if userID != "" {
-			_, err := tx.Exec(`
-				INSERT INTO "UserComicState" ("userId", "comicId", "readingStatus")
-				VALUES (?, ?, ?)
-				ON CONFLICT("userId", "comicId") DO UPDATE SET "readingStatus" = ?
-			`, userID, comicID, status, status)
-			if err != nil {
-				return err
-			}
-		}
-	}
-
-	return tx.Commit()
+		return nil
+	})
 }
 
 // ============================================================
@@ -210,24 +195,20 @@ func UpdateSortOrders(orders []struct {
 	ID        string `json:"id"`
 	SortOrder int    `json:"sortOrder"`
 }) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.Prepare(`UPDATE "Comic" SET "sortOrder" = ? WHERE "id" = ?`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	for _, o := range orders {
-		if _, err := stmt.Exec(o.SortOrder, o.ID); err != nil {
+	return runWriteTx("update-sort-orders", func(tx *sql.Tx) error {
+		stmt, err := tx.Prepare(`UPDATE "Comic" SET "sortOrder" = ? WHERE "id" = ?`)
+		if err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		defer stmt.Close()
+
+		for _, o := range orders {
+			if _, err := stmt.Exec(o.SortOrder, o.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // UpdateLibraryComicsType 强制修正某个书库下所有文件的类型（用于书库类型更改后的单库扫描同步）。
@@ -277,7 +258,7 @@ func BulkCreateComics(comics []struct {
 		return nil
 	}
 	return runSerializedDBWrite("scanner-bulk-create", func() error {
-		tx, err := db.Begin()
+		tx, err := beginImmediateTx()
 		if err != nil {
 			return err
 		}
@@ -335,7 +316,7 @@ func BulkCreateComicsWithSource(comics []struct {
 		return nil
 	}
 	return runSerializedDBWrite("scanner-bulk-create-with-source", func() error {
-		tx, err := db.Begin()
+		tx, err := beginImmediateTx()
 		if err != nil {
 			return err
 		}
@@ -388,7 +369,7 @@ func BulkDeleteComicsByIDs(ids []string) error {
 	}
 
 	err := runSerializedDBWrite("scanner-bulk-delete", func() error {
-		tx, err := db.Begin()
+		tx, err := beginImmediateTx()
 		if err != nil {
 			return err
 		}
@@ -545,7 +526,7 @@ func BulkUpdateComicLibraryID(ids []string, libraryID string, comicType string) 
 		return nil
 	}
 	return runSerializedDBWrite("scanner-move-library-content", func() error {
-		tx, err := db.Begin()
+		tx, err := beginImmediateTx()
 		if err != nil {
 			return err
 		}
@@ -781,6 +762,77 @@ func GetNovelsNeedingTypeRedetect() ([]struct {
 	ID       string
 	Filename string
 }, error) {
+	return GetNovelsNeedingTypeRedetectByIDs(nil)
+}
+
+func uniqueNonEmptyIDs(ids []string) []string {
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	return unique
+}
+
+// GetNovelsNeedingTypeRedetectByIDs scopes the query to primary-key IN batches when
+// ids is non-nil so incremental scans remain O(delta) instead of full-scanning Comic.
+func GetNovelsNeedingTypeRedetectByIDs(ids []string) ([]struct {
+	ID       string
+	Filename string
+}, error) {
+	var result []struct {
+		ID       string
+		Filename string
+	}
+	if ids != nil {
+		unique := uniqueNonEmptyIDs(ids)
+		if len(unique) == 0 {
+			return result, nil
+		}
+		for start := 0; start < len(unique); start += seriesMembershipBatchSize {
+			end := start + seriesMembershipBatchSize
+			if end > len(unique) {
+				end = len(unique)
+			}
+			batch := unique[start:end]
+			args := make([]interface{}, len(batch))
+			for i, id := range batch {
+				args[i] = id
+			}
+			rows, err := db.Query(`
+				SELECT "id", "filename" FROM "Comic"
+				WHERE "id" IN (`+placeholders(len(batch))+`)
+				AND "type" = 'novel'
+				AND (LOWER("filename") LIKE '%.mobi' OR LOWER("filename") LIKE '%.azw3')
+			`, args...)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var c struct {
+					ID       string
+					Filename string
+				}
+				if rows.Scan(&c.ID, &c.Filename) == nil {
+					result = append(result, c)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			rows.Close()
+		}
+		return result, nil
+	}
+
 	rows, err := db.Query(`
 		SELECT "id", "filename" FROM "Comic"
 		WHERE "type" = 'novel'
@@ -791,10 +843,6 @@ func GetNovelsNeedingTypeRedetect() ([]struct {
 	}
 	defer rows.Close()
 
-	var result []struct {
-		ID       string
-		Filename string
-	}
 	for rows.Next() {
 		var c struct {
 			ID       string
@@ -804,13 +852,71 @@ func GetNovelsNeedingTypeRedetect() ([]struct {
 			result = append(result, c)
 		}
 	}
-	return result, nil
+	return result, rows.Err()
 }
 
 func GetEbookComicsByType(comicType string) ([]struct {
 	ID       string
 	Filename string
 }, error) {
+	return GetEbookComicsByTypeAndIDs(comicType, nil)
+}
+
+// GetEbookComicsByTypeAndIDs scopes the ebook lookup to primary-key IN batches when
+// ids is non-nil so incremental scans avoid full-table LIKE scans.
+func GetEbookComicsByTypeAndIDs(comicType string, ids []string) ([]struct {
+	ID       string
+	Filename string
+}, error) {
+	var result []struct {
+		ID       string
+		Filename string
+	}
+	if ids != nil {
+		unique := uniqueNonEmptyIDs(ids)
+		if len(unique) == 0 {
+			return result, nil
+		}
+		for start := 0; start < len(unique); start += seriesMembershipBatchSize {
+			end := start + seriesMembershipBatchSize
+			if end > len(unique) {
+				end = len(unique)
+			}
+			batch := unique[start:end]
+			args := make([]interface{}, 0, len(batch)+1)
+			args = append(args, comicType)
+			for _, id := range batch {
+				args = append(args, id)
+			}
+			rows, err := db.Query(`
+				SELECT "id", "filename" FROM "Comic"
+				WHERE "type" = ?
+				AND "id" IN (`+placeholders(len(batch))+`)
+				AND (LOWER("filename") LIKE '%.epub'
+					OR LOWER("filename") LIKE '%.mobi'
+					OR LOWER("filename") LIKE '%.azw3')
+			`, args...)
+			if err != nil {
+				return nil, err
+			}
+			for rows.Next() {
+				var c struct {
+					ID       string
+					Filename string
+				}
+				if rows.Scan(&c.ID, &c.Filename) == nil {
+					result = append(result, c)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			rows.Close()
+		}
+		return result, nil
+	}
+
 	rows, err := db.Query(`
 		SELECT "id", "filename" FROM "Comic"
 		WHERE "type" = ?
@@ -823,10 +929,6 @@ func GetEbookComicsByType(comicType string) ([]struct {
 	}
 	defer rows.Close()
 
-	var result []struct {
-		ID       string
-		Filename string
-	}
 	for rows.Next() {
 		var c struct {
 			ID       string
@@ -836,7 +938,7 @@ func GetEbookComicsByType(comicType string) ([]struct {
 			result = append(result, c)
 		}
 	}
-	return result, nil
+	return result, rows.Err()
 }
 
 func GetFolderComics() ([]struct {
@@ -1018,7 +1120,7 @@ func FixComicLibraryAssignments(fileLibraryMap map[string]string, fileSourceMap 
 		batch := toUpdate[i:end]
 
 		err := runSerializedDBWrite("scanner-fix-library-assignments", func() error {
-			tx, err := db.Begin()
+			tx, err := beginImmediateTx()
 			if err != nil {
 				return err
 			}

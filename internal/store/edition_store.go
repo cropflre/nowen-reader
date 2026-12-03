@@ -92,7 +92,7 @@ func EnsureComicEditionKeysPopulated() error {
 		}
 		batch := updates[start:end]
 		if err := runSerializedDBWrite("backfill-comic-edition-keys", func() error {
-			tx, err := db.Begin()
+			tx, err := beginImmediateTx()
 			if err != nil {
 				return err
 			}
@@ -329,7 +329,7 @@ func RebuildBookEditionGroups() error {
 	}
 
 	return runSerializedDBWrite("rebuild-book-editions", func() error {
-		tx, err := db.Begin()
+		tx, err := beginImmediateTx()
 		if err != nil {
 			return err
 		}
@@ -621,7 +621,7 @@ func BindBookEditions(comicIDs []string) (string, error) {
 	}
 
 	err = runSerializedDBWrite("bind-book-editions", func() error {
-		tx, err := db.Begin()
+		tx, err := beginImmediateTx()
 		if err != nil {
 			return err
 		}
@@ -701,7 +701,7 @@ func SplitBookEdition(comicIDs []string) error {
 	in := strings.Join(placeholders, ",")
 
 	return runSerializedDBWrite("split-book-editions", func() error {
-		tx, err := db.Begin()
+		tx, err := beginImmediateTx()
 		if err != nil {
 			return err
 		}

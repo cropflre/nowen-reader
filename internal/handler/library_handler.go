@@ -3,7 +3,6 @@ package handler
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nowen-reader/nowen-reader/internal/archive"
 	"github.com/nowen-reader/nowen-reader/internal/config"
 	"github.com/nowen-reader/nowen-reader/internal/middleware"
 	"github.com/nowen-reader/nowen-reader/internal/model"
@@ -489,14 +489,10 @@ func cleanupLibraryContentCaches(comicIDs map[string]struct{}) (thumbnailDeleted
 		return 0, 0
 	}
 
-	tw := config.GetThumbnailWidth()
-	th := config.GetThumbnailHeight()
-	thumbsDir := config.GetThumbnailsDir()
 	pagesDir := config.GetPagesCacheDir()
 
 	for comicID := range comicIDs {
-		thumbName := filepath.Base(filepath.Clean(comicID)) + "_" + fmt.Sprintf("%d", tw) + "x" + fmt.Sprintf("%d", th) + ".webp"
-		if err := os.Remove(filepath.Join(thumbsDir, thumbName)); err == nil {
+		if archive.ClearThumbnailCacheCount(comicID) > 0 {
 			thumbnailDeleted++
 		}
 
@@ -625,14 +621,10 @@ func (h *LibraryHandler) DeletePreview(c *gin.Context) {
 	if comicCount > 0 {
 		ids, err := store.GetComicIDsByLibraryID(id)
 		if err == nil {
-			tw := config.GetThumbnailWidth()
-			th := config.GetThumbnailHeight()
-			thumbsDir := config.GetThumbnailsDir()
 			pagesDir := config.GetPagesCacheDir()
 
 			for comicID := range ids {
-				thumbName := filepath.Base(filepath.Clean(comicID)) + "_" + fmt.Sprintf("%d", tw) + "x" + fmt.Sprintf("%d", th) + ".webp"
-				if _, err := os.Stat(filepath.Join(thumbsDir, thumbName)); err == nil {
+				if archive.HasThumbnailCache(comicID) {
 					thumbnailCacheCount++
 				}
 				if pageCachePath, ok := safeCachePath(pagesDir, comicID); ok {

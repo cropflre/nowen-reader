@@ -187,7 +187,7 @@ func GetSeriesSourceItems(libraryID string) ([]SeriesSourceItem, error) {
 
 func ReplaceDetectedSeries(libraryID string, detected []DetectedSeries) error {
 	return runSerializedDBWrite("replace-detected-series", func() error {
-		tx, err := db.Begin()
+		tx, err := beginImmediateTx()
 		if err != nil {
 			return err
 		}

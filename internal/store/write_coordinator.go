@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"log"
 	"strings"
 	"sync"
@@ -102,6 +103,26 @@ func isRetryableSQLiteWriteError(err error) bool {
 		strings.Contains(msg, "database is locked") ||
 		strings.Contains(msg, "database table is locked") ||
 		strings.Contains(msg, "(517)")
+}
+
+// runWriteTx executes a write transaction inside the serialized write gate using
+// the dedicated _txlock=immediate writer connection pool, eliminating read-to-write
+// DEFERRED upgrade SQLITE_BUSY_SNAPSHOT failures under concurrent load.
+func runWriteTx(name string, fn func(tx *sql.Tx) error) error {
+	if fn == nil {
+		return nil
+	}
+	return runSerializedDBWrite(name, func() error {
+		tx, err := beginImmediateTx()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := fn(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
 }
 
 // GetDBWriteCoordinatorStats returns a point-in-time diagnostic snapshot.

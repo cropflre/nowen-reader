@@ -135,14 +135,44 @@ func shelfKeysSQL(opts ComicListOptions) (string, []interface{}) {
 // getAllComicsSeriesPage queries only lightweight sort keys before LIMIT/OFFSET.
 // Full books, tags, categories and user summaries are hydrated for this page only.
 func getAllComicsSeriesPage(opts ComicListOptions) (*ComicListResult, error) {
-	cte, args := shelfKeysSQL(opts)
+	opts.SortBy, opts.SortOrder = normalizeComicListSort(opts.SortBy, opts.SortOrder)
 	var total int
-	if err := db.QueryRow(cte+` SELECT COUNT(*) FROM shelf_keys`, args...).Scan(&total); err != nil {
-		return nil, fmt.Errorf("count logical shelf: %w", err)
+	var cte string
+	var args []interface{}
+	if cachedTotal, ok := tryCachedComicListTotal(opts, true); ok {
+		total = cachedTotal
+	} else {
+		cte, args = shelfKeysSQL(opts)
+		if err := db.QueryRow(cte+` SELECT COUNT(*) FROM shelf_keys`, args...).Scan(&total); err != nil {
+			return nil, fmt.Errorf("count logical shelf: %w", err)
+		}
+	}
+	var decodedCursor *comicListCursor
+	if strings.TrimSpace(opts.Cursor) != "" {
+		var cErr error
+		decodedCursor, cErr = decodeComicCursor(opts.Cursor, opts.SortBy, opts.SortOrder)
+		if cErr != nil {
+			return nil, cErr
+		}
+		if !decodedCursor.IsOffset && decodedCursor.FallbackOffset <= 0 {
+			return nil, fmt.Errorf("%w: incompatible cursor mode for logical series shelf", ErrInvalidCursor)
+		}
 	}
 	page := opts.Page
 	if page < 1 {
 		page = 1
+	}
+	offset := 0
+	if decodedCursor != nil {
+		if decodedCursor.IsOffset {
+			offset = decodedCursor.Offset
+		} else if decodedCursor.FallbackOffset > 0 {
+			// Seamless transition when a SeriesView=true library gains a series/edition
+			// between pages and switches from GetAllComics fast-path to getAllComicsSeriesPage.
+			offset = decodedCursor.FallbackOffset
+		}
+	} else if opts.PageSize > 0 {
+		offset = (page - 1) * opts.PageSize
 	}
 	result := &ComicListResult{Comics: []ComicListItem{}, Total: total, Page: page, PageSize: opts.PageSize, TotalPages: 1}
 	if opts.PageSize > 0 && total > 0 {
@@ -151,8 +181,11 @@ func getAllComicsSeriesPage(opts ComicListOptions) (*ComicListResult, error) {
 	if opts.PageSize <= 0 {
 		result.PageSize = total
 	}
-	if total == 0 || (opts.PageSize > 0 && (page-1)*opts.PageSize >= total) {
+	if total == 0 || offset >= total {
 		return result, nil
+	}
+	if cte == "" {
+		cte, args = shelfKeysSQL(opts)
 	}
 
 	userJoin, _, userArgs, _ := comicListFilter(ComicListOptions{UserID: opts.UserID})
@@ -187,7 +220,7 @@ func getAllComicsSeriesPage(opts ComicListOptions) (*ComicListResult, error) {
 		args = append(args, userArgs...)
 	}
 	direction := "ASC"
-	if strings.EqualFold(opts.SortOrder, "desc") {
+	if opts.SortOrder == "desc" {
 		direction = "DESC"
 	}
 	primary := map[string]string{"addedAt": "addedAt", "updatedAt": "updatedAt", "lastReadAt": "lastReadAt", "rating": "rating", "custom": "sortOrder", "fileSize": "fileSize", "pageCount": "pageCount", "metadataSource": "metadataSource"}[opts.SortBy]
@@ -231,31 +264,48 @@ func getAllComicsSeriesPage(opts ComicListOptions) (*ComicListResult, error) {
 	query += ` ORDER BY ` + order
 	if opts.PageSize > 0 {
 		query += ` LIMIT ? OFFSET ?`
-		args = append(args, opts.PageSize, (page-1)*opts.PageSize)
+		args = append(args, opts.PageSize+1, offset)
+	} else if offset > 0 {
+		query += ` LIMIT -1 OFFSET ?`
+		args = append(args, offset)
 	}
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("page logical shelf: %w", err)
 	}
-	keys, comicIDs, seriesIDs := []string{}, []string{}, []string{}
+	type shelfKeyRow struct {
+		id       string
+		seriesID sql.NullString
+	}
+	var keyRows []shelfKeyRow
 	for rows.Next() {
-		var id string
-		var seriesID sql.NullString
-		if err := rows.Scan(&id, &seriesID); err != nil {
+		var kr shelfKeyRow
+		if err := rows.Scan(&kr.id, &kr.seriesID); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		keys = append(keys, id)
-		if seriesID.Valid {
-			seriesIDs = append(seriesIDs, seriesID.String)
-		} else {
-			comicIDs = append(comicIDs, id)
-		}
+		keyRows = append(keyRows, kr)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return nil, err
+	}
+	hasMore := false
+	if opts.PageSize > 0 && len(keyRows) > opts.PageSize {
+		hasMore = true
+		keyRows = keyRows[:opts.PageSize]
+	}
+	keys := make([]string, 0, len(keyRows))
+	comicIDs := make([]string, 0, len(keyRows))
+	seriesIDs := make([]string, 0, len(keyRows))
+	for _, kr := range keyRows {
+		keys = append(keys, kr.id)
+		if kr.seriesID.Valid {
+			seriesIDs = append(seriesIDs, kr.seriesID.String)
+		} else {
+			comicIDs = append(comicIDs, kr.id)
+		}
 	}
 	items := make(map[string]ComicListItem, len(keys))
 	// Unpaginated callers are supported without exceeding SQLite's variable cap.
@@ -290,6 +340,10 @@ func getAllComicsSeriesPage(opts ComicListOptions) (*ComicListResult, error) {
 		if !strings.HasPrefix(result.Comics[i].ID, SeriesShelfIDPrefix) && result.Comics[i].EditionCount >= 2 && result.Comics[i].PreferredComicID == "" {
 			result.Comics[i].PreferredComicID = result.Comics[i].ID
 		}
+	}
+	if hasMore && len(keys) > 0 {
+		result.HasMore = true
+		result.NextCursor = buildOffsetCursor(opts.SortBy, direction, offset+len(keys))
 	}
 	return result, nil
 }

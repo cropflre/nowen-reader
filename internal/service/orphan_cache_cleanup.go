@@ -34,27 +34,28 @@ func cleanupOrphanContentCaches() {
 }
 
 func cleanupOrphanThumbnails(valid map[string]struct{}) int {
-	entries, err := os.ReadDir(config.GetThumbnailsDir())
-	if err != nil {
-		return 0
-	}
-
+	thumbDir := config.GetThumbnailsDir()
 	removed := 0
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
+	_ = filepath.WalkDir(thumbDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
 		}
-		ownerID := thumbnailCacheOwnerID(entry.Name())
+		name := d.Name()
+		if strings.HasPrefix(name, ".") {
+			return nil
+		}
+		ownerID := thumbnailCacheOwnerID(name)
 		if ownerID == "" || strings.HasPrefix(ownerID, "group_") || strings.HasPrefix(ownerID, "series_") {
-			continue
+			return nil
 		}
 		if _, ok := valid[ownerID]; ok {
-			continue
+			return nil
 		}
-		if os.Remove(filepath.Join(config.GetThumbnailsDir(), entry.Name())) == nil {
+		if os.Remove(path) == nil {
 			removed++
 		}
-	}
+		return nil
+	})
 	return removed
 }
 

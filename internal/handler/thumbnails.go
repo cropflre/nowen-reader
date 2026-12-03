@@ -4,7 +4,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 
@@ -48,11 +47,10 @@ func (h *ThumbnailHandler) ManageThumbnails(c *gin.Context) {
 
 	switch body.Action {
 	case "generate-missing":
-		// 筛选出缺失缩略图的漫画
+		// 筛选出缺失缩略图的漫画（只读探测二级分片与历史平铺路径，不触发写盘迁移）
 		var missing []store.ComicIDFilename
 		for _, comic := range comics {
-			cachePath := filepath.Join(thumbDir, archive.ThumbnailCacheName(comic.ID))
-			if _, err := os.Stat(cachePath); err != nil {
+			if !archive.HasThumbnailCache(comic.ID) {
 				missing = append(missing, comic)
 			}
 		}
@@ -89,12 +87,8 @@ func (h *ThumbnailHandler) ManageThumbnails(c *gin.Context) {
 		})
 
 	case "regenerate-all":
-		// Delete all existing thumbnails
-		if entries, err := os.ReadDir(thumbDir); err == nil {
-			for _, e := range entries {
-				os.Remove(filepath.Join(thumbDir, e.Name()))
-			}
-		}
+		// Delete all existing thumbnails recursively across sharded buckets and legacy flat files
+		clearDirRecursive(thumbDir)
 
 		// Worker pool 并发生成
 		var generated, failed int64
@@ -130,8 +124,7 @@ func (h *ThumbnailHandler) ManageThumbnails(c *gin.Context) {
 		existing := 0
 		missing := 0
 		for _, comic := range comics {
-			cachePath := filepath.Join(thumbDir, archive.ThumbnailCacheName(comic.ID))
-			if _, err := os.Stat(cachePath); err == nil {
+			if archive.HasThumbnailCache(comic.ID) {
 				existing++
 			} else {
 				missing++

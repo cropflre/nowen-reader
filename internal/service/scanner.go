@@ -25,9 +25,10 @@ import (
 // ============================================================
 
 var (
-	syncInProgress bool
-	syncMu         sync.Mutex
-	lastSyncTime   time.Time
+	syncInProgress  bool
+	initialSyncDone bool
+	syncMu          sync.Mutex
+	lastSyncTime    time.Time
 
 	lastDirMtimes   = make(map[string]time.Time)
 	lastDirMtimesMu sync.RWMutex
@@ -190,6 +191,7 @@ func ResetScannerDirectorySnapshot() {
 	syncMu.Lock()
 	lastSyncTime = time.Time{}
 	syncMu.Unlock()
+	_ = store.ClearLibraryDirSnapshots("")
 }
 
 // ============================================================
@@ -224,16 +226,54 @@ func fileBelongsToRootPaths(filename string, rootPaths []string, rootPathSet map
 // 当 enableImageFolder=true 时，会识别"图片文件夹漫画"：如果某个子目录直接包含
 // 多张图片，则将整个目录作为一个漫画入库。novels 目录应当传入 false，避免把
 // "全是 .txt 但混入封面图"的小说目录折叠成单条漫画。
+//
+// 采用单趟 os.ReadDir 递归遍历，避免每个子目录重复调用 os.ReadDir 做图片文件夹判定。
 func walkDirRecursive(libraryID string, root string, enableImageFolder bool, ownership *LibraryOwnership, matcher *ScanExclusionMatcher) ([]diskFile, bool) {
+	return walkDirRecursiveWithIndex(libraryID, root, enableImageFolder, ownership, matcher, nil, nil)
+}
+
+func walkDirRecursiveWithIndex(
+	libraryID string,
+	root string,
+	enableImageFolder bool,
+	ownership *LibraryOwnership,
+	matcher *ScanExclusionMatcher,
+	pathIdx *store.PathIDIndex,
+	dirSnapshots map[string]store.DirSnapshot,
+) ([]diskFile, bool) {
+	files, ok, _ := walkDirIncremental(libraryID, root, enableImageFolder, ownership, matcher, pathIdx, nil, dirSnapshots)
+	return files, ok
+}
+
+func walkDirIncremental(
+	libraryID string,
+	root string,
+	enableImageFolder bool,
+	ownership *LibraryOwnership,
+	matcher *ScanExclusionMatcher,
+	pathIdx *store.PathIDIndex,
+	prevSnapshots map[string]store.DirSnapshot,
+	dirSnapshots map[string]store.DirSnapshot,
+) ([]diskFile, bool, map[string]struct{}) {
 	var files []diskFile
 	scanComplete := true
+	var skippedDirs map[string]struct{}
+	if len(prevSnapshots) > 0 {
+		skippedDirs = make(map[string]struct{})
+	}
 	canonicalRoot := canonicalPath(root)
+	resolveID := func(relPath string) string {
+		if pathIdx != nil {
+			return pathIdx.ResolvePathToID(libraryID, relPath)
+		}
+		return store.PathToID(libraryID, relPath)
+	}
 	isOwnedPath := func(path string, entry os.DirEntry) bool {
 		if ownership == nil {
 			return true
 		}
-		// WalkDir does not follow directory symlinks. Resolve an individual file
-		// symlink explicitly; ordinary files use the already-resolved root.
+		// Do not follow directory symlinks. Resolve an individual file symlink
+		// explicitly; ordinary files use the already-resolved root.
 		if entry != nil && entry.Type()&os.ModeSymlink != 0 {
 			return ownership.IsOwnedBy(libraryID, path)
 		}
@@ -243,103 +283,164 @@ func walkDirRecursive(libraryID string, root string, enableImageFolder bool, own
 		}
 		return ownership.isCanonicalPathOwnedBy(libraryID, filepath.Join(canonicalRoot, rel))
 	}
-	// 记录已被识别为图片文件夹漫画的目录，避免其子文件被重复处理
-	imageFolderDirs := make(map[string]bool)
 
-	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+	var walk func(dirPath string, dirEntry os.DirEntry)
+	walk = func(dirPath string, dirEntry os.DirEntry) {
+		relDir := "."
+		if dirPath != root {
+			if r, relErr := filepath.Rel(root, dirPath); relErr == nil {
+				relDir = filepath.ToSlash(r)
+			}
+		}
+
+		// Opt-in incremental scan: skip os.ReadDir for unchanged leaf directories.
+		// Adding/removing files or creating a new subdir updates the leaf dir mtime on POSIX.
+		if len(prevSnapshots) > 0 && dirPath != root && dirEntry != nil {
+			if prev, ok := prevSnapshots[relDir]; ok && !prev.HasSubdirs {
+				if info, infoErr := dirEntry.Info(); infoErr == nil && info.ModTime().UnixNano() == prev.MtimeNano {
+					skippedDirs[relDir] = struct{}{}
+					if dirSnapshots != nil {
+						dirSnapshots[relDir] = prev
+					}
+					return
+				}
+			}
+		}
+
+		entries, err := os.ReadDir(dirPath)
 		if err != nil {
 			scanComplete = false
-			log.Printf("[scan] Cannot access %s: %v", path, err)
-			if d != nil && d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
+			log.Printf("[scan] Cannot access %s: %v", dirPath, err)
+			return
 		}
 
-		// 对于目录：检查是否为图片文件夹漫画
-		if d.IsDir() {
-			// 跳过根目录本身
-			if path == root {
-				return nil
+		// 单趟同时完成图片文件夹判定与条目分类（省去 isImageFolderDirect 的二次 ReadDir）
+		hasArchive := false
+		hasNovel := false
+		imageCount := 0
+		var subdirs []os.DirEntry
+		var directFiles []os.DirEntry
+
+		for _, entry := range entries {
+			if entry.IsDir() {
+				subdirs = append(subdirs, entry)
+				continue
 			}
-			if matcher.matchesAbsolute(root, path) {
-				return filepath.SkipDir
-			}
-			// 子书库拥有更深的根目录；父书库扫描到这里时直接跳过整棵子树。
-			if !isOwnedPath(path, d) {
-				return filepath.SkipDir
-			}
-			// 如果父目录已经是图片文件夹漫画，跳过子目录
-			parent := filepath.Dir(path)
-			if imageFolderDirs[parent] {
-				return filepath.SkipDir
-			}
-			// 仅当启用了"图片文件夹漫画"识别时才检查
-			if enableImageFolder && isImageFolderDirect(path) {
-				imageFolderDirs[path] = true
-				// 将该目录作为一个漫画入库
-				relPath, err := filepath.Rel(root, path)
-				if err != nil {
-					relPath = d.Name()
+			directFiles = append(directFiles, entry)
+			if enableImageFolder && dirPath != root {
+				name := entry.Name()
+				if strings.HasPrefix(name, ".") {
+					continue
 				}
-				relPath = filepath.ToSlash(relPath)
-				// 图片文件夹的 filename 以 "/" 结尾，标识其为文件夹类型
-				folderFilename := relPath + "/"
-				// 计算文件夹总大小
-				folderSize := calcDirSize(path)
-				files = append(files, diskFile{
-					ID:       store.PathToID(libraryID, folderFilename),
-					Filename: folderFilename,
-					Title:    d.Name(),
-					FileSize: folderSize,
-				})
-				return filepath.SkipDir // 不再递归进入该目录
+				if config.IsSupportedArchive(name) {
+					hasArchive = true
+				} else if config.IsNovelFile(name) {
+					hasNovel = true
+				} else if config.IsImageFile(name) {
+					imageCount++
+				}
 			}
-			return nil
 		}
 
-		// 如果当前文件所在目录已被识别为图片文件夹漫画，跳过
-		dir := filepath.Dir(path)
-		if imageFolderDirs[dir] {
-			return nil
+		isImageFolder := enableImageFolder && dirPath != root && !hasArchive && !hasNovel && imageCount >= 2
+
+		if dirSnapshots != nil {
+			var info os.FileInfo
+			var statErr error
+			if dirEntry != nil {
+				info, statErr = dirEntry.Info()
+			} else {
+				info, statErr = os.Stat(dirPath)
+			}
+			if statErr == nil {
+				dirSnapshots[relDir] = store.DirSnapshot{
+					MtimeNano:  info.ModTime().UnixNano(),
+					EntryCount: len(entries),
+					HasSubdirs: len(subdirs) > 0 && !isImageFolder,
+				}
+			}
 		}
 
-		name := d.Name()
-		if matcher.matchesAbsolute(root, path) {
-			return nil
-		}
-		if !config.IsSupportedFile(name) {
-			return nil
-		}
-		if !isOwnedPath(path, d) {
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		// 使用相对于 root 的路径作为文件名（保留子目录结构）
-		relPath, err := filepath.Rel(root, path)
-		if err != nil {
-			relPath = name
-		}
-		// 统一使用正斜杠
-		relPath = filepath.ToSlash(relPath)
+		// 子目录被识别为"图片文件夹漫画"：整体作为一条漫画入库并跳过子树递归
+		if isImageFolder {
+			relPath, relErr := filepath.Rel(root, dirPath)
+			if relErr != nil {
+				if dirEntry != nil {
+					relPath = dirEntry.Name()
+				} else {
+					relPath = filepath.Base(dirPath)
+				}
+			}
+			relPath = filepath.ToSlash(relPath)
+			folderFilename := relPath + "/"
 
-		files = append(files, diskFile{
-			ID:       store.PathToID(libraryID, relPath),
-			Filename: relPath,
-			Title:    store.FilenameToSmartTitle(relPath),
-			FileSize: info.Size(),
-		})
-		return nil
-	})
+			var folderSize int64
+			for _, f := range directFiles {
+				if info, infoErr := f.Info(); infoErr == nil {
+					folderSize += info.Size()
+				}
+			}
+			for _, sd := range subdirs {
+				folderSize += calcDirSize(filepath.Join(dirPath, sd.Name()))
+			}
 
-	if walkErr != nil {
-		scanComplete = false
-		log.Printf("[scan] Failed to walk %s: %v", root, walkErr)
+			title := filepath.Base(dirPath)
+			if dirEntry != nil {
+				title = dirEntry.Name()
+			}
+			files = append(files, diskFile{
+				ID:       resolveID(folderFilename),
+				Filename: folderFilename,
+				Title:    title,
+				FileSize: folderSize,
+			})
+			return
+		}
+
+		for _, f := range directFiles {
+			name := f.Name()
+			fullPath := filepath.Join(dirPath, name)
+			if matcher.matchesAbsolute(root, fullPath) {
+				continue
+			}
+			if !config.IsSupportedFile(name) {
+				continue
+			}
+			if !isOwnedPath(fullPath, f) {
+				continue
+			}
+			info, infoErr := f.Info()
+			if infoErr != nil {
+				continue
+			}
+			relPath, relErr := filepath.Rel(root, fullPath)
+			if relErr != nil {
+				relPath = name
+			}
+			relPath = filepath.ToSlash(relPath)
+
+			files = append(files, diskFile{
+				ID:       resolveID(relPath),
+				Filename: relPath,
+				Title:    store.FilenameToSmartTitle(relPath),
+				FileSize: info.Size(),
+			})
+		}
+
+		for _, sd := range subdirs {
+			subPath := filepath.Join(dirPath, sd.Name())
+			if matcher.matchesAbsolute(root, subPath) {
+				continue
+			}
+			if !isOwnedPath(subPath, sd) {
+				continue
+			}
+			walk(subPath, sd)
+		}
 	}
-	return files, scanComplete
+
+	walk(root, nil)
+	return files, scanComplete, skippedDirs
 }
 
 // isImageFolderDirect 检查目录是否直接包含图片文件（不递归子目录）。
@@ -407,20 +508,30 @@ func calcDirSize(dirPath string) int64 {
 // ============================================================
 
 func quickSync() (added, removed int) {
+	added, removed, _ = quickSyncDetailed()
+	return added, removed
+}
+
+func quickSyncDetailed() (added, removed int, addedIDs []string) {
 	matcher, err := currentScanExclusion()
 	if err != nil {
 		log.Printf("[quick-sync] Invalid exclusion rule: %v", err)
-		return 0, 0
+		return 0, 0, nil
 	}
 	libraries, err := store.GetScannableLibraries()
 	if err != nil {
 		log.Printf("[quick-sync] Failed to get libraries: %v", err)
-		return 0, 0
+		return 0, 0, nil
 	}
 	ownership, err := LoadLibraryOwnership()
 	if err != nil {
 		log.Printf("[quick-sync] Failed to build library ownership: %v", err)
-		return 0, 0
+		return 0, 0, nil
+	}
+
+	pathIdx, idxErr := store.LoadPathIDIndex()
+	if idxErr != nil {
+		log.Printf("[quick-sync] PathIDIndex preload failed, falling back to per-file lookup: %v", idxErr)
 	}
 
 	var filesOnDisk []diskFile
@@ -454,7 +565,7 @@ func quickSync() (added, removed int) {
 				complete = false
 				continue
 			}
-			files, walkComplete := walkDirRecursive(lib.ID, rootPath, useFolderComics, ownership, matcher)
+			files, walkComplete := walkDirRecursiveWithIndex(lib.ID, rootPath, useFolderComics, ownership, matcher, pathIdx, nil)
 			if !walkComplete {
 				complete = false
 			}
@@ -470,7 +581,7 @@ func quickSync() (added, removed int) {
 	}
 
 	if len(completeLibraries) == 0 {
-		return 0, 0
+		return 0, 0, nil
 	}
 
 	// ============================================================
@@ -480,18 +591,18 @@ func quickSync() (added, removed int) {
 	tx, err := store.DB().Begin()
 	if err != nil {
 		log.Printf("[quick-sync] Failed to begin transaction: %v", err)
-		return 0, 0
+		return 0, 0, nil
 	}
 	defer tx.Rollback()
 
 	// 创建临时表（仅在本连接/事务中存在），包含 source/libraryId/relativePath 用于归属修复
 	if _, err := tx.Exec(`CREATE TEMP TABLE IF NOT EXISTS "_DiskFiles" ("id" TEXT PRIMARY KEY, "filename" TEXT, "title" TEXT, "fileSize" INTEGER, "source" TEXT, "libraryId" TEXT, "relativePath" TEXT)`); err != nil {
 		log.Printf("[quick-sync] Failed to create temp table: %v", err)
-		return 0, 0
+		return 0, 0, nil
 	}
 	if _, err := tx.Exec(`CREATE TEMP TABLE IF NOT EXISTS "_ScannedLibraries" ("id" TEXT PRIMARY KEY)`); err != nil {
 		log.Printf("[quick-sync] Failed to create scanned-library table: %v", err)
-		return 0, 0
+		return 0, 0, nil
 	}
 	// 清空临时表（防止上次残留）
 	tx.Exec(`DELETE FROM "_DiskFiles"`)
@@ -506,7 +617,7 @@ func quickSync() (added, removed int) {
 	insertStmt, err := tx.Prepare(`INSERT OR IGNORE INTO "_DiskFiles" ("id", "filename", "title", "fileSize", "source", "libraryId", "relativePath") VALUES (?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		log.Printf("[quick-sync] Failed to prepare insert: %v", err)
-		return 0, 0
+		return 0, 0, nil
 	}
 	defer insertStmt.Close()
 
@@ -521,7 +632,7 @@ func quickSync() (added, removed int) {
 	rows, err := tx.Query(`SELECT d."id", d."filename", d."title", d."fileSize" FROM "_DiskFiles" d LEFT JOIN "Comic" c ON d."id" = c."id" WHERE c."id" IS NULL`)
 	if err != nil {
 		log.Printf("[quick-sync] Failed to query new comics: %v", err)
-		return 0, 0
+		return 0, 0, nil
 	}
 	var toAdd []struct {
 		ID       string
@@ -552,7 +663,7 @@ func quickSync() (added, removed int) {
 	`)
 	if err != nil {
 		log.Printf("[quick-sync] Failed to query stale comics: %v", err)
-		return 0, 0
+		return 0, 0, nil
 	}
 	var toRemove []string
 	for rows2.Next() {
@@ -577,16 +688,18 @@ func quickSync() (added, removed int) {
 	tx.Exec(`DROP TABLE IF EXISTS "_ScannedLibraries"`)
 	tx.Commit()
 
+	// Build disk metadata maps once (reused for both bulk insert and assignment repair)
+	fileLibraryMap := make(map[string]string, len(filesOnDisk))
+	fileSourceMap := make(map[string]string, len(filesOnDisk))
+	fileRelPathMap := make(map[string]string, len(filesOnDisk))
+	for _, f := range filesOnDisk {
+		fileSourceMap[f.ID] = f.Source
+		fileLibraryMap[f.ID] = f.LibraryID
+		fileRelPathMap[f.ID] = f.Filename
+	}
+
 	// Batch insert new comics
 	if len(toAdd) > 0 {
-		// 构建文件 ID 到来源的映射
-		fileLibraryMap := make(map[string]string, len(filesOnDisk))
-		fileSourceMap := make(map[string]string, len(filesOnDisk))
-		for _, f := range filesOnDisk {
-			fileSourceMap[f.ID] = f.Source
-			fileLibraryMap[f.ID] = f.LibraryID
-		}
-
 		for i := 0; i < len(toAdd); i += dbBatchSize {
 			end := i + dbBatchSize
 			if end > len(toAdd) {
@@ -599,21 +712,11 @@ func quickSync() (added, removed int) {
 
 	// 修正已有记录的类型和归属：严格按来源目录决定类型和 libraryId
 	// 漫画库目录的文件 → comic，电子书目录的文件 → novel
-	{
-		fileLibraryMap := make(map[string]string, len(filesOnDisk))
-		fileSourceMap := make(map[string]string, len(filesOnDisk))
-		fileRelPathMap := make(map[string]string, len(filesOnDisk))
-		for _, f := range filesOnDisk {
-			fileSourceMap[f.ID] = f.Source
-			fileLibraryMap[f.ID] = f.LibraryID
-			fileRelPathMap[f.ID] = f.Filename
-		}
-		store.FixComicTypesBySource(fileSourceMap)
-		// 修正 libraryId 和 relativePath（文件移动后的归属修复）
-		moved, typeFixed := store.FixComicLibraryAssignments(fileLibraryMap, fileSourceMap, fileRelPathMap)
-		if moved > 0 || typeFixed > 0 {
-			log.Printf("[quick-sync] Library assignment fixed: moved=%d, typeFixed=%d", moved, typeFixed)
-		}
+	store.FixComicTypesBySource(fileSourceMap)
+	// 修正 libraryId 和 relativePath（文件移动后的归属修复）
+	moved, typeFixed := store.FixComicLibraryAssignments(fileLibraryMap, fileSourceMap, fileRelPathMap)
+	if moved > 0 || typeFixed > 0 {
+		log.Printf("[quick-sync] Library assignment fixed: moved=%d, typeFixed=%d", moved, typeFixed)
 	}
 
 	// Batch delete stale comics
@@ -633,7 +736,14 @@ func quickSync() (added, removed int) {
 		log.Printf("[quick-sync] Added %d, removed %d", len(toAdd), len(toRemove))
 	}
 
-	return len(toAdd), len(toRemove)
+	if len(toAdd) > 0 {
+		addedIDs = make([]string, len(toAdd))
+		for i, item := range toAdd {
+			addedIDs[i] = item.ID
+		}
+	}
+
+	return len(toAdd), len(toRemove), addedIDs
 }
 
 func recordDelegatedToAnotherLibrary(lib model.Library, relativePath string, ownership *LibraryOwnership) bool {
@@ -987,6 +1097,23 @@ func dirContainsNovelFiles(dirPath string) bool {
 //
 // 返回总共修正的记录数。
 func RedetectEbookTypes() int {
+	return RedetectEbookTypesForIDs(nil)
+}
+
+// RedetectEbookTypesForIDs inspects either all ebook records (when onlyIDs is nil)
+// or only the provided newly-added/changed IDs to keep incremental scans O(delta).
+func RedetectEbookTypesForIDs(onlyIDs map[string]struct{}) int {
+	var idList []string
+	if onlyIDs != nil {
+		if len(onlyIDs) == 0 {
+			return 0
+		}
+		idList = make([]string, 0, len(onlyIDs))
+		for id := range onlyIDs {
+			idList = append(idList, id)
+		}
+	}
+
 	mode := config.GetSiteConfig().ScannerConfig.EbookAutoDetectMode()
 	fixed := 0
 
@@ -994,7 +1121,7 @@ func RedetectEbookTypes() int {
 	// 阶段 1：回滚误判 —— 把"在小说目录里却被标为 comic"的电子书改回 novel
 	// 该阶段在所有 mode 下都执行（包括 off / all），以"目录"作为最高权威修正历史脏数据。
 	// ---------------------------------------------------------
-	comicEbooks, err := store.GetEbookComicsByType("comic")
+	comicEbooks, err := store.GetEbookComicsByTypeAndIDs("comic", idList)
 	if err != nil {
 		log.Printf("[redetect] Error querying comic ebooks: %v", err)
 	} else if len(comicEbooks) > 0 {
@@ -1030,7 +1157,7 @@ func RedetectEbookTypes() int {
 		return fixed
 	}
 
-	novelMobi, err := store.GetNovelsNeedingTypeRedetect()
+	novelMobi, err := store.GetNovelsNeedingTypeRedetectByIDs(idList)
 	if err != nil {
 		log.Printf("[redetect] Error querying novels: %v", err)
 		return fixed
@@ -1091,7 +1218,7 @@ func RedetectEbookTypes() int {
 	// pageCount 仍然是章节数（在 fullSync 中被错误计数），需要用图片数覆盖。
 	// 同时修正 MOBI/AZW3 漫画的页数（同理）。
 	// ---------------------------------------------------------
-	comicEbookPageFix, err := store.GetEbookComicsByType("comic")
+	comicEbookPageFix, err := store.GetEbookComicsByTypeAndIDs("comic", idList)
 	if err != nil {
 		log.Printf("[redetect] Error querying comic ebooks for page fix: %v", err)
 		return fixed + reclassified
@@ -1145,14 +1272,18 @@ func SyncComicsToDatabase() {
 		return
 	}
 
-	// Directory change check (skip if no changes after first sync)
-	if !lastSyncTime.IsZero() && !directoriesChanged() {
+	// Directory change check (skip if no changes after first sync or forced cooldown reset).
+	// Use dedicated initialSyncDone so fsnotify cooldown resets never re-trigger full-library RedetectEbookTypes.
+	isStartupSync := !initialSyncDone
+	cooldownReset := lastSyncTime.IsZero()
+	if !cooldownReset && !directoriesChanged() {
 		lastSyncTime = now
 		syncMu.Unlock()
 		return
 	}
 
 	syncInProgress = true
+	initialSyncDone = true
 	lastSyncTime = now
 	syncMu.Unlock()
 
@@ -1166,7 +1297,7 @@ func SyncComicsToDatabase() {
 	// 让紧接着的 quickSync 重新把里面的 .txt/.epub 等小说文件作为独立条目加回来。
 	repairMisclassifiedFolderComics()
 
-	added, _ := quickSync()
+	added, _, addedIDs := quickSyncDetailed()
 	if err := EnsureComicSeriesFresh(); err != nil {
 		log.Printf("[series] refresh after background scan failed: %v", err)
 	}
@@ -1190,8 +1321,16 @@ func SyncComicsToDatabase() {
 		RunScanRulesForNewlyAdded()
 	}
 
-	// 重新检测已入库的 mobi/azw3 文件的内容类型（修正错误分类）
-	go RedetectEbookTypes()
+	// 首次同步全量重检；后续增量扫描（含 fsnotify 触发）仅检查本次新增的电子书 ID，避免百万级全表扫盘
+	if isStartupSync {
+		go RedetectEbookTypes()
+	} else if len(addedIDs) > 0 {
+		idSet := make(map[string]struct{}, len(addedIDs))
+		for _, id := range addedIDs {
+			idSet[id] = struct{}{}
+		}
+		go RedetectEbookTypesForIDs(idSet)
+	}
 }
 
 // SyncResult 保存同步结果的统计信息。
@@ -1223,6 +1362,7 @@ func ForceSyncComicsToDatabase() SyncResult {
 	}()
 
 	log.Println("[force-sync] Starting forced sync (bypassing cooldown & directory check)")
+	_ = store.ClearLibraryDirSnapshots("")
 
 	// 修复历史脏数据
 	repairMisclassifiedFolderComics()
@@ -1540,9 +1680,24 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 		rootPaths = []string{lib.RootPath}
 	}
 
+	// 预加载当前书库 ID 映射，避免百万文件逐条查询 SQLite
+	pathIdx, idxErr := store.LoadPathIDIndex(libraryID)
+	if idxErr != nil {
+		log.Printf("[sync-library] PathIDIndex preload failed for %s: %v", libraryID, idxErr)
+	}
+
 	// 遍历所有根目录收集文件
 	var allFiles []diskFile
 	var missingPaths []string
+	var prevSnapshots map[string]store.DirSnapshot
+	var dirSnapshots map[string]store.DirSnapshot
+	var skippedDirs map[string]struct{}
+	if strings.TrimSpace(os.Getenv("NOWEN_INCREMENTAL_DIR_SCAN")) == "1" && len(rootPaths) == 1 {
+		dirSnapshots = make(map[string]store.DirSnapshot)
+		if loaded, loadErr := store.LoadLibraryDirSnapshots(libraryID); loadErr == nil && len(loaded) > 0 {
+			prevSnapshots = loaded
+		}
+	}
 	scanComplete := true
 	for _, rootPath := range rootPaths {
 		if ownership.RootHasExactConflict(rootPath) || !ownership.IsOwnedBy(libraryID, rootPath) {
@@ -1555,9 +1710,12 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 			scanComplete = false
 			continue
 		}
-		files, walkComplete := walkDirRecursive(libraryID, rootPath, useFolderComics, ownership, matcher)
+		files, walkComplete, skipped := walkDirIncremental(libraryID, rootPath, useFolderComics, ownership, matcher, pathIdx, prevSnapshots, dirSnapshots)
 		if !walkComplete {
 			scanComplete = false
+		}
+		if len(skipped) > 0 {
+			skippedDirs = skipped
 		}
 		allFiles = append(allFiles, files...)
 	}
@@ -1588,6 +1746,7 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 	}
 
 	var toRemove []string
+	preservedInSkippedDirs := 0
 	if scanComplete {
 		existingIDs := make([]string, 0, len(existing))
 		for id := range existing {
@@ -1600,6 +1759,10 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 			return 0, 0, fmt.Errorf("failed to inspect stale library records: %w", identityErr)
 		}
 		for _, identity := range identities {
+			if len(skippedDirs) > 0 && isRelativePathInSkippedLeafDir(identity.RelativePath, skippedDirs) {
+				preservedInSkippedDirs++
+				continue
+			}
 			if matcher.Matches(identity.RelativePath) {
 				continue
 			}
@@ -1691,8 +1854,16 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 		log.Printf("[library-scan] Removed %d stale records from library %s", len(toRemove), libraryID)
 	}
 
+	// Persist incremental dir snapshots only AFTER all comic inserts/moves/deletes succeed,
+	// so a failed DB write never causes unchanged directories to be permanently skipped on retry.
+	if scanComplete && dirSnapshots != nil {
+		if snapErr := store.SaveLibraryDirSnapshots(libraryID, dirSnapshots); snapErr != nil {
+			log.Printf("[sync-library] Failed to persist dir snapshots for %s: %v", libraryID, snapErr)
+		}
+	}
+
 	totalAdded := len(toAdd) + len(toMove)
-	if err := store.UpdateLibraryScanStatus(libraryID, totalAdded, len(allFiles)); err != nil {
+	if err := store.UpdateLibraryScanStatus(libraryID, totalAdded, len(allFiles)+preservedInSkippedDirs); err != nil {
 		return totalAdded, len(toRemove), fmt.Errorf("failed to update library scan status: %w", err)
 	}
 
@@ -1702,6 +1873,27 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 	}
 
 	return totalAdded, len(toRemove), nil
+}
+
+// isRelativePathInSkippedLeafDir reports whether a Comic relativePath belongs directly
+// to an unchanged leaf directory skipped during incremental scanning (either as a
+// folder-comic "dir/" or a direct file "dir/file.cbz").
+func isRelativePathInSkippedLeafDir(relPath string, skippedDirs map[string]struct{}) bool {
+	if relPath == "" || len(skippedDirs) == 0 {
+		return false
+	}
+	clean := filepath.ToSlash(relPath)
+	if strings.HasSuffix(clean, "/") {
+		dir := strings.TrimSuffix(clean, "/")
+		_, ok := skippedDirs[dir]
+		return ok
+	}
+	idx := strings.LastIndex(clean, "/")
+	if idx <= 0 {
+		return false
+	}
+	_, ok := skippedDirs[clean[:idx]]
+	return ok
 }
 
 func CleanupInvalidComics() (int, error) {

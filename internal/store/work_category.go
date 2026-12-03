@@ -34,28 +34,25 @@ func SetSeriesCategories(seriesID string, slugs []string) error {
 
 // The table and column are internal constants supplied by the two work setters.
 func setWorkCategories(table, column string, workID interface{}, slugs []string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(fmt.Sprintf(`DELETE FROM "%s" WHERE "%s" = ?`, table, column), workID); err != nil {
-		return err
-	}
-	for _, rawSlug := range slugs {
-		slug := strings.TrimSpace(rawSlug)
-		if slug == "" {
-			continue
-		}
-		var id int
-		if err := tx.QueryRow(`SELECT "id" FROM "Category" WHERE "slug" = ?`, slug).Scan(&id); err == sql.ErrNoRows {
-			return fmt.Errorf("%w: %s", ErrCategoryNotFound, slug)
-		} else if err != nil {
+	return runWriteTx("set-work-categories", func(tx *sql.Tx) error {
+		if _, err := tx.Exec(fmt.Sprintf(`DELETE FROM "%s" WHERE "%s" = ?`, table, column), workID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(fmt.Sprintf(`INSERT OR IGNORE INTO "%s" ("%s", "categoryId") VALUES (?, ?)`, table, column), workID, id); err != nil {
-			return err
+		for _, rawSlug := range slugs {
+			slug := strings.TrimSpace(rawSlug)
+			if slug == "" {
+				continue
+			}
+			var id int
+			if err := tx.QueryRow(`SELECT "id" FROM "Category" WHERE "slug" = ?`, slug).Scan(&id); err == sql.ErrNoRows {
+				return fmt.Errorf("%w: %s", ErrCategoryNotFound, slug)
+			} else if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(fmt.Sprintf(`INSERT OR IGNORE INTO "%s" ("%s", "categoryId") VALUES (?, ?)`, table, column), workID, id); err != nil {
+				return err
+			}
 		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }

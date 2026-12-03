@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -14,7 +15,7 @@ import (
 // ListComicsCompatible keeps the canonical list handler for every supported
 // sort mode and adds the pageCount mode already exposed by the Flutter UI.
 func (h *ComicHandler) ListComicsCompatible(c *gin.Context) {
-	if c.Query("sortBy") != "pageCount" {
+	if strings.TrimSpace(c.Query("sortBy")) != "pageCount" {
 		h.ListComics(c)
 		return
 	}
@@ -47,6 +48,7 @@ func (h *ComicHandler) ListComicsCompatible(c *gin.Context) {
 
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "0"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "0"))
+	cursor := strings.TrimSpace(c.Query("cursor"))
 
 	result, err := store.GetAllComicsSortedByPageCount(store.ComicListOptions{
 		Search:           search,
@@ -56,6 +58,7 @@ func (h *ComicHandler) ListComicsCompatible(c *gin.Context) {
 		SortOrder:        c.DefaultQuery("sortOrder", "asc"),
 		Page:             page,
 		PageSize:         pageSize,
+		Cursor:           cursor,
 		Category:         category,
 		ContentType:      contentType,
 		ReadingStatus:    c.Query("readingStatus"),
@@ -69,6 +72,10 @@ func (h *ComicHandler) ListComicsCompatible(c *gin.Context) {
 		SeriesView:       seriesView,
 	})
 	if err != nil {
+		if errors.Is(err, store.ErrInvalidCursor) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid pagination cursor"})
+			return
+		}
 		log.Printf("[API] ListComics pageCount sort error: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch comics"})
 		return

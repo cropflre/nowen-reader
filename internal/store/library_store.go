@@ -21,7 +21,6 @@ func GetAllLibraries() ([]model.Library, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
 	var libraries []model.Library
 	for rows.Next() {
@@ -34,13 +33,16 @@ func GetAllLibraries() ([]model.Library, error) {
 		lib.EditionMergeScope = NormalizeEditionMergeScope(lib.EditionMergeScope)
 		lib.CreatedAt = createdAt
 		lib.UpdatedAt = updatedAt
-		// 填充 rootPaths（主路径 + 额外路径）
-		extraPaths, err := GetLibraryRootPaths(lib.ID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get root paths for library %s: %w", lib.ID, err)
-		}
-		lib.RootPaths = append([]string{lib.RootPath}, extraPaths...)
 		libraries = append(libraries, lib)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	if err := attachLibraryRootPaths(libraries); err != nil {
+		return nil, err
 	}
 	return libraries, nil
 }
@@ -51,7 +53,6 @@ func GetScannableLibraries() ([]model.Library, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
 	var libraries []model.Library
 	for rows.Next() {
@@ -64,15 +65,52 @@ func GetScannableLibraries() ([]model.Library, error) {
 		lib.EditionMergeScope = NormalizeEditionMergeScope(lib.EditionMergeScope)
 		lib.CreatedAt = createdAt
 		lib.UpdatedAt = updatedAt
-		// 填充 rootPaths（主路径 + 额外路径）
-		extraPaths, err := GetLibraryRootPaths(lib.ID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get root paths for library %s: %w", lib.ID, err)
-		}
-		lib.RootPaths = append([]string{lib.RootPath}, extraPaths...)
 		libraries = append(libraries, lib)
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	if err := attachLibraryRootPaths(libraries); err != nil {
+		return nil, err
+	}
 	return libraries, nil
+}
+
+// attachLibraryRootPaths loads extra root paths for all libraries in a single query
+// after the parent rows cursor is closed, eliminating nested sql.Rows N+1 queries.
+func attachLibraryRootPaths(libraries []model.Library) error {
+	if len(libraries) == 0 {
+		return nil
+	}
+	extraByLib := make(map[string][]string, len(libraries))
+	rows, err := db.Query(`SELECT "libraryId", "rootPath" FROM "library_root_paths" ORDER BY "id"`)
+	if err != nil {
+		return fmt.Errorf("failed to load library root paths: %w", err)
+	}
+	for rows.Next() {
+		var libID, p string
+		if err := rows.Scan(&libID, &p); err != nil {
+			rows.Close()
+			return err
+		}
+		extraByLib[libID] = append(extraByLib[libID], p)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	for i := range libraries {
+		extra := extraByLib[libraries[i].ID]
+		libraries[i].RootPaths = make([]string, 0, 1+len(extra))
+		libraries[i].RootPaths = append(libraries[i].RootPaths, libraries[i].RootPath)
+		libraries[i].RootPaths = append(libraries[i].RootPaths, extra...)
+	}
+	return nil
 }
 
 // GetLibraryByID 根据ID获取书库
@@ -144,8 +182,11 @@ func UpdateLibrary(lib *model.Library) error {
 
 	// 更新 rootPaths 关联表（排除主路径，避免重复）
 	if lib.RootPaths != nil {
-		return SetLibraryRootPaths(lib.ID, lib.RootPaths, lib.RootPath)
+		if err := SetLibraryRootPaths(lib.ID, lib.RootPaths, lib.RootPath); err != nil {
+			return err
+		}
 	}
+	_ = ClearLibraryDirSnapshots(lib.ID)
 	return nil
 }
 
@@ -179,36 +220,34 @@ func GetLibraryRootPaths(libraryID string) ([]string, error) {
 // 注意：此函数只管理 library_root_paths 表，不修改主路径 rootPath
 // 主路径由 Library.rootPath 列单独管理，不存储在 library_root_paths 表中
 func SetLibraryRootPaths(libraryID string, paths []string, mainRootPath string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	// 删除现有记录
-	_, err = tx.Exec(`DELETE FROM "library_root_paths" WHERE "libraryId" = ?`, libraryID)
-	if err != nil {
-		return err
-	}
-
-	// 插入新记录（排除主路径，避免重复）
-	if len(paths) > 0 {
-		stmt, err := tx.Prepare(`INSERT OR IGNORE INTO "library_root_paths"("libraryId", "rootPath") VALUES (?, ?)`)
-		if err != nil {
+	if err := runWriteTx("set-library-root-paths", func(tx *sql.Tx) error {
+		// 删除现有记录
+		if _, err := tx.Exec(`DELETE FROM "library_root_paths" WHERE "libraryId" = ?`, libraryID); err != nil {
 			return err
 		}
-		defer stmt.Close()
 
-		for _, path := range paths {
-			if path != "" && path != mainRootPath {
-				if _, err := stmt.Exec(libraryID, path); err != nil {
-					return err
+		// 插入新记录（排除主路径，避免重复）
+		if len(paths) > 0 {
+			stmt, err := tx.Prepare(`INSERT OR IGNORE INTO "library_root_paths"("libraryId", "rootPath") VALUES (?, ?)`)
+			if err != nil {
+				return err
+			}
+			defer stmt.Close()
+
+			for _, path := range paths {
+				if path != "" && path != mainRootPath {
+					if _, err := stmt.Exec(libraryID, path); err != nil {
+						return err
+					}
 				}
 			}
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
-
-	return tx.Commit()
+	_ = ClearLibraryDirSnapshots(libraryID)
+	return nil
 }
 
 // DeleteLibrary 删除书库
@@ -225,6 +264,9 @@ func DeleteLibrary(id string) error {
 
 	// 删除书库（级联删除 UserLibraryAccess）
 	_, err = db.Exec(`DELETE FROM "Library" WHERE "id" = ?`, id)
+	if err == nil {
+		_ = ClearLibraryDirSnapshots(id)
+	}
 	return err
 }
 
@@ -414,36 +456,30 @@ func GetUserDownloadableLibraryIDs(userID string) ([]string, error) {
 
 // SetUserLibraryAccess 设置用户的书库访问权限
 func SetUserLibraryAccess(userID string, accessList []LibraryAccessReq) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	// 删除现有权限
-	_, err = tx.Exec(`DELETE FROM "UserLibraryAccess" WHERE "userId" = ?`, userID)
-	if err != nil {
-		return err
-	}
-
-	// 插入新权限
-	stmt, err := tx.Prepare(`INSERT INTO "UserLibraryAccess" ("userId", "libraryId", "canView", "canDownload", "canManage", "createdAt") VALUES (?, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	now := time.Now().UTC()
-	for _, access := range accessList {
-		if access.CanDownload || access.CanManage {
-			access.CanView = true
-		}
-		if _, err := stmt.Exec(userID, access.LibraryID, access.CanView, access.CanDownload, access.CanManage, now); err != nil {
+	return runWriteTx("set-user-library-access", func(tx *sql.Tx) error {
+		// 删除现有权限
+		if _, err := tx.Exec(`DELETE FROM "UserLibraryAccess" WHERE "userId" = ?`, userID); err != nil {
 			return err
 		}
-	}
 
-	return tx.Commit()
+		// 插入新权限
+		stmt, err := tx.Prepare(`INSERT INTO "UserLibraryAccess" ("userId", "libraryId", "canView", "canDownload", "canManage", "createdAt") VALUES (?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+
+		now := time.Now().UTC()
+		for _, access := range accessList {
+			if access.CanDownload || access.CanManage {
+				access.CanView = true
+			}
+			if _, err := stmt.Exec(userID, access.LibraryID, access.CanView, access.CanDownload, access.CanManage, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // UserCanViewLibrary 检查用户是否有权访问指定书库。
@@ -680,6 +716,13 @@ func UserCanViewComic(userID, comicID string) (bool, error) {
 
 // GetLibraryComicCount 获取书库中的漫画数量
 func GetLibraryComicCount(libraryID string) (int, error) {
+	if libraryID != "" {
+		if cached, ok, err := ensureLibraryCountCacheFresh([]string{libraryID}); err == nil && ok {
+			if row, exists := cached[libraryID]; exists {
+				return row.ComicCount, nil
+			}
+		}
+	}
 	var count int
 	err := db.QueryRow(`SELECT COUNT(*) FROM "Comic" WHERE "libraryId" = ?`, libraryID).Scan(&count)
 	return count, err
@@ -755,8 +798,20 @@ func libraryCountsCTESQL() string {
     )`
 }
 
-// GetAllLibraryCounts computes physical and logical shelf counts for all libraries in one query.
+// GetAllLibraryCounts computes physical and logical shelf counts for all libraries.
+// Uses materialized LibraryCountCache when available (falling back to live CTE SQL).
 func GetAllLibraryCounts() (map[string]LibraryCountStats, error) {
+	if cached, ok, err := ensureLibraryCountCacheFresh(nil); err == nil && ok {
+		result := make(map[string]LibraryCountStats, len(cached))
+		for id, row := range cached {
+			result[id] = LibraryCountStats{
+				ComicCount: row.ComicCount,
+				ShelfCount: row.ShelfCount,
+			}
+		}
+		return result, nil
+	}
+
 	rows, err := db.Query(libraryCountsCTESQL() + ` SELECT l."id", COALESCE(c.n, 0), COALESCE(c.n, 0) - COALESCE(s.n, 0)
         FROM "Library" l LEFT JOIN counts c ON c."libraryId" = l."id"
         LEFT JOIN savings s ON s."libraryId" = l."id"`)
@@ -778,7 +833,7 @@ func GetAllLibraryCounts() (map[string]LibraryCountStats, error) {
 }
 
 // GetAccessibleLibrariesWithCount returns all libraries the user can access,
-// enriched with physical and logical counts in one aggregate query.
+// enriched with physical and logical counts.
 func GetAccessibleLibrariesWithCount(userID string) ([]AccessibleLibrary, error) {
 	ids, err := GetUserAccessibleLibraryIDs(userID)
 	if err != nil {
@@ -801,6 +856,37 @@ func GetAccessibleLibrariesWithCount(userID string) ([]AccessibleLibrary, error)
 	if err != nil {
 		return nil, err
 	}
+
+	if cached, ok, cacheErr := ensureLibraryCountCacheFresh(ids); cacheErr == nil && ok {
+		rows, err := db.Query(`SELECT l."id", l."name", l."type", COALESCE(l."seriesDepth", 1), COALESCE(l."editionMergeScope", 'directory'), l."enabled", COALESCE(l."defaultAccess", 'private')
+			FROM "Library" l
+			WHERE l."id" IN (`+in+`) ORDER BY l."sortOrder", l."name"`, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		var result []AccessibleLibrary
+		for rows.Next() {
+			var lib AccessibleLibrary
+			if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.SeriesDepth, &lib.EditionMergeScope, &lib.Enabled, &lib.DefaultAccess); err != nil {
+				return nil, err
+			}
+			if stats, exists := cached[lib.ID]; exists {
+				lib.ComicCount = stats.ComicCount
+				lib.ShelfCount = stats.ShelfCount
+			}
+			lib.SeriesDepth = NormalizeSeriesDepth(lib.SeriesDepth)
+			lib.EditionMergeScope = NormalizeEditionMergeScope(lib.EditionMergeScope)
+			lib.CanManage = manageable[lib.ID]
+			result = append(result, lib)
+		}
+		if result == nil {
+			return []AccessibleLibrary{}, nil
+		}
+		return result, rows.Err()
+	}
+
 	rows, err := db.Query(libraryCountsCTESQL()+` SELECT l."id", l."name", l."type", COALESCE(l."seriesDepth", 1), COALESCE(l."editionMergeScope", 'directory'), l."enabled", COALESCE(l."defaultAccess", 'private'),
         COALESCE(c.n, 0), COALESCE(c.n, 0) - COALESCE(s.n, 0)
         FROM "Library" l LEFT JOIN counts c ON c."libraryId" = l."id"

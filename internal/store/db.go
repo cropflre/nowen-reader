@@ -6,15 +6,68 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
 
-var db *sql.DB
+var (
+	db      *sql.DB
+	writeDB *sql.DB
+)
 
-// DB returns the global database connection.
+// DB returns the global database connection pool.
 func DB() *sql.DB {
 	return db
+}
+
+// writerDB returns the dedicated single-writer connection pool configured with
+// _txlock=immediate (BEGIN IMMEDIATE), falling back to db for :memory: or minimal tests.
+func writerDB() *sql.DB {
+	if writeDB != nil {
+		return writeDB
+	}
+	return db
+}
+
+// beginImmediateTx opens a write transaction on the dedicated _txlock=immediate writer pool.
+func beginImmediateTx() (*sql.Tx, error) {
+	return writerDB().Begin()
+}
+
+func parseEnvIntClamped(key string, defaultVal, minVal, maxVal int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return defaultVal
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return defaultVal
+	}
+	if n < minVal {
+		return minVal
+	}
+	if n > maxVal {
+		return maxVal
+	}
+	return n
+}
+
+func buildSQLiteDSN(dbPath string, txLockImmediate bool) string {
+	cacheMB := parseEnvIntClamped("NOWEN_DB_CACHE_MB", 32, 8, 4096)
+	mmapMB := parseEnvIntClamped("NOWEN_DB_MMAP_MB", 256, 0, 16384)
+	cacheKB := cacheMB * 1000
+	mmapBytes := int64(mmapMB) * 1024 * 1024
+
+	dsn := fmt.Sprintf(
+		"file:%s?_pragma=foreign_keys(1)&_pragma=busy_timeout(30000)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-%d)&_pragma=mmap_size(%d)&_pragma=temp_store(MEMORY)&_time_format=sqlite",
+		dbPath, cacheKB, mmapBytes,
+	)
+	if txLockImmediate {
+		dsn += "&_txlock=immediate"
+	}
+	return dsn
 }
 
 // InitDB opens the SQLite database and creates tables if needed.
@@ -28,26 +81,27 @@ func InitDB(dbPath string) error {
 		return fmt.Errorf("failed to register title sort SQL function: %w", err)
 	}
 
+	// Close any previously open pools cleanly if InitDB is called repeatedly without CloseDB.
+	CloseDB()
+
 	var err error
 	// modernc.org/sqlite connection-local PRAGMAs must live in the DSN so every
 	// pooled connection gets identical settings.
-	dsn := fmt.Sprintf(
-		"file:%s?_pragma=foreign_keys(1)&_pragma=busy_timeout(30000)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-32000)&_pragma=mmap_size(268435456)&_pragma=temp_store(MEMORY)&_time_format=sqlite",
-		dbPath,
-	)
+	dsn := buildSQLiteDSN(dbPath, false)
 	db, err = sql.Open("sqlite", dsn)
 	if err != nil {
 		return fmt.Errorf("failed to open database: %w", err)
 	}
 
 	// Connection pool settings for SQLite (WAL mode supports concurrent reads).
-	// Writes are serialized by SQLite; the per-connection busy timeout above
+	// Writes are serialized by SQLite + writeDB; the per-connection busy timeout
 	// lets short scanner/admin writes wait instead of failing immediately.
 	db.SetMaxOpenConns(8)
 	db.SetMaxIdleConns(4)
 
 	// Verify connection
 	if err := db.Ping(); err != nil {
+		CloseDB()
 		return fmt.Errorf("failed to ping database: %w", err)
 	}
 
@@ -56,10 +110,31 @@ func InitDB(dbPath string) error {
 	if _, err := db.Exec("PRAGMA journal_mode = WAL"); err != nil {
 		log.Printf("[DB] Warning: failed to set PRAGMA journal_mode = WAL: %v", err)
 	}
+
+	// Open a dedicated single-writer pool with _txlock=immediate (BEGIN IMMEDIATE)
+	// so serialized writes never upgrade DEFERRED snapshots into SQLITE_BUSY_SNAPSHOT.
+	if dbPath == ":memory:" || strings.Contains(dbPath, ":memory:") {
+		writeDB = db
+	} else {
+		wdb, wErr := sql.Open("sqlite", buildSQLiteDSN(dbPath, true))
+		if wErr != nil {
+			CloseDB()
+			return fmt.Errorf("failed to open writer database pool: %w", wErr)
+		}
+		wdb.SetMaxOpenConns(1)
+		wdb.SetMaxIdleConns(1)
+		if pingErr := wdb.Ping(); pingErr != nil {
+			_ = wdb.Close()
+			CloseDB()
+			return fmt.Errorf("failed to ping writer database pool: %w", pingErr)
+		}
+		writeDB = wdb
+	}
 	log.Println("[DB] SQLite 内存加速引擎已启动 🚀")
 
 	// Create tables
 	if err := createTables(); err != nil {
+		CloseDB()
 		return fmt.Errorf("failed to create tables: %w", err)
 	}
 
@@ -75,8 +150,25 @@ func InitDB(dbPath string) error {
 	return nil
 }
 
+const largeLibraryBootCheckThreshold = 100000
+
 // autoRepairIndexes 检查数据库索引完整性，发现损坏时自动执行 REINDEX 修复。
+// 对超过 100,000 条记录的超大书库，默认跳过开机同步全表 quick_check 以保证秒级启动
+//（可通过设置 NOWEN_DB_BOOT_CHECK=1 强制执行，或在管理端手动触发检查）。
 func autoRepairIndexes() error {
+	forceBootCheck := strings.EqualFold(strings.TrimSpace(os.Getenv("NOWEN_DB_BOOT_CHECK")), "1") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("NOWEN_DB_BOOT_CHECK")), "true")
+	if !forceBootCheck {
+		var exceedsThreshold int
+		if err := db.QueryRow(
+			`SELECT EXISTS(SELECT 1 FROM "Comic" LIMIT 1 OFFSET ?)`,
+			largeLibraryBootCheckThreshold,
+		).Scan(&exceedsThreshold); err == nil && exceedsThreshold != 0 {
+			log.Printf("[DB] 跳过超大书库 (>%d 条) 启动期同步 quick_check 以加速启动；如需强制检查请设置 NOWEN_DB_BOOT_CHECK=1", largeLibraryBootCheckThreshold)
+			return nil
+		}
+	}
+
 	rows, err := db.Query("PRAGMA quick_check(1)")
 	if err != nil {
 		return fmt.Errorf("quick_check failed: %w", err)
@@ -129,10 +221,15 @@ func CountComics() (int, error) {
 	return count, err
 }
 
-// CloseDB
+// CloseDB closes both writer and reader database pools cleanly.
 func CloseDB() {
+	if writeDB != nil && writeDB != db {
+		_ = writeDB.Close()
+	}
+	writeDB = nil
 	if db != nil {
 		_ = db.Close()
+		db = nil
 	}
 }
 

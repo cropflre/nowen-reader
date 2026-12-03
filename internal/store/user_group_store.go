@@ -117,32 +117,27 @@ func GetGroupMembers(groupID string) ([]model.AuthUser, error) {
 
 // SetGroupMembers 设置用户组的成员（替换全部）
 func SetGroupMembers(groupID string, userIDs []string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	// 删除现有成员
-	if _, err := tx.Exec(`DELETE FROM "UserGroupMember" WHERE "groupId" = ?`, groupID); err != nil {
-		return err
-	}
-
-	// 插入新成员
-	stmt, err := tx.Prepare(`INSERT INTO "UserGroupMember" ("groupId", "userId", "createdAt") VALUES (?, ?, ?)`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	now := time.Now().UTC()
-	for _, uid := range userIDs {
-		if _, err := stmt.Exec(groupID, uid, now); err != nil {
+	return runWriteTx("set-user-group-members", func(tx *sql.Tx) error {
+		// 删除现有成员
+		if _, err := tx.Exec(`DELETE FROM "UserGroupMember" WHERE "groupId" = ?`, groupID); err != nil {
 			return err
 		}
-	}
 
-	return tx.Commit()
+		// 插入新成员
+		stmt, err := tx.Prepare(`INSERT INTO "UserGroupMember" ("groupId", "userId", "createdAt") VALUES (?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+
+		now := time.Now().UTC()
+		for _, uid := range userIDs {
+			if _, err := stmt.Exec(groupID, uid, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // GetUserGroups 获取用户所属的所有用户组
@@ -200,32 +195,27 @@ func GetGroupLibraryAccess(groupID string) ([]model.GroupLibraryAccess, error) {
 // SetGroupLibraryAccess 设置用户组的书库权限（替换全部，向后兼容旧接口）。
 // 旧接口只传 libraryIDs，全部设置为 canView=true。
 func SetGroupLibraryAccess(groupID string, libraryIDs []string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	// 删除现有权限
-	if _, err := tx.Exec(`DELETE FROM "GroupLibraryAccess" WHERE "groupId" = ?`, groupID); err != nil {
-		return err
-	}
-
-	// 插入新权限
-	stmt, err := tx.Prepare(`INSERT INTO "GroupLibraryAccess" ("groupId", "libraryId", "canView", "createdAt") VALUES (?, ?, 1, ?)`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	now := time.Now().UTC()
-	for _, libID := range libraryIDs {
-		if _, err := stmt.Exec(groupID, libID, now); err != nil {
+	return runWriteTx("set-group-library-access", func(tx *sql.Tx) error {
+		// 删除现有权限
+		if _, err := tx.Exec(`DELETE FROM "GroupLibraryAccess" WHERE "groupId" = ?`, groupID); err != nil {
 			return err
 		}
-	}
 
-	return tx.Commit()
+		// 插入新权限
+		stmt, err := tx.Prepare(`INSERT INTO "GroupLibraryAccess" ("groupId", "libraryId", "canView", "createdAt") VALUES (?, ?, 1, ?)`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+
+		now := time.Now().UTC()
+		for _, libID := range libraryIDs {
+			if _, err := stmt.Exec(groupID, libID, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // GroupLibraryPermission 表示用户组对单个书库的权限。
@@ -239,35 +229,30 @@ type GroupLibraryPermission struct {
 // SetGroupLibraryAccessFull 设置用户组的书库权限（支持三列权限矩阵）。
 // 替换指定用户组的所有书库权限。
 func SetGroupLibraryAccessFull(groupID string, permissions []GroupLibraryPermission) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	// 删除现有权限
-	if _, err := tx.Exec(`DELETE FROM "GroupLibraryAccess" WHERE "groupId" = ?`, groupID); err != nil {
-		return err
-	}
-
-	// 插入新权限
-	stmt, err := tx.Prepare(`INSERT INTO "GroupLibraryAccess" ("groupId", "libraryId", "canView", "canDownload", "canManage", "createdAt") VALUES (?, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	now := time.Now().UTC()
-	for _, p := range permissions {
-		if p.CanDownload || p.CanManage {
-			p.CanView = true
-		}
-		if _, err := stmt.Exec(groupID, p.LibraryID, p.CanView, p.CanDownload, p.CanManage, now); err != nil {
+	return runWriteTx("set-group-library-access-full", func(tx *sql.Tx) error {
+		// 删除现有权限
+		if _, err := tx.Exec(`DELETE FROM "GroupLibraryAccess" WHERE "groupId" = ?`, groupID); err != nil {
 			return err
 		}
-	}
 
-	return tx.Commit()
+		// 插入新权限
+		stmt, err := tx.Prepare(`INSERT INTO "GroupLibraryAccess" ("groupId", "libraryId", "canView", "canDownload", "canManage", "createdAt") VALUES (?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+
+		now := time.Now().UTC()
+		for _, p := range permissions {
+			if p.CanDownload || p.CanManage {
+				p.CanView = true
+			}
+			if _, err := stmt.Exec(groupID, p.LibraryID, p.CanView, p.CanDownload, p.CanManage, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // GetUserAccessibleLibraryIDsV2 获取用户可访问的书库ID列表（支持用户组继承）。

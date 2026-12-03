@@ -291,9 +291,8 @@ func (h *ImageHandler) GetThumbnail(c *gin.Context) {
 		return
 	}
 
-	cachePath := filepath.Join(config.GetThumbnailsDir(), archive.ThumbnailCacheName(id))
 	if ifNoneMatch := c.GetHeader("If-None-Match"); ifNoneMatch != "" && comic.CoverAspectRatio > 0 {
-		if stat, statErr := os.Stat(cachePath); statErr == nil && !stat.IsDir() && stat.Size() > 0 {
+		if _, stat, ok := archive.ResolveThumbnailCachePath(id); ok && stat != nil {
 			etag := thumbnailETagFromStat(stat)
 			if ifNoneMatch == etag {
 				setThumbnailCacheHeaders(c, etag)
@@ -319,7 +318,7 @@ func (h *ImageHandler) GetThumbnail(c *gin.Context) {
 
 	// Generate ETag based on thumbnail file mtime + size
 	etag := fmt.Sprintf(`"%d"`, len(thumbnail))
-	if stat, err := os.Stat(cachePath); err == nil && !stat.IsDir() {
+	if _, stat, ok := archive.ResolveThumbnailCachePath(id); ok && stat != nil {
 		etag = thumbnailETagFromStat(stat)
 	}
 	setThumbnailCacheHeaders(c, etag)
@@ -352,27 +351,29 @@ func (h *ImageHandler) serveGroupCoverThumbnail(c *gin.Context, id string) {
 		return
 	}
 
-	// 尝试读取本地缓存
-	cachePath := filepath.Join(config.GetThumbnailsDir(), archive.GroupCoverCacheName(groupID))
-	if data, err := os.ReadFile(cachePath); err == nil && len(data) > 0 {
-		etag := fmt.Sprintf(`"%d"`, len(data))
-		if stat, err := os.Stat(cachePath); err == nil {
-			etag = fmt.Sprintf(`"%s-%s"`,
-				strconv.FormatInt(stat.ModTime().UnixMilli(), 36),
-				strconv.FormatInt(stat.Size(), 36),
-			)
-		}
-		if c.GetHeader("If-None-Match") == etag {
+	// 尝试读取本地缓存（兼容二级分片与旧平铺路径）
+	cachePath, stat, found := archive.ResolveGroupCoverCachePath(groupID)
+	if found {
+		if data, err := os.ReadFile(cachePath); err == nil && len(data) > 0 {
+			etag := fmt.Sprintf(`"%d"`, len(data))
+			if stat != nil {
+				etag = fmt.Sprintf(`"%s-%s"`,
+					strconv.FormatInt(stat.ModTime().UnixMilli(), 36),
+					strconv.FormatInt(stat.Size(), 36),
+				)
+			}
+			if c.GetHeader("If-None-Match") == etag {
+				c.Header("ETag", etag)
+				c.Status(http.StatusNotModified)
+				return
+			}
+			c.Header("Content-Type", http.DetectContentType(data))
+			c.Header("Cache-Control", "public, max-age=300, must-revalidate")
+			c.Header("Content-Length", strconv.Itoa(len(data)))
 			c.Header("ETag", etag)
-			c.Status(http.StatusNotModified)
+			c.Data(http.StatusOK, c.Writer.Header().Get("Content-Type"), data)
 			return
 		}
-		c.Header("Content-Type", http.DetectContentType(data))
-		c.Header("Cache-Control", "public, max-age=300, must-revalidate")
-		c.Header("Content-Length", strconv.Itoa(len(data)))
-		c.Header("ETag", etag)
-		c.Data(http.StatusOK, c.Writer.Header().Get("Content-Type"), data)
-		return
 	}
 
 	// 本地缓存不存在：异步下载，临时重定向到外部 URL
@@ -422,26 +423,28 @@ func (h *ImageHandler) serveSeriesCoverThumbnail(c *gin.Context, seriesID string
 		return
 	}
 
-	cachePath := filepath.Join(config.GetThumbnailsDir(), archive.SeriesCoverCacheName(seriesID))
-	if data, err := os.ReadFile(cachePath); err == nil && len(data) > 0 {
-		etag := fmt.Sprintf(`"%d"`, len(data))
-		if stat, err := os.Stat(cachePath); err == nil {
-			etag = fmt.Sprintf(`"%s-%s"`,
-				strconv.FormatInt(stat.ModTime().UnixMilli(), 36),
-				strconv.FormatInt(stat.Size(), 36),
-			)
-		}
-		if c.GetHeader("If-None-Match") == etag {
+	cachePath, stat, found := archive.ResolveSeriesCoverCachePath(seriesID)
+	if found {
+		if data, err := os.ReadFile(cachePath); err == nil && len(data) > 0 {
+			etag := fmt.Sprintf(`"%d"`, len(data))
+			if stat != nil {
+				etag = fmt.Sprintf(`"%s-%s"`,
+					strconv.FormatInt(stat.ModTime().UnixMilli(), 36),
+					strconv.FormatInt(stat.Size(), 36),
+				)
+			}
+			if c.GetHeader("If-None-Match") == etag {
+				c.Header("ETag", etag)
+				c.Status(http.StatusNotModified)
+				return
+			}
+			c.Header("Content-Type", http.DetectContentType(data))
+			c.Header("Cache-Control", "public, max-age=300, must-revalidate")
+			c.Header("Content-Length", strconv.Itoa(len(data)))
 			c.Header("ETag", etag)
-			c.Status(http.StatusNotModified)
+			c.Data(http.StatusOK, c.Writer.Header().Get("Content-Type"), data)
 			return
 		}
-		c.Header("Content-Type", http.DetectContentType(data))
-		c.Header("Cache-Control", "public, max-age=300, must-revalidate")
-		c.Header("Content-Length", strconv.Itoa(len(data)))
-		c.Header("ETag", etag)
-		c.Data(http.StatusOK, c.Writer.Header().Get("Content-Type"), data)
-		return
 	}
 
 	rawCoverURL, err := store.GetSeriesStoredCoverURL(seriesID)
@@ -470,16 +473,17 @@ func (h *ImageHandler) UpdateCover(c *gin.Context) {
 		return
 	}
 
-	thumbDir := config.GetThumbnailsDir()
-	if err := os.MkdirAll(thumbDir, 0755); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create thumbnails dir"})
-		return
+	// Use canonical sharded cache path (consistent with GenerateThumbnail).
+	// Do NOT clear existing covers until replacement input is validated & encoded,
+	// so failed/invalid requests never destroy a comic's working cover.
+	cachePath := archive.ThumbnailCachePath(id)
+	saveCover := func(thumbnail []byte) error {
+		archive.ClearThumbnailCache(id)
+		if err := archive.EnsureThumbnailParentDir(cachePath); err != nil {
+			return err
+		}
+		return os.WriteFile(cachePath, thumbnail, 0644)
 	}
-	// Use canonical cache path (consistent with GenerateThumbnail)
-	cachePath := filepath.Join(thumbDir, archive.ThumbnailCacheName(id))
-	// Remove old-format cache file ({id}.webp) if it exists to avoid stale data
-	oldCachePath := filepath.Join(thumbDir, id+".webp")
-	_ = os.Remove(oldCachePath)
 
 	contentType := c.GetHeader("Content-Type")
 
@@ -505,7 +509,7 @@ func (h *ImageHandler) UpdateCover(c *gin.Context) {
 			return
 		}
 
-		if err := os.WriteFile(cachePath, thumbnail, 0644); err != nil {
+		if err := saveCover(thumbnail); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save thumbnail"})
 			return
 		}
@@ -558,7 +562,7 @@ func (h *ImageHandler) UpdateCover(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process image"})
 			return
 		}
-		if err := os.WriteFile(cachePath, thumbnail, 0644); err != nil {
+		if err := saveCover(thumbnail); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save thumbnail"})
 			return
 		}
@@ -581,7 +585,7 @@ func (h *ImageHandler) UpdateCover(c *gin.Context) {
 			return
 		}
 
-		if err := os.WriteFile(cachePath, thumbnail, 0644); err != nil {
+		if err := saveCover(thumbnail); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save thumbnail"})
 			return
 		}
@@ -623,7 +627,7 @@ func (h *ImageHandler) UpdateCover(c *gin.Context) {
 			return
 		}
 
-		if err := os.WriteFile(cachePath, thumbnail, 0644); err != nil {
+		if err := saveCover(thumbnail); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save thumbnail"})
 			return
 		}
@@ -644,13 +648,13 @@ func isMultipart(ct string) bool {
 // 内部按文件类型自动选择：PDF=渲染第一页；EPUB/MOBI/AZW3=取内嵌封面；漫画=取第一张图。
 // 同时把结果按 cover 上传规格 (85% 质量) 重新落盘到 cachePath。
 func generateAndSaveFirstPageCover(comicID, cachePath string) error {
-	// 先清掉可能存在的旧缓存（避免 GenerateThumbnail 直接命中缓存）
-	archive.ClearThumbnailCache(comicID)
-
 	fp, _, err := service.FindComicFilePath(comicID)
 	if err != nil {
 		return fmt.Errorf("file not found: %w", err)
 	}
+
+	// 确认源文件存在后再清掉旧缓存（避免 GenerateThumbnail 直接命中旧缓存）
+	archive.ClearThumbnailCache(comicID)
 
 	// GenerateThumbnail 已经自动处理了所有格式的 "第一张图" 提取逻辑
 	thumbnail, _, _, err := archive.GenerateThumbnail(fp, comicID)
@@ -661,8 +665,9 @@ func generateAndSaveFirstPageCover(comicID, cachePath string) error {
 		return fmt.Errorf("empty thumbnail generated")
 	}
 
-	// GenerateThumbnail 内部已经按 thumbnail 规格落盘到 ThumbnailCacheName(id) 路径，
-	// 这里 cachePath 与之一致，无需重复写入。但保险起见再写一次以与上传/URL分支对齐。
+	if err := archive.EnsureThumbnailParentDir(cachePath); err != nil {
+		return fmt.Errorf("create thumbnail dir: %w", err)
+	}
 	if err := os.WriteFile(cachePath, thumbnail, 0644); err != nil {
 		return fmt.Errorf("save thumbnail: %w", err)
 	}

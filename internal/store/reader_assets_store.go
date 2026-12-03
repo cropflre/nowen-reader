@@ -234,77 +234,73 @@ func ImportUserBookmarks(userID, comicID string, items []model.UserBookmark) ([]
 		return nil, err
 	}
 
-	tx, err := db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-
-	byID := make(map[string]model.UserBookmark, len(existing))
-	for _, b := range existing {
-		byID[b.ID] = b
-	}
-
-	for _, raw := range items {
-		incomingUpdatedAt := raw.UpdatedAt
-		if incomingUpdatedAt <= 0 {
-			incomingUpdatedAt = raw.CreatedAt
+	if err := runWriteTx("import-user-bookmarks", func(tx *sql.Tx) error {
+		localExisting := append([]model.UserBookmark(nil), existing...)
+		byID := make(map[string]model.UserBookmark, len(localExisting))
+		for _, b := range localExisting {
+			byID[b.ID] = b
 		}
-		bm := normalizeBookmarkInput(userID, comicID, raw)
-		if prev, ok := byID[bm.ID]; ok {
-			if incomingUpdatedAt > prev.UpdatedAt {
-				if _, err := tx.Exec(`
-					UPDATE "UserBookmark"
-					SET "pageIndex" = ?, "positionRatio" = ?, "chapterTitle" = ?, "name" = ?, "note" = ?, "updatedAt" = ?
-					WHERE "userId" = ? AND "comicId" = ? AND "id" = ?
-				`, bm.PageIndex, bm.PositionRatio, bm.ChapterTitle, bm.Name, bm.Note, bm.UpdatedAt, userID, comicID, bm.ID); err != nil {
-					return nil, err
+
+		for _, raw := range items {
+			incomingUpdatedAt := raw.UpdatedAt
+			if incomingUpdatedAt <= 0 {
+				incomingUpdatedAt = raw.CreatedAt
+			}
+			bm := normalizeBookmarkInput(userID, comicID, raw)
+			if prev, ok := byID[bm.ID]; ok {
+				if incomingUpdatedAt > prev.UpdatedAt {
+					if _, err := tx.Exec(`
+						UPDATE "UserBookmark"
+						SET "pageIndex" = ?, "positionRatio" = ?, "chapterTitle" = ?, "name" = ?, "note" = ?, "updatedAt" = ?
+						WHERE "userId" = ? AND "comicId" = ? AND "id" = ?
+					`, bm.PageIndex, bm.PositionRatio, bm.ChapterTitle, bm.Name, bm.Note, bm.UpdatedAt, userID, comicID, bm.ID); err != nil {
+						return err
+					}
+					byID[bm.ID] = bm
 				}
-				byID[bm.ID] = bm
+				continue
 			}
-			continue
-		}
 
-		// Deduplicate by pageIndex + positionRatio within tolerance
-		var matchedExisting *model.UserBookmark
-		for i := range existing {
-			if existing[i].PageIndex == bm.PageIndex && math.Abs(existing[i].PositionRatio-bm.PositionRatio) <= 0.001 {
-				matchedExisting = &existing[i]
-				break
-			}
-		}
-		if matchedExisting != nil {
-			if incomingUpdatedAt > matchedExisting.UpdatedAt && (bm.Name != "" || bm.Note != "") {
-				if _, err := tx.Exec(`
-					UPDATE "UserBookmark"
-					SET "name" = ?, "note" = ?, "updatedAt" = ?
-					WHERE "userId" = ? AND "comicId" = ? AND "id" = ?
-				`, bm.Name, bm.Note, bm.UpdatedAt, userID, comicID, matchedExisting.ID); err != nil {
-					return nil, err
+			// Deduplicate by pageIndex + positionRatio within tolerance
+			var matchedExisting *model.UserBookmark
+			for i := range localExisting {
+				if localExisting[i].PageIndex == bm.PageIndex && math.Abs(localExisting[i].PositionRatio-bm.PositionRatio) <= 0.001 {
+					matchedExisting = &localExisting[i]
+					break
 				}
-				matchedExisting.Name = bm.Name
-				matchedExisting.Note = bm.Note
-				matchedExisting.UpdatedAt = bm.UpdatedAt
 			}
-			continue
-		}
+			if matchedExisting != nil {
+				if incomingUpdatedAt > matchedExisting.UpdatedAt && (bm.Name != "" || bm.Note != "") {
+					if _, err := tx.Exec(`
+						UPDATE "UserBookmark"
+						SET "name" = ?, "note" = ?, "updatedAt" = ?
+						WHERE "userId" = ? AND "comicId" = ? AND "id" = ?
+					`, bm.Name, bm.Note, bm.UpdatedAt, userID, comicID, matchedExisting.ID); err != nil {
+						return err
+					}
+					matchedExisting.Name = bm.Name
+					matchedExisting.Note = bm.Note
+					matchedExisting.UpdatedAt = bm.UpdatedAt
+				}
+				continue
+			}
 
-		var ownerComic string
-		if qErr := tx.QueryRow(`SELECT "comicId" FROM "UserBookmark" WHERE "userId" = ? AND "id" = ?`, userID, bm.ID).Scan(&ownerComic); qErr == nil && ownerComic != comicID {
-			bm.ID = "bm-" + uuid.New().String()
-		}
+			var ownerComic string
+			if qErr := tx.QueryRow(`SELECT "comicId" FROM "UserBookmark" WHERE "userId" = ? AND "id" = ?`, userID, bm.ID).Scan(&ownerComic); qErr == nil && ownerComic != comicID {
+				bm.ID = "bm-" + uuid.New().String()
+			}
 
-		if _, err := tx.Exec(`
-			INSERT INTO "UserBookmark" ("id", "userId", "comicId", "pageIndex", "positionRatio", "chapterTitle", "name", "note", "createdAt", "updatedAt")
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, bm.ID, userID, comicID, bm.PageIndex, bm.PositionRatio, bm.ChapterTitle, bm.Name, bm.Note, bm.CreatedAt, bm.UpdatedAt); err != nil {
-			return nil, err
+			if _, err := tx.Exec(`
+				INSERT INTO "UserBookmark" ("id", "userId", "comicId", "pageIndex", "positionRatio", "chapterTitle", "name", "note", "createdAt", "updatedAt")
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, bm.ID, userID, comicID, bm.PageIndex, bm.PositionRatio, bm.ChapterTitle, bm.Name, bm.Note, bm.CreatedAt, bm.UpdatedAt); err != nil {
+				return err
+			}
+			localExisting = append(localExisting, bm)
+			byID[bm.ID] = bm
 		}
-		existing = append(existing, bm)
-		byID[bm.ID] = bm
-	}
-
-	if err := tx.Commit(); err != nil {
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	return ListUserBookmarks(userID, comicID)
@@ -429,74 +425,69 @@ func ImportUserHighlights(userID, comicID string, items []model.UserHighlight) (
 		return nil, err
 	}
 
-	tx, err := db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-
-	byID := make(map[string]model.UserHighlight, len(existing))
-	byKey := make(map[string]model.UserHighlight, len(existing))
-	makeKey := func(chapter int, text string) string {
-		return fmt.Sprintf("%d\x00%s", chapter, text)
-	}
-	for _, h := range existing {
-		byID[h.ID] = h
-		byKey[makeKey(h.ChapterIndex, h.Text)] = h
-	}
-
-	for _, raw := range items {
-		incomingUpdatedAt := raw.UpdatedAt
-		if incomingUpdatedAt <= 0 {
-			incomingUpdatedAt = raw.CreatedAt
+	if err := runWriteTx("import-user-highlights", func(tx *sql.Tx) error {
+		byID := make(map[string]model.UserHighlight, len(existing))
+		byKey := make(map[string]model.UserHighlight, len(existing))
+		makeKey := func(chapter int, text string) string {
+			return fmt.Sprintf("%d\x00%s", chapter, text)
 		}
-		hl := normalizeHighlightInput(userID, comicID, raw)
-		if hl.Text == "" {
-			continue
+		for _, h := range existing {
+			byID[h.ID] = h
+			byKey[makeKey(h.ChapterIndex, h.Text)] = h
 		}
-		if prev, ok := byID[hl.ID]; ok {
-			if incomingUpdatedAt > prev.UpdatedAt {
-				if _, err := tx.Exec(`
-					UPDATE "UserHighlight"
-					SET "note" = ?, "color" = ?, "chapterTitle" = ?, "updatedAt" = ?
-					WHERE "userId" = ? AND "comicId" = ? AND "id" = ?
-				`, hl.Note, hl.Color, hl.ChapterTitle, hl.UpdatedAt, userID, comicID, hl.ID); err != nil {
-					return nil, err
-				}
-				byID[hl.ID] = hl
+
+		for _, raw := range items {
+			incomingUpdatedAt := raw.UpdatedAt
+			if incomingUpdatedAt <= 0 {
+				incomingUpdatedAt = raw.CreatedAt
 			}
-			continue
-		}
-		key := makeKey(hl.ChapterIndex, hl.Text)
-		if prev, ok := byKey[key]; ok {
-			if incomingUpdatedAt > prev.UpdatedAt && hl.Note != "" && prev.Note == "" {
-				if _, err := tx.Exec(`
-					UPDATE "UserHighlight"
-					SET "note" = ?, "updatedAt" = ?
-					WHERE "userId" = ? AND "comicId" = ? AND "id" = ?
-				`, hl.Note, hl.UpdatedAt, userID, comicID, prev.ID); err != nil {
-					return nil, err
-				}
+			hl := normalizeHighlightInput(userID, comicID, raw)
+			if hl.Text == "" {
+				continue
 			}
-			continue
-		}
+			if prev, ok := byID[hl.ID]; ok {
+				if incomingUpdatedAt > prev.UpdatedAt {
+					if _, err := tx.Exec(`
+						UPDATE "UserHighlight"
+						SET "note" = ?, "color" = ?, "chapterTitle" = ?, "updatedAt" = ?
+						WHERE "userId" = ? AND "comicId" = ? AND "id" = ?
+					`, hl.Note, hl.Color, hl.ChapterTitle, hl.UpdatedAt, userID, comicID, hl.ID); err != nil {
+						return err
+					}
+					byID[hl.ID] = hl
+				}
+				continue
+			}
+			key := makeKey(hl.ChapterIndex, hl.Text)
+			if prev, ok := byKey[key]; ok {
+				if incomingUpdatedAt > prev.UpdatedAt && hl.Note != "" && prev.Note == "" {
+					if _, err := tx.Exec(`
+						UPDATE "UserHighlight"
+						SET "note" = ?, "updatedAt" = ?
+						WHERE "userId" = ? AND "comicId" = ? AND "id" = ?
+					`, hl.Note, hl.UpdatedAt, userID, comicID, prev.ID); err != nil {
+						return err
+					}
+				}
+				continue
+			}
 
-		var ownerComic string
-		if qErr := tx.QueryRow(`SELECT "comicId" FROM "UserHighlight" WHERE "userId" = ? AND "id" = ?`, userID, hl.ID).Scan(&ownerComic); qErr == nil && ownerComic != comicID {
-			hl.ID = "hl-" + uuid.New().String()
-		}
+			var ownerComic string
+			if qErr := tx.QueryRow(`SELECT "comicId" FROM "UserHighlight" WHERE "userId" = ? AND "id" = ?`, userID, hl.ID).Scan(&ownerComic); qErr == nil && ownerComic != comicID {
+				hl.ID = "hl-" + uuid.New().String()
+			}
 
-		if _, err := tx.Exec(`
-			INSERT INTO "UserHighlight" ("id", "userId", "comicId", "chapterIndex", "chapterTitle", "text", "note", "color", "startOffset", "createdAt", "updatedAt")
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, hl.ID, userID, comicID, hl.ChapterIndex, hl.ChapterTitle, hl.Text, hl.Note, hl.Color, hl.StartOffset, hl.CreatedAt, hl.UpdatedAt); err != nil {
-			return nil, err
+			if _, err := tx.Exec(`
+				INSERT INTO "UserHighlight" ("id", "userId", "comicId", "chapterIndex", "chapterTitle", "text", "note", "color", "startOffset", "createdAt", "updatedAt")
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, hl.ID, userID, comicID, hl.ChapterIndex, hl.ChapterTitle, hl.Text, hl.Note, hl.Color, hl.StartOffset, hl.CreatedAt, hl.UpdatedAt); err != nil {
+				return err
+			}
+			byID[hl.ID] = hl
+			byKey[key] = hl
 		}
-		byID[hl.ID] = hl
-		byKey[key] = hl
-	}
-
-	if err := tx.Commit(); err != nil {
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	return ListUserHighlights(userID, comicID)

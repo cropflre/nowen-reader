@@ -184,15 +184,16 @@ func (h *OPDSHandler) CollectionCover(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(collection.CoverURL) != "" {
-		cachePath := filepath.Join(config.GetThumbnailsDir(), archive.GroupCoverCacheName(collection.ID))
-		if renderCachedOPDSCover(c, cachePath) {
+		if cachePath, _, ok := archive.ResolveGroupCoverCachePath(collection.ID); ok && renderCachedOPDSCover(c, cachePath) {
 			return
 		}
 		rawCoverURL := strings.TrimSpace(collection.CoverURL)
 		switch {
 		case strings.HasPrefix(rawCoverURL, "data:image/"):
-			if service.CacheGroupCoverDataURL(collection.ID, rawCoverURL) == nil && renderCachedOPDSCover(c, cachePath) {
-				return
+			if service.CacheGroupCoverDataURL(collection.ID, rawCoverURL) == nil {
+				if cachePath, _, ok := archive.ResolveGroupCoverCachePath(collection.ID); ok && renderCachedOPDSCover(c, cachePath) {
+					return
+				}
 			}
 		case strings.HasPrefix(rawCoverURL, "http://") || strings.HasPrefix(rawCoverURL, "https://"):
 			go service.DownloadGroupCover(collection.ID, rawCoverURL)
@@ -273,8 +274,7 @@ func (h *OPDSHandler) SeriesCover(c *gin.Context) {
 		return
 	}
 	if strings.TrimSpace(series.CoverURL) != "" {
-		cachePath := filepath.Join(config.GetThumbnailsDir(), archive.SeriesCoverCacheName(series.ID))
-		if renderCachedOPDSCover(c, cachePath) {
+		if cachePath, _, ok := archive.ResolveSeriesCoverCachePath(series.ID); ok && renderCachedOPDSCover(c, cachePath) {
 			return
 		}
 		if rawCoverURL, err := store.GetSeriesStoredCoverURL(series.ID); err == nil &&

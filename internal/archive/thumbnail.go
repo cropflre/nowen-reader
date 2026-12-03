@@ -50,18 +50,17 @@ const largePDFCoverScanThreshold = 32 << 20
 // GenerateThumbnail generates a WebP thumbnail for a comic.
 // Returns the thumbnail bytes, the original cover aspect ratio (width/height), and writes it to disk cache.
 func GenerateThumbnail(archivePath, comicID string) ([]byte, string, float64, error) {
-	// 快速路径：磁盘缓存命中。PDF 渲染失败时生成的文字占位图不能永久命中，
+	// 快速路径：磁盘缓存命中（兼容二级分片目录与旧平铺路径）。
+	// PDF 渲染失败时生成的文字占位图不能永久命中，
 	// 否则即使后续具备渲染/原图提取能力也永远不会重新生成真实封面。
-	tw := config.GetThumbnailWidth()
-	th := config.GetThumbnailHeight()
-	cacheName := fmt.Sprintf("%s_%dx%d.webp", comicID, tw, th)
-	cachePath := filepath.Join(config.GetThumbnailsDir(), cacheName)
-	if data, err := os.ReadFile(cachePath); err == nil && len(data) > 0 {
-		if DetectType(archivePath) == TypePdf && isGeneratedPDFTextCover(data) {
-			_ = os.Remove(cachePath)
-			log.Printf("[thumbnail] discarded stale PDF placeholder cache for %s", comicID)
-		} else {
-			return data, ThumbnailMimeType(data), 0, nil
+	if resolvedPath, _, ok := ResolveThumbnailCachePath(comicID); ok {
+		if data, err := os.ReadFile(resolvedPath); err == nil && len(data) > 0 {
+			if DetectType(archivePath) == TypePdf && isGeneratedPDFTextCover(data) {
+				_ = os.Remove(resolvedPath)
+				log.Printf("[thumbnail] discarded stale PDF placeholder cache for %s", comicID)
+			} else {
+				return data, ThumbnailMimeType(data), 0, nil
+			}
 		}
 	}
 
@@ -71,6 +70,7 @@ func GenerateThumbnail(archivePath, comicID string) ([]byte, string, float64, er
 	if loaded {
 		// 其他 goroutine 正在生成，等待完成
 		<-done
+		cachePath := ThumbnailCachePath(comicID)
 		data, err := os.ReadFile(cachePath)
 		if err != nil {
 			return nil, "", 0, fmt.Errorf("thumbnail not found after wait for %s", comicID)
@@ -89,16 +89,13 @@ func GenerateThumbnail(archivePath, comicID string) ([]byte, string, float64, er
 
 func generateThumbnailInternal(archivePath, comicID string) ([]byte, string, float64, error) {
 	thumbDir := config.GetThumbnailsDir()
-	if err := os.MkdirAll(thumbDir, 0755); err != nil {
+	cacheName := ThumbnailCacheName(comicID)
+	cachePath := ThumbnailCachePath(comicID)
+	if err := EnsureThumbnailParentDir(cachePath); err != nil {
 		return nil, "", 0, err
 	}
 
-	tw := config.GetThumbnailWidth()
-	th := config.GetThumbnailHeight()
-	cacheName := fmt.Sprintf("%s_%dx%d.webp", comicID, tw, th)
-	cachePath := filepath.Join(thumbDir, cacheName)
-
-	// 清理该 comicID 的旧尺寸缓存文件
+	// 仅在目标分片桶与精确旧路径中清理旧尺寸缓存，避免全目录 ReadDir
 	cleanOldThumbnailCache(thumbDir, comicID, cacheName)
 
 	archiveType := DetectType(archivePath)
@@ -555,51 +552,28 @@ func SeriesCoverCacheName(seriesID string) string {
 
 func ClearSeriesCoverCache(seriesID string) {
 	thumbDir := config.GetThumbnailsDir()
-	entries, err := os.ReadDir(thumbDir)
-	if err != nil {
-		return
-	}
-	prefix := "series_" + seriesID + "_"
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), prefix) {
-			_ = os.Remove(filepath.Join(thumbDir, entry.Name()))
-		}
-	}
+	ownerKey := "series_" + seriesID
+	deleteThumbnailVariants(thumbDir, ownerKey, ownerKey+"_", "", SeriesCoverCacheName(seriesID), false)
 }
 
 // ClearGroupCoverCache removes all cached cover files for a given group ID.
 func ClearGroupCoverCache(groupID int) {
 	thumbDir := config.GetThumbnailsDir()
-	entries, err := os.ReadDir(thumbDir)
-	if err != nil {
-		return
-	}
-	prefix := fmt.Sprintf("group_%d_", groupID)
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), prefix) {
-			_ = os.Remove(filepath.Join(thumbDir, entry.Name()))
-		}
-	}
+	ownerKey := fmt.Sprintf("group_%d", groupID)
+	deleteThumbnailVariants(thumbDir, ownerKey, ownerKey+"_", "", GroupCoverCacheName(groupID), false)
 }
 
 // ClearThumbnailCache removes all cached thumbnails for a given comic ID,
 // including the old format ({id}.webp) and all sized variants ({id}_{W}x{H}.webp).
 func ClearThumbnailCache(comicID string) {
+	_ = ClearThumbnailCacheCount(comicID)
+}
+
+// ClearThumbnailCacheCount removes all cached thumbnails for a given comic ID
+// without migrating legacy files first, returning the number of files deleted.
+func ClearThumbnailCacheCount(comicID string) int {
 	thumbDir := config.GetThumbnailsDir()
-	// Remove old format
-	oldPath := filepath.Join(thumbDir, comicID+".webp")
-	_ = os.Remove(oldPath)
-	// Remove all sized variants
-	entries, err := os.ReadDir(thumbDir)
-	if err != nil {
-		return
-	}
-	prefix := comicID + "_"
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), prefix) {
-			_ = os.Remove(filepath.Join(thumbDir, entry.Name()))
-		}
-	}
+	return deleteThumbnailVariants(thumbDir, comicID, comicID+"_", "", ThumbnailCacheName(comicID), true)
 }
 
 // MigrateThumbnailCache preserves a cached or manually uploaded cover when two
@@ -610,57 +584,48 @@ func MigrateThumbnailCache(sourceID, targetID string) {
 		return
 	}
 	thumbDir := config.GetThumbnailsDir()
-	entries, err := os.ReadDir(thumbDir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		var suffix string
-		switch {
-		case name == sourceID+".webp":
-			suffix = ".webp"
-		case strings.HasPrefix(name, sourceID+"_"):
-			suffix = strings.TrimPrefix(name, sourceID)
-		default:
-			continue
-		}
-		sourcePath := filepath.Join(thumbDir, name)
-		targetPath := filepath.Join(thumbDir, targetID+suffix)
-		if _, err := os.Stat(targetPath); err == nil {
-			_ = os.Remove(sourcePath)
-			continue
-		}
-		if err := os.Rename(sourcePath, targetPath); err != nil {
-			if data, readErr := os.ReadFile(sourcePath); readErr == nil {
-				if writeErr := os.WriteFile(targetPath, data, 0644); writeErr == nil {
-					_ = os.Remove(sourcePath)
-				}
+	targetShardDir := ThumbnailShardDir(thumbDir, targetID)
+
+	// 1. Migrate any files in source's sharded bucket (O(1) bucket scan, ~15 files max)
+	sourceShardDir := ThumbnailShardDir(thumbDir, sourceID)
+	if entries, err := os.ReadDir(sourceShardDir); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
 			}
+			name := entry.Name()
+			var suffix string
+			switch {
+			case name == sourceID+".webp":
+				suffix = ".webp"
+			case strings.HasPrefix(name, sourceID+"_"):
+				suffix = strings.TrimPrefix(name, sourceID)
+			default:
+				continue
+			}
+			moveSingleThumbnailFile(
+				filepath.Join(sourceShardDir, name),
+				filepath.Join(targetShardDir, targetID+suffix),
+			)
 		}
 	}
+
+	// 2. Migrate exact legacy flat paths without scanning root thumbnails dir
+	currentSuffix := strings.TrimPrefix(ThumbnailCacheName(sourceID), sourceID)
+	moveSingleThumbnailFile(
+		filepath.Join(thumbDir, ThumbnailCacheName(sourceID)),
+		filepath.Join(targetShardDir, targetID+currentSuffix),
+	)
+	moveSingleThumbnailFile(
+		filepath.Join(thumbDir, sourceID+".webp"),
+		filepath.Join(targetShardDir, targetID+".webp"),
+	)
 }
 
-// cleanOldThumbnailCache 删除同一 comicID 的旧尺寸缓存文件（包括旧格式 comicID.webp）。
+// cleanOldThumbnailCache 删除同一 comicID 的旧尺寸缓存文件（包括旧格式 comicID.webp），
+// 仅检查该 comicID 的单个分片桶及精确旧平铺路径，永不遍历根目录。
 func cleanOldThumbnailCache(thumbDir, comicID, currentCacheName string) {
-	// 清理旧格式缓存 comicID.webp（不含尺寸后缀）
-	oldFormatPath := filepath.Join(thumbDir, comicID+".webp")
-	if _, err := os.Stat(oldFormatPath); err == nil {
-		_ = os.Remove(oldFormatPath)
-	}
-
-	// 清理同 comicID 但不同尺寸的缓存
-	entries, err := os.ReadDir(thumbDir)
-	if err != nil {
-		return
-	}
-	prefix := comicID + "_"
-	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasPrefix(name, prefix) && name != currentCacheName {
-			_ = os.Remove(filepath.Join(thumbDir, name))
-		}
-	}
+	deleteThumbnailVariants(thumbDir, comicID, comicID+"_", currentCacheName, "", true)
 }
 
 // generateTextCover creates a simple image thumbnail for text files.

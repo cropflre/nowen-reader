@@ -41,45 +41,41 @@ func GetGroupTags(groupID int) ([]Tag, error) {
 // SetGroupTags 设置系列的标签（替换所有现有标签）。
 // tagNames: 标签名称列表，不存在的标签会自动创建。
 func SetGroupTags(groupID int, tagNames []string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM "ComicGroupTag" WHERE "groupId" = ?`, groupID); err != nil {
-		return err
-	}
-
-	// 确保标签存在并获取 ID
-	for _, name := range tagNames {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		// 查找或创建标签
-		var tagID int
-		err := tx.QueryRow(`SELECT "id" FROM "Tag" WHERE "name" = ?`, name).Scan(&tagID)
-		if err == sql.ErrNoRows {
-			// 创建新标签
-			res, err := tx.Exec(`INSERT INTO "Tag" ("name", "color") VALUES (?, '')`, name)
-			if err != nil {
-				return err
-			}
-			id, err := res.LastInsertId()
-			if err != nil {
-				return err
-			}
-			tagID = int(id)
-		} else if err != nil {
+	return runWriteTx("set-group-tags", func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM "ComicGroupTag" WHERE "groupId" = ?`, groupID); err != nil {
 			return err
 		}
-		// 添加关联
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO "ComicGroupTag" ("groupId", "tagId") VALUES (?, ?)`, groupID, tagID); err != nil {
-			return err
-		}
-	}
 
-	return tx.Commit()
+		// 确保标签存在并获取 ID
+		for _, name := range tagNames {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			// 查找或创建标签
+			var tagID int
+			err := tx.QueryRow(`SELECT "id" FROM "Tag" WHERE "name" = ?`, name).Scan(&tagID)
+			if err == sql.ErrNoRows {
+				// 创建新标签
+				res, err := tx.Exec(`INSERT INTO "Tag" ("name", "color") VALUES (?, '')`, name)
+				if err != nil {
+					return err
+				}
+				id, err := res.LastInsertId()
+				if err != nil {
+					return err
+				}
+				tagID = int(id)
+			} else if err != nil {
+				return err
+			}
+			// 添加关联
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO "ComicGroupTag" ("groupId", "tagId") VALUES (?, ?)`, groupID, tagID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // SyncGroupTagsToVolumes 将系列级标签同步到系列内所有卷。

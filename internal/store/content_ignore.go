@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 	"path"
 	"strings"
@@ -35,37 +36,49 @@ func GetComicSourceIdentities(ids []string) ([]ComicSourceIdentity, error) {
 		return []ComicSourceIdentity{}, nil
 	}
 
-	placeholders := make([]string, len(unique))
-	args := make([]interface{}, len(unique))
-	for i, id := range unique {
-		placeholders[i] = "?"
-		args[i] = id
-	}
-
-	rows, err := db.Query(fmt.Sprintf(`
-		SELECT "id", COALESCE("libraryId", ''), COALESCE(NULLIF("relativePath", ''), "filename")
-		FROM "Comic"
-		WHERE "id" IN (%s)
-	`, strings.Join(placeholders, ",")), args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
 	result := make([]ComicSourceIdentity, 0, len(unique))
-	for rows.Next() {
-		var item ComicSourceIdentity
-		if err := rows.Scan(&item.ID, &item.LibraryID, &item.RelativePath); err != nil {
+	for start := 0; start < len(unique); start += seriesMembershipBatchSize {
+		end := start + seriesMembershipBatchSize
+		if end > len(unique) {
+			end = len(unique)
+		}
+		batch := unique[start:end]
+		placeholders := make([]string, len(batch))
+		args := make([]interface{}, len(batch))
+		for i, id := range batch {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+
+		rows, err := db.Query(fmt.Sprintf(`
+			SELECT "id", COALESCE("libraryId", ''), COALESCE(NULLIF("relativePath", ''), "filename")
+			FROM "Comic"
+			WHERE "id" IN (%s)
+		`, strings.Join(placeholders, ",")), args...)
+		if err != nil {
 			return nil, err
 		}
-		normalized, err := normalizeIgnoredRelativePath(item.RelativePath)
-		if err != nil || item.LibraryID == "" {
-			continue
+
+		for rows.Next() {
+			var item ComicSourceIdentity
+			if err := rows.Scan(&item.ID, &item.LibraryID, &item.RelativePath); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			normalized, err := normalizeIgnoredRelativePath(item.RelativePath)
+			if err != nil || item.LibraryID == "" {
+				continue
+			}
+			item.RelativePath = normalized
+			result = append(result, item)
 		}
-		item.RelativePath = normalized
-		result = append(result, item)
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
 	}
-	return result, rows.Err()
+	return result, nil
 }
 
 // AddIgnoredLibraryContents stores tombstones for record-only deletions.
@@ -91,44 +104,39 @@ func updateIgnoredLibraryContents(items []ComicSourceIdentity, ignored bool) err
 		return err
 	}
 
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	seen := make(map[string]struct{}, len(items))
-	for _, item := range items {
-		libraryID := strings.TrimSpace(item.LibraryID)
-		relativePath, normalizeErr := normalizeIgnoredRelativePath(item.RelativePath)
-		if normalizeErr != nil || libraryID == "" {
-			continue
-		}
-		key := libraryID + "\x00" + relativePath
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-
-		if ignored {
-			if _, err := tx.Exec(`
-				INSERT INTO "LibraryIgnoredContent" ("libraryId", "relativePath")
-				VALUES (?, ?)
-				ON CONFLICT("libraryId", "relativePath") DO NOTHING
-			`, libraryID, relativePath); err != nil {
-				return err
+	return runWriteTx("set-ignored-contents", func(tx *sql.Tx) error {
+		seen := make(map[string]struct{}, len(items))
+		for _, item := range items {
+			libraryID := strings.TrimSpace(item.LibraryID)
+			relativePath, normalizeErr := normalizeIgnoredRelativePath(item.RelativePath)
+			if normalizeErr != nil || libraryID == "" {
+				continue
 			}
-		} else {
-			if _, err := tx.Exec(`
-				DELETE FROM "LibraryIgnoredContent"
-				WHERE "libraryId" = ? AND "relativePath" = ?
-			`, libraryID, relativePath); err != nil {
-				return err
+			key := libraryID + "\x00" + relativePath
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+
+			if ignored {
+				if _, err := tx.Exec(`
+					INSERT INTO "LibraryIgnoredContent" ("libraryId", "relativePath")
+					VALUES (?, ?)
+					ON CONFLICT("libraryId", "relativePath") DO NOTHING
+				`, libraryID, relativePath); err != nil {
+					return err
+				}
+			} else {
+				if _, err := tx.Exec(`
+					DELETE FROM "LibraryIgnoredContent"
+					WHERE "libraryId" = ? AND "relativePath" = ?
+				`, libraryID, relativePath); err != nil {
+					return err
+				}
 			}
 		}
-	}
-
-	return tx.Commit()
+		return nil
+	})
 }
 
 func ensureIgnoredContentSchema() error {

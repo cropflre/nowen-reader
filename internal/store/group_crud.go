@@ -294,26 +294,36 @@ func GetAllGroupsWithOptions(opts GroupListOptions) ([]ComicGroupWithCount, erro
 		}
 		g.CreatedAt = createdAt.UTC().Format(time.RFC3339)
 		g.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
-		// 封面 URL：优先自定义封面，否则使用第一个可见目录作品或散本的封面。
 		if g.CoverURL != "" {
 			g.CoverURL = BuildGroupCoverURL(g.ID)
-		} else if g.ComicCount > 0 {
-			var firstComicID string
-			coverVisibility, coverArgs := visibility("c_cover")
-			coverArgs = append([]interface{}{g.ID}, coverArgs...)
-			err := db.QueryRow(expandedMembersCTE+`
-				SELECT c_cover."id"
-				FROM "GroupExpandedComic" gm_cover
-				JOIN "Comic" c_cover ON c_cover."id" = gm_cover."comicId"
-				WHERE gm_cover."groupId" = ? AND `+coverVisibility+`
-				ORDER BY gm_cover."sourceOrder", gm_cover."outerSort", gm_cover."innerSort", c_cover."id"
-				LIMIT 1
-			`, coverArgs...).Scan(&firstComicID)
-			if err == nil {
-				g.CoverURL = BuildComicCoverURL(firstComicID)
-			}
 		}
 		groups = append(groups, g)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	// Resolve fallback covers after closing parent rows to avoid nested sql.Rows pool contention.
+	for i := range groups {
+		if groups[i].CoverURL != "" || groups[i].ComicCount <= 0 {
+			continue
+		}
+		var firstComicID string
+		coverVisibility, coverArgs := visibility("c_cover")
+		coverArgs = append([]interface{}{groups[i].ID}, coverArgs...)
+		err := db.QueryRow(expandedMembersCTE+`
+			SELECT c_cover."id"
+			FROM "GroupExpandedComic" gm_cover
+			JOIN "Comic" c_cover ON c_cover."id" = gm_cover."comicId"
+			WHERE gm_cover."groupId" = ? AND `+coverVisibility+`
+			ORDER BY gm_cover."sourceOrder", gm_cover."outerSort", gm_cover."innerSort", c_cover."id"
+			LIMIT 1
+		`, coverArgs...).Scan(&firstComicID)
+		if err == nil {
+			groups[i].CoverURL = BuildComicCoverURL(firstComicID)
+		}
 	}
 	if groups == nil {
 		groups = []ComicGroupWithCount{}
@@ -559,59 +569,56 @@ func CreateGroupWithItems(name, userID string, comicIDs, seriesIDs []string) (in
 	if name == "" {
 		return 0, fmt.Errorf("group name is required")
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
+	var groupID int64
+	err := runWriteTx("create-group-with-items", func(tx *sql.Tx) error {
+		now := time.Now().UTC()
+		result, err := tx.Exec(`
+			INSERT INTO "ComicGroup" ("name", "userId", "createdAt", "updatedAt")
+			VALUES (?, ?, ?, ?)
+		`, name, userID, now, now)
+		if err != nil {
+			return err
+		}
+		groupID, err = result.LastInsertId()
+		if err != nil {
+			return err
+		}
 
-	now := time.Now().UTC()
-	result, err := tx.Exec(`
-		INSERT INTO "ComicGroup" ("name", "userId", "createdAt", "updatedAt")
-		VALUES (?, ?, ?, ?)
-	`, name, userID, now, now)
-	if err != nil {
-		return 0, err
-	}
-	groupID, err := result.LastInsertId()
-	if err != nil {
-		return 0, err
-	}
-
-	sortedComicIDs := append([]string(nil), comicIDs...)
-	if len(sortedComicIDs) > 1 {
-		titles := make(map[string]string, len(sortedComicIDs))
-		for _, comicID := range sortedComicIDs {
-			var title string
-			if err := tx.QueryRow(`SELECT "title" FROM "Comic" WHERE "id" = ?`, comicID).Scan(&title); err != nil {
-				return 0, fmt.Errorf("resolve comic %s: %w", comicID, err)
+		sortedComicIDs := append([]string(nil), comicIDs...)
+		if len(sortedComicIDs) > 1 {
+			titles := make(map[string]string, len(sortedComicIDs))
+			for _, comicID := range sortedComicIDs {
+				var title string
+				if err := tx.QueryRow(`SELECT "title" FROM "Comic" WHERE "id" = ?`, comicID).Scan(&title); err != nil {
+					return fmt.Errorf("resolve comic %s: %w", comicID, err)
+				}
+				titles[comicID] = title
 			}
-			titles[comicID] = title
+			sort.SliceStable(sortedComicIDs, func(i, j int) bool {
+				return naturalSortKey(titles[sortedComicIDs[i]]) < naturalSortKey(titles[sortedComicIDs[j]])
+			})
 		}
-		sort.SliceStable(sortedComicIDs, func(i, j int) bool {
-			return naturalSortKey(titles[sortedComicIDs[i]]) < naturalSortKey(titles[sortedComicIDs[j]])
-		})
-	}
-	for index, comicID := range sortedComicIDs {
-		if _, err := tx.Exec(`
-			INSERT INTO "ComicGroupItem" ("groupId", "comicId", "sortIndex")
-			VALUES (?, ?, ?)
-			ON CONFLICT("groupId", "comicId") DO NOTHING
-		`, groupID, comicID, index); err != nil {
-			return 0, fmt.Errorf("add comic %s: %w", comicID, err)
+		for index, comicID := range sortedComicIDs {
+			if _, err := tx.Exec(`
+				INSERT INTO "ComicGroupItem" ("groupId", "comicId", "sortIndex")
+				VALUES (?, ?, ?)
+				ON CONFLICT("groupId", "comicId") DO NOTHING
+			`, groupID, comicID, index); err != nil {
+				return fmt.Errorf("add comic %s: %w", comicID, err)
+			}
 		}
-	}
-	for index, seriesID := range seriesIDs {
-		if _, err := tx.Exec(`
-			INSERT INTO "ComicGroupSeries" ("groupId", "seriesId", "sortIndex")
-			VALUES (?, ?, ?)
-			ON CONFLICT("groupId", "seriesId") DO NOTHING
-		`, groupID, seriesID, index); err != nil {
-			return 0, fmt.Errorf("add series %s: %w", seriesID, err)
+		for index, seriesID := range seriesIDs {
+			if _, err := tx.Exec(`
+				INSERT INTO "ComicGroupSeries" ("groupId", "seriesId", "sortIndex")
+				VALUES (?, ?, ?)
+				ON CONFLICT("groupId", "seriesId") DO NOTHING
+			`, groupID, seriesID, index); err != nil {
+				return fmt.Errorf("add series %s: %w", seriesID, err)
+			}
 		}
-	}
-
-	if err := tx.Commit(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return 0, err
 	}
 	return groupID, nil
@@ -1016,26 +1023,22 @@ func RemoveSeriesFromGroup(groupID int, seriesID string) error {
 
 // ReorderGroupComics 重新排序分组内的漫画。
 func ReorderGroupComics(groupID int, comicIDs []string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.Prepare(`UPDATE "ComicGroupItem" SET "sortIndex" = ? WHERE "groupId" = ? AND "comicId" = ?`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	for i, comicID := range comicIDs {
-		if _, err := stmt.Exec(i, groupID, comicID); err != nil {
+	return runWriteTx("reorder-group-comics", func(tx *sql.Tx) error {
+		stmt, err := tx.Prepare(`UPDATE "ComicGroupItem" SET "sortIndex" = ? WHERE "groupId" = ? AND "comicId" = ?`)
+		if err != nil {
 			return err
 		}
-	}
+		defer stmt.Close()
 
-	tx.Exec(`UPDATE "ComicGroup" SET "updatedAt" = ? WHERE "id" = ?`, time.Now().UTC(), groupID)
-	return tx.Commit()
+		for i, comicID := range comicIDs {
+			if _, err := stmt.Exec(i, groupID, comicID); err != nil {
+				return err
+			}
+		}
+
+		_, err = tx.Exec(`UPDATE "ComicGroup" SET "updatedAt" = ? WHERE "id" = ?`, time.Now().UTC(), groupID)
+		return err
+	})
 }
 
 // ReorderGroupSeries updates the display order of every directory work in a group.
@@ -1046,59 +1049,53 @@ func ReorderGroupSeries(groupID int, seriesIDs []string) error {
 		return fmt.Errorf("%w: series ID list is required", ErrGroupSeriesOrderMismatch)
 	}
 
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	rows, err := tx.Query(`SELECT "seriesId" FROM "ComicGroupSeries" WHERE "groupId" = ?`, groupID)
-	if err != nil {
-		return err
-	}
-	members := make(map[string]struct{}, len(seriesIDs))
-	for rows.Next() {
-		var seriesID string
-		if err := rows.Scan(&seriesID); err != nil {
+	return runWriteTx("reorder-group-series", func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT "seriesId" FROM "ComicGroupSeries" WHERE "groupId" = ?`, groupID)
+		if err != nil {
+			return err
+		}
+		members := make(map[string]struct{}, len(seriesIDs))
+		for rows.Next() {
+			var seriesID string
+			if err := rows.Scan(&seriesID); err != nil {
+				rows.Close()
+				return err
+			}
+			members[seriesID] = struct{}{}
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
 			return err
 		}
-		members[seriesID] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
 		rows.Close()
-		return err
-	}
-	rows.Close()
 
-	if len(members) != len(seriesIDs) {
-		return ErrGroupSeriesOrderMismatch
-	}
-	seen := make(map[string]struct{}, len(seriesIDs))
-	for _, seriesID := range seriesIDs {
-		if _, ok := members[seriesID]; !ok {
-			return fmt.Errorf("%w: series %q is not in group", ErrGroupSeriesOrderMismatch, seriesID)
+		if len(members) != len(seriesIDs) {
+			return ErrGroupSeriesOrderMismatch
 		}
-		if _, duplicate := seen[seriesID]; duplicate {
-			return fmt.Errorf("%w: series %q appears more than once", ErrGroupSeriesOrderMismatch, seriesID)
+		seen := make(map[string]struct{}, len(seriesIDs))
+		for _, seriesID := range seriesIDs {
+			if _, ok := members[seriesID]; !ok {
+				return fmt.Errorf("%w: series %q is not in group", ErrGroupSeriesOrderMismatch, seriesID)
+			}
+			if _, duplicate := seen[seriesID]; duplicate {
+				return fmt.Errorf("%w: series %q appears more than once", ErrGroupSeriesOrderMismatch, seriesID)
+			}
+			seen[seriesID] = struct{}{}
 		}
-		seen[seriesID] = struct{}{}
-	}
 
-	stmt, err := tx.Prepare(`UPDATE "ComicGroupSeries" SET "sortIndex" = ? WHERE "groupId" = ? AND "seriesId" = ?`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-	for index, seriesID := range seriesIDs {
-		if _, err := stmt.Exec(index, groupID, seriesID); err != nil {
+		stmt, err := tx.Prepare(`UPDATE "ComicGroupSeries" SET "sortIndex" = ? WHERE "groupId" = ? AND "seriesId" = ?`)
+		if err != nil {
 			return err
 		}
-	}
-	if _, err := tx.Exec(`UPDATE "ComicGroup" SET "updatedAt" = ? WHERE "id" = ?`, time.Now().UTC(), groupID); err != nil {
+		defer stmt.Close()
+		for index, seriesID := range seriesIDs {
+			if _, err := stmt.Exec(index, groupID, seriesID); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(`UPDATE "ComicGroup" SET "updatedAt" = ? WHERE "id" = ?`, time.Now().UTC(), groupID)
 		return err
-	}
-	return tx.Commit()
+	})
 }
 
 // GetGroupedComicIDs 返回所有属于分组的 comicID 及其对应的 groupID 列表。

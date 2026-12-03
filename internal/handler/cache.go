@@ -31,7 +31,7 @@ func (h *CacheHandler) ClearCache(c *gin.Context) {
 	switch body.Action {
 	case "clear-thumbnails":
 		service.InvalidateAllCaches()
-		count := clearFilesInDir(config.GetThumbnailsDir())
+		count := clearDirRecursive(config.GetThumbnailsDir())
 		c.JSON(http.StatusOK, gin.H{"success": true, "deleted": count})
 
 	case "clear-pages":
@@ -45,8 +45,8 @@ func (h *CacheHandler) ClearCache(c *gin.Context) {
 	case "clear-all":
 		service.InvalidateAllCaches()
 		count := 0
-		// Clear thumbnails
-		count += clearFilesInDir(config.GetThumbnailsDir())
+		// Clear thumbnails (including two-level shard subdirectories)
+		count += clearDirRecursive(config.GetThumbnailsDir())
 		// Clear pages
 		count += clearDirRecursive(config.GetPagesCacheDir())
 		// Clear other caches (preserve site-config and ai-config)
