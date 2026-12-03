@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   useComicPages,
@@ -16,22 +16,22 @@ import ReaderToolbar from "@/components/reader/ReaderToolbar";
 import { calculateReadingProgress, calculateStoredReadingProgress } from "@/lib/progress";
 import type { ReaderTheme } from "@/components/reader/ReaderToolbar";
 import { useTheme } from "@/lib/theme-context";
-import SinglePageView from "@/components/reader/SinglePageView";
-import DoublePageView from "@/components/reader/DoublePageView";
-import WebtoonView from "@/components/reader/WebtoonView";
-import PdfView from "@/components/reader/PdfView";
+const SinglePageView = lazy(() => import("@/components/reader/SinglePageView"));
+const DoublePageView = lazy(() => import("@/components/reader/DoublePageView"));
+const WebtoonView = lazy(() => import("@/components/reader/WebtoonView"));
+const PdfView = lazy(() => import("@/components/reader/PdfView"));
 import ReaderOptionsPanel from "@/components/reader/ReaderOptionsPanel";
 import { Heart, Star, Tag, X, Plus, List, Trash2, ExternalLink } from "lucide-react";
 import { useTranslation, useLocale } from "@/lib/i18n";
 import ForbiddenPage from "@/components/ForbiddenPage";
-import AIChatPanel from "@/components/reader/AIChatPanel";
-import PageTranslateOverlay from "@/components/reader/PageTranslateOverlay";
+const AIChatPanel = lazy(() => import("@/components/reader/AIChatPanel"));
+const PageTranslateOverlay = lazy(() => import("@/components/reader/PageTranslateOverlay"));
 import { useAIStatus } from "@/hooks/useAIStatus";
 import { useReaderOptions } from "@/hooks/useReaderOptions";
 import { useComicBookmarks } from "@/hooks/useComicBookmarks";
 import { useCoverAmbientColor } from "@/hooks/useCoverAmbientColor";
 import BookmarkPanel from "@/components/reader/BookmarkPanel";
-import RealisticBookView from "@/components/reader/RealisticBookView";
+const RealisticBookView = lazy(() => import("@/components/reader/RealisticBookView"));
 import { fetchGroupedComicMap, fetchGroupDetail } from "@/api/groups";
 import { useReadingActivity } from "@/hooks/useReadingActivity";
 import { apiPath } from "@/lib/base-path";
@@ -696,63 +696,70 @@ export default function ReaderPage() {
       )}
 
       {/* Reading View */}
-      {realisticFlipEnabled && canUseRealisticFlip ? (
-        <RealisticBookView
-          pages={pages}
-          currentPage={currentPage}
-          totalPages={pages.length}
-          direction={direction === "rtl" ? "rtl" : "ltr"}
-          readerTheme={readerTheme}
-          fitMode={readerOpts.fitMode}
-          containerWidth={containerWidthStyle}
-          onPageChange={handlePageChange}
-          onTapCenter={handleTapCenter}
-        />
-      ) : usePdfView && effectiveMode === "single" ? (
-        <PdfView
-          comicId={comicId}
-          totalPages={pages.length}
-          currentPage={currentPage}
-          onPageChange={handlePageChange}
-          onTotalPagesChange={setPdfTotalPages}
-          onTapCenter={handleTapCenter}
-          readerTheme={readerTheme}
-        />
-      ) : effectiveMode === "single" ? (
-        <SinglePageView
-          pages={pages}
-          currentPage={currentPage}
-          onPageChange={handlePageChange}
-          onTapCenter={handleTapCenter}
-          direction={direction === "ttb" ? "ltr" : direction}
-          useRealData={useRealData}
-          readerTheme={readerTheme}
-          fitMode={readerOpts.fitMode}
-          containerWidth={containerWidthStyle}
-          preloadCount={readerOpts.preloadCount}
-          comicId={comicId}
-          onBoundaryReached={handleBoundaryReached}
-          imageFilter={imageFilter}
-        />
-      ) : effectiveMode === "double" ? (
-        <DoublePageView
-          pages={pages}
-          currentPage={currentPage}
-          onPageChange={handlePageChange}
-          onTapCenter={handleTapCenter}
-          direction={direction === "ttb" ? "ltr" : direction}
-          useRealData={useRealData}
-          readerTheme={readerTheme}
-          fitMode={readerOpts.fitMode}
-          containerWidth={containerWidthStyle}
-          preloadCount={readerOpts.preloadCount}
-          comicId={comicId}
-          onBoundaryReached={handleBoundaryReached}
-          coverAlone={readerOpts.doubleCoverAlone}
-          noGap={readerOpts.doublePageNoGap}
-          imageFilter={imageFilter}
-        />
-      ) : (
+      <Suspense
+        fallback={
+          <div className="flex h-dvh w-full items-center justify-center">
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-border border-b-accent" />
+          </div>
+        }
+      >
+        {realisticFlipEnabled && canUseRealisticFlip ? (
+          <RealisticBookView
+            pages={pages}
+            currentPage={currentPage}
+            totalPages={pages.length}
+            direction={direction === "rtl" ? "rtl" : "ltr"}
+            readerTheme={readerTheme}
+            fitMode={readerOpts.fitMode}
+            containerWidth={containerWidthStyle}
+            onPageChange={handlePageChange}
+            onTapCenter={handleTapCenter}
+          />
+        ) : usePdfView && effectiveMode === "single" ? (
+          <PdfView
+            comicId={comicId}
+            totalPages={pages.length}
+            currentPage={currentPage}
+            onPageChange={handlePageChange}
+            onTotalPagesChange={setPdfTotalPages}
+            onTapCenter={handleTapCenter}
+            readerTheme={readerTheme}
+          />
+        ) : effectiveMode === "single" ? (
+          <SinglePageView
+            pages={pages}
+            currentPage={currentPage}
+            onPageChange={handlePageChange}
+            onTapCenter={handleTapCenter}
+            direction={direction === "ttb" ? "ltr" : direction}
+            useRealData={useRealData}
+            readerTheme={readerTheme}
+            fitMode={readerOpts.fitMode}
+            containerWidth={containerWidthStyle}
+            preloadCount={readerOpts.preloadCount}
+            comicId={comicId}
+            onBoundaryReached={handleBoundaryReached}
+            imageFilter={imageFilter}
+          />
+        ) : effectiveMode === "double" ? (
+          <DoublePageView
+            pages={pages}
+            currentPage={currentPage}
+            onPageChange={handlePageChange}
+            onTapCenter={handleTapCenter}
+            direction={direction === "ttb" ? "ltr" : direction}
+            useRealData={useRealData}
+            readerTheme={readerTheme}
+            fitMode={readerOpts.fitMode}
+            containerWidth={containerWidthStyle}
+            preloadCount={readerOpts.preloadCount}
+            comicId={comicId}
+            onBoundaryReached={handleBoundaryReached}
+            coverAlone={readerOpts.doubleCoverAlone}
+            noGap={readerOpts.doublePageNoGap}
+            imageFilter={imageFilter}
+          />
+        ) : (
         <WebtoonView
           key={comicId}
           pages={pages}
@@ -768,7 +775,8 @@ export default function ReaderPage() {
           nextVolumeTitle={nextVolume?.title}
           imageFilter={imageFilter}
         />
-      )}
+        )}
+      </Suspense>
 
 
       {/* 无感跳转过渡提示（底部 toast 样式） */}
@@ -877,23 +885,27 @@ export default function ReaderPage() {
 
       {/* AI Chat Panel - 移动端调整按钮位置避免与翻译按钮重叠 */}
       {aiConfigured && readerOpts.showAIChat && (
-        <AIChatPanel
-          comicId={comicId}
-          locale={locale}
-          contextImageUrl={pages[currentPage] || undefined}
-          contextLabel={`${t.reader.currentPage}: ${currentPage + 1} / ${pages.length}`}
-          readerTheme={readerTheme}
-        />
+        <Suspense fallback={null}>
+          <AIChatPanel
+            comicId={comicId}
+            locale={locale}
+            contextImageUrl={pages[currentPage] || undefined}
+            contextLabel={`${t.reader.currentPage}: ${currentPage + 1} / ${pages.length}`}
+            readerTheme={readerTheme}
+          />
+        </Suspense>
       )}
 
       {/* Page Translation Overlay (Phase 4) */}
       {aiConfigured && !isNovel && !isPdf && readerOpts.showTranslate && (
-        <PageTranslateOverlay
-          comicId={comicId}
-          pageIndex={currentPage}
-          locale={locale}
-          readerTheme={readerTheme}
-        />
+        <Suspense fallback={null}>
+          <PageTranslateOverlay
+            comicId={comicId}
+            pageIndex={currentPage}
+            locale={locale}
+            readerTheme={readerTheme}
+          />
+        </Suspense>
       )}
 
       {/* 手势引导提示（首次使用时显示） */}

@@ -28,6 +28,8 @@ import type { ThemeColors, PageMode } from "./text-reader-themes";
 import type { NovelBookmark, TextHighlight, SearchResult, ChapterInfo, TextReaderViewProps } from "./text-reader-types";
 import NovelBookmarkEditor from "./NovelBookmarkEditor";
 import { createNovelBookmark, normalizeNovelBookmarks, sortNovelBookmarks } from "./novel-bookmarks";
+import { extractPlainTextFromHTML } from "@/lib/sanitize-html";
+import SanitizedHtmlContent from "./SanitizedHtmlContent";
 
 export default function TextReaderView({
   chapters,
@@ -514,6 +516,13 @@ export default function TextReaderView({
   const [swipePage, setSwipePage] = useState(0);
   const [swipeTotalPages, setSwipeTotalPages] = useState(1);
   const swipeInnerRef = useRef<HTMLDivElement>(null);
+  // 追踪异步 HTML 净化何时写入 DOM，避免首章加载 dompurify 前提前计算高度或消费进度恢复
+  const [renderedHtmlKey, setRenderedHtmlKey] = useState<string | null>(null);
+  const currentHtmlKey = isHTML ? `${comicId ?? ""}:${currentPage}:${content.length}:${content.slice(0, 64)}` : null;
+  const htmlReady = !isHTML || (!loading && renderedHtmlKey === currentHtmlKey);
+  const handleHtmlRendered = useCallback(() => {
+    setRenderedHtmlKey(currentHtmlKey);
+  }, [currentHtmlKey]);
   // 搜索取消句柄
   const searchAbortRef = useRef<AbortController | null>(null);
 
@@ -579,7 +588,7 @@ export default function TextReaderView({
 
   // swipe 模式下计算章内总页数
   useEffect(() => {
-    if (pageMode !== 'swipe' || loading) {
+    if (pageMode !== 'swipe' || loading || !htmlReady) {
       setSwipeTotalPages(1);
       return;
     }
@@ -594,7 +603,7 @@ export default function TextReaderView({
       setSwipeTotalPages(Math.max(1, Math.ceil(contentH / viewH)));
     }, 100);
     return () => clearTimeout(timer);
-  }, [pageMode, loading, content, fontSize, lineHeight, letterSpacing, fontFamily, paddingLevel, currentPage]);
+  }, [pageMode, loading, htmlReady, content, fontSize, lineHeight, letterSpacing, fontFamily, paddingLevel, currentPage]);
 
   // 字体/行高等变化时重置 swipePage
   useEffect(() => {
@@ -609,7 +618,7 @@ export default function TextReaderView({
   }, [swipePage, swipeTotalPages]);
 
   useEffect(() => {
-    if (!pendingBookmark || pendingBookmark.chapterIndex !== currentPage || loading) return;
+    if (!pendingBookmark || pendingBookmark.chapterIndex !== currentPage || loading || !htmlReady) return;
     const timer = window.setTimeout(() => {
       const ratio = Math.min(1, Math.max(0, pendingBookmark.positionRatio));
       if (pageMode === "swipe") {
@@ -621,7 +630,7 @@ export default function TextReaderView({
       setPendingBookmark(null);
     }, pageMode === "swipe" ? 180 : 50);
     return () => window.clearTimeout(timer);
-  }, [pendingBookmark, currentPage, loading, content, pageMode, swipeTotalPages]);
+  }, [pendingBookmark, currentPage, loading, htmlReady, content, pageMode, swipeTotalPages]);
 
   // Persist font settings
   useEffect(() => {
@@ -836,6 +845,7 @@ export default function TextReaderView({
     if (
       !comicId ||
       loading ||
+      !htmlReady ||
       !chapterLoadedRef.current ||
       typeof initialPositionRatio !== "number" ||
       initialPositionRatio <= 0 ||
@@ -862,7 +872,7 @@ export default function TextReaderView({
       }, 100);
     }, pageMode === "swipe" ? 180 : 60);
     return () => window.clearTimeout(timer);
-  }, [comicId, initialPositionRatio, currentPage, loading, content, pageMode, swipeTotalPages]);
+  }, [comicId, initialPositionRatio, currentPage, loading, htmlReady, content, pageMode, swipeTotalPages]);
 
   // swipe 翻页时上报章内阅读比例
   useEffect(() => {
@@ -1189,10 +1199,8 @@ export default function TextReaderView({
   // 获取当前章节的纯文本（用于TTS）
   const getChapterText = useCallback(() => {
     if (isHTML) {
-      // 从 HTML 中提取纯文本
-      const div = document.createElement('div');
-      div.innerHTML = content;
-      return div.textContent || div.innerText || '';
+      // 使用安全惰性解析提取纯文本，避免 div.innerHTML 触发解析/外链请求
+      return extractPlainTextFromHTML(content);
     }
     return content;
   }, [content, isHTML]);
@@ -2164,9 +2172,10 @@ export default function TextReaderView({
                 {isHTML ? (
                   <>
                     <style>{epubStyles}</style>
-                    <div
+                    <SanitizedHtmlContent
                       className="epub-content"
-                      dangerouslySetInnerHTML={{ __html: content }}
+                      html={content}
+                      onRendered={handleHtmlRendered}
                     />
                   </>
                 ) : (
@@ -3239,7 +3248,7 @@ export default function TextReaderView({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleSearch(searchQuery);
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) handleSearch(searchQuery);
                       if (e.key === 'Escape') setShowSearch(false);
                     }}
                     placeholder={t.reader.searchPlaceholder}

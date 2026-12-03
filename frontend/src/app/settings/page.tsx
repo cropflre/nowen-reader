@@ -397,7 +397,7 @@ export default function SettingsPage() {
           isFullWidthTab ? "max-w-[1760px]" : "max-w-5xl"
         } transition-all duration-300`}
       >
-        <aside className="sticky top-16 flex h-[calc(100vh-4rem)] w-60 flex-shrink-0 flex-col gap-1 overflow-y-auto border-r border-border p-3">
+        <aside className="sticky top-16 flex h-[calc(100dvh-4rem)] w-60 flex-shrink-0 flex-col gap-1 overflow-y-auto border-r border-border p-3">
           {filteredGroups.map((group, gi) => (
             <div key={gi} className={gi > 0 ? "mt-4" : ""}>
               <div className="flex items-center gap-2 px-3 mb-1.5">
@@ -464,7 +464,7 @@ export default function SettingsPage() {
           )}
         </aside>
 
-        <main className="min-h-[calc(100vh-4rem)] min-w-0 flex-1">
+        <main className="min-h-[calc(100dvh-4rem)] min-w-0 flex-1">
           <div className={`p-4 sm:p-8 ${isFullWidthTab ? "" : "max-w-3xl"}`}>
             {displayedPanel}
           </div>

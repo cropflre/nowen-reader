@@ -507,6 +507,8 @@ const en: Translations = {
     createAccount: "Create Account",
     hasAccount: "Already have an account? Sign in",
     noAccount: "Don't have an account? Register",
+    showPassword: "Show password",
+    hidePassword: "Hide password",
   },
 
   // Metadata

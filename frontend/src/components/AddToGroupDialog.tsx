@@ -7,6 +7,7 @@ import { useTranslation } from "@/lib/i18n";
 import { fetchGroups, addComicsToGroup, addSeriesToGroup, createGroup } from "@/api/groups";
 import type { ComicGroup } from "@/hooks/useComicTypes";
 import { seriesIdFromShelfId } from "@/lib/series-id";
+import ModalDialog from "@/components/ModalDialog";
 
 interface AddToGroupDialogProps {
   comicIds: string[];
@@ -94,25 +95,32 @@ export default function AddToGroupDialog({
   }, [newName, comicIds, onDone]);
 
   return (
-    <>
-      <div className="fixed inset-0 z-[60] bg-black/60 animate-backdrop-in" onClick={onClose} />
-      <div className="fixed left-1/2 top-1/2 z-[60] w-[90vw] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-card shadow-2xl animate-modal-in">
+    <ModalDialog
+      open
+      onClose={onClose}
+      onCancel={showCreate ? () => { setShowCreate(false); return true; } : undefined}
+      ariaLabelledBy="add-to-group-dialog-title"
+      className="w-[90vw] max-w-md"
+    >
+      <div className="w-full rounded-2xl border border-border bg-card shadow-2xl animate-modal-in">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border/30 px-5 py-3">
           <div className="flex items-center gap-2">
-            <FolderPlus className="h-5 w-5 text-accent" />
-            <h3 className="text-base font-semibold text-foreground">
+            <FolderPlus aria-hidden="true" className="h-5 w-5 text-accent" />
+            <h2 id="add-to-group-dialog-title" className="text-base font-semibold text-foreground">
               {t.comicGroup?.addToGroup || "加入合集"}
-            </h3>
+            </h2>
             <span className="rounded-md bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-accent">
               {comicIds.length} {t.statsBar?.unit || "本"}
             </span>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label={t.common.close || "关闭"}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-card-hover"
           >
-            <X className="h-4 w-4" />
+            <X aria-hidden="true" className="h-4 w-4" />
           </button>
         </div>
 
@@ -195,14 +203,19 @@ export default function AddToGroupDialog({
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && newName.trim()) handleCreateAndAdd();
-                  if (e.key === "Escape") setShowCreate(false);
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && newName.trim()) handleCreateAndAdd();
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setShowCreate(false);
+                  }
                 }}
                 placeholder={t.comicGroup?.groupNamePlaceholder || "输入合集名称..."}
                 className="flex-1 rounded-lg bg-background px-3 py-2 text-sm text-foreground placeholder-muted/50 outline-none focus:ring-1 focus:ring-accent/30"
                 autoFocus
               />
               <button
+                type="button"
                 onClick={handleCreateAndAdd}
                 disabled={!newName.trim() || creating}
                 className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
@@ -210,26 +223,29 @@ export default function AddToGroupDialog({
                 {creating ? "..." : t.comicGroup?.createGroup || "创建"}
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setShowCreate(false);
                   setNewName("");
                 }}
+                aria-label={t.common.cancel || "取消"}
                 className="rounded-lg bg-card px-3 py-2 text-sm text-muted"
               >
-                <X className="h-3.5 w-3.5" />
+                <X aria-hidden="true" className="h-3.5 w-3.5" />
               </button>
             </div>
           ) : (
             <button
+              type="button"
               onClick={() => setShowCreate(true)}
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border/60 py-2.5 text-sm text-muted transition-colors hover:border-accent/50 hover:text-accent"
             >
-              <Plus className="h-4 w-4" />
+              <Plus aria-hidden="true" className="h-4 w-4" />
               {t.comicGroup?.createGroup || "创建新合集"}
             </button>
           )}
         </div>
       </div>
-    </>
+    </ModalDialog>
   );
 }

@@ -75,13 +75,23 @@ function SetupPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="relative">
-            <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+            <label htmlFor="setup-username" className="sr-only">
+              {t.auth?.username || "Username"}
+            </label>
+            <User aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
             <input
+              id="setup-username"
+              name="username"
               type="text"
+              autoComplete="username"
+              spellCheck={false}
+              autoCapitalize="none"
+              autoCorrect="off"
+              enterKeyHint="next"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder={t.auth?.username || "Username"}
-              className="w-full pl-10 pr-4 py-3 bg-card border border-border rounded-lg text-foreground placeholder:text-muted/50 focus:outline-none focus:border-accent"
+              className="w-full pl-10 pr-4 py-3 bg-card border border-border rounded-lg text-foreground placeholder:text-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus:border-accent"
               required
               minLength={3}
               maxLength={32}
@@ -89,39 +99,54 @@ function SetupPage() {
           </div>
 
           <div className="relative">
-            <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+            <label htmlFor="setup-nickname" className="sr-only">
+              {t.auth?.nickname || "Nickname (optional)"}
+            </label>
+            <User aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
             <input
+              id="setup-nickname"
+              name="nickname"
               type="text"
+              autoComplete="nickname"
+              enterKeyHint="next"
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
               placeholder={t.auth?.nickname || "Nickname (optional)"}
-              className="w-full pl-10 pr-4 py-3 bg-card border border-border rounded-lg text-foreground placeholder:text-muted/50 focus:outline-none focus:border-accent"
+              className="w-full pl-10 pr-4 py-3 bg-card border border-border rounded-lg text-foreground placeholder:text-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus:border-accent"
             />
           </div>
 
           <div className="relative">
-            <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+            <label htmlFor="setup-password" className="sr-only">
+              {t.auth?.password || "Password"}
+            </label>
+            <Lock aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
             <input
+              id="setup-password"
+              name="password"
               type={showPassword ? "text" : "password"}
+              autoComplete="new-password"
+              enterKeyHint="done"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={t.auth?.password || "Password"}
-              className="w-full pl-10 pr-12 py-3 bg-card border border-border rounded-lg text-foreground placeholder:text-muted/50 focus:outline-none focus:border-accent"
+              className="w-full pl-10 pr-12 py-3 bg-card border border-border rounded-lg text-foreground placeholder:text-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus:border-accent"
               required
               minLength={6}
             />
             <button
               type="button"
               onClick={() => setShowPassword(!showPassword)}
-              aria-label={showPassword ? "隐藏密码" : "显示密码"}
+              aria-label={showPassword ? (t.auth?.hidePassword || "Hide password") : (t.auth?.showPassword || "Show password")}
+              aria-pressed={showPassword}
               className="absolute right-0 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center text-muted hover:text-foreground"
             >
-              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              {showPassword ? <EyeOff aria-hidden="true" className="w-4 h-4" /> : <Eye aria-hidden="true" className="w-4 h-4" />}
             </button>
           </div>
 
           {error && (
-            <div className="text-red-400 text-sm text-center">{error}</div>
+            <div role="alert" className="text-red-400 text-sm text-center">{error}</div>
           )}
 
           <button
@@ -129,7 +154,7 @@ function SetupPage() {
             disabled={submitting}
             className="w-full py-3 bg-accent text-white rounded-lg font-medium hover:bg-accent-hover disabled:opacity-50 flex items-center justify-center gap-2"
           >
-            <UserPlus className="w-4 h-4" />
+            <UserPlus aria-hidden="true" className="w-4 h-4" />
             {submitting ? (t.common.loading) : (t.auth?.createAccount || "Create Account")}
           </button>
         </form>
@@ -191,13 +216,23 @@ function LoginPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="relative">
-            <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+            <label htmlFor="auth-username" className="sr-only">
+              {t.auth?.username || "Username"}
+            </label>
+            <User aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
             <input
+              id="auth-username"
+              name="username"
               type="text"
+              autoComplete="username"
+              spellCheck={false}
+              autoCapitalize="none"
+              autoCorrect="off"
+              enterKeyHint="next"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder={t.auth?.username || "Username"}
-              className="w-full pl-10 pr-4 py-3 bg-card border border-border rounded-lg text-foreground placeholder:text-muted/50 focus:outline-none focus:border-accent"
+              className="w-full pl-10 pr-4 py-3 bg-card border border-border rounded-lg text-foreground placeholder:text-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus:border-accent"
               required
               minLength={3}
             />
@@ -205,40 +240,55 @@ function LoginPage() {
 
           {isRegister && (
             <div className="relative">
-              <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+              <label htmlFor="auth-nickname" className="sr-only">
+                {t.auth?.nickname || "Nickname"}
+              </label>
+              <User aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
               <input
+                id="auth-nickname"
+                name="nickname"
                 type="text"
+                autoComplete="nickname"
+                enterKeyHint="next"
                 value={nickname}
                 onChange={(e) => setNickname(e.target.value)}
                 placeholder={t.auth?.nickname || "Nickname"}
-                className="w-full pl-10 pr-4 py-3 bg-card border border-border rounded-lg text-foreground placeholder:text-muted/50 focus:outline-none focus:border-accent"
+                className="w-full pl-10 pr-4 py-3 bg-card border border-border rounded-lg text-foreground placeholder:text-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus:border-accent"
               />
             </div>
           )}
 
           <div className="relative">
-            <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+            <label htmlFor="auth-password" className="sr-only">
+              {t.auth?.password || "Password"}
+            </label>
+            <Lock aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
             <input
+              id="auth-password"
+              name="password"
               type={showPassword ? "text" : "password"}
+              autoComplete={isRegister ? "new-password" : "current-password"}
+              enterKeyHint="done"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={t.auth?.password || "Password"}
-              className="w-full pl-10 pr-12 py-3 bg-card border border-border rounded-lg text-foreground placeholder:text-muted/50 focus:outline-none focus:border-accent"
+              className="w-full pl-10 pr-12 py-3 bg-card border border-border rounded-lg text-foreground placeholder:text-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent focus:border-accent"
               required
               minLength={6}
             />
             <button
               type="button"
               onClick={() => setShowPassword(!showPassword)}
-              aria-label={showPassword ? "隐藏密码" : "显示密码"}
+              aria-label={showPassword ? (t.auth?.hidePassword || "Hide password") : (t.auth?.showPassword || "Show password")}
+              aria-pressed={showPassword}
               className="absolute right-0 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center text-muted hover:text-foreground"
             >
-              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              {showPassword ? <EyeOff aria-hidden="true" className="w-4 h-4" /> : <Eye aria-hidden="true" className="w-4 h-4" />}
             </button>
           </div>
 
           {error && (
-            <div className="text-red-400 text-sm text-center">{error}</div>
+            <div role="alert" className="text-red-400 text-sm text-center">{error}</div>
           )}
 
           <button
@@ -246,7 +296,7 @@ function LoginPage() {
             disabled={submitting}
             className="w-full py-3 bg-accent text-white rounded-lg font-medium hover:bg-accent-hover disabled:opacity-50 flex items-center justify-center gap-2"
           >
-            {isRegister ? <UserPlus className="w-4 h-4" /> : <LogIn className="w-4 h-4" />}
+            {isRegister ? <UserPlus aria-hidden="true" className="w-4 h-4" /> : <LogIn aria-hidden="true" className="w-4 h-4" />}
             {submitting
               ? t.common.loading
               : isRegister
@@ -258,6 +308,7 @@ function LoginPage() {
         <div className="text-center mt-4">
           {canRegister ? (
             <button
+              type="button"
               onClick={() => {
                 setIsRegister(!isRegister);
                 setError("");

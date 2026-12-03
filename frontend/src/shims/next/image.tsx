@@ -52,9 +52,12 @@ const Image = React.forwardRef<HTMLImageElement, ImageProps>(
         alt={alt}
         width={fill ? undefined : width}
         height={fill ? undefined : height}
+        sizes={sizes}
         style={imgStyle}
         className={className}
         loading={priority ? "eager" : "lazy"}
+        decoding="async"
+        fetchPriority={priority ? "high" : undefined}
         {...props}
       />
     );

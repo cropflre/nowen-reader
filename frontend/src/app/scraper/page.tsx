@@ -389,7 +389,7 @@ export default function ScraperPage() {
     return (
       <>
         <PageHeader title={scraperT.title || "元数据抓取"} icon={Database} />
-        <div className="flex min-h-[calc(100vh-4rem)] items-center justify-center">
+        <div className="flex min-h-[calc(100dvh-4rem)] items-center justify-center">
           <Loader2 className="h-6 w-6 animate-spin text-muted" />
         </div>
       </>
@@ -405,7 +405,7 @@ export default function ScraperPage() {
           description={scraperT.subtitle || "自动获取封面、简介与标签信息"}
           icon={Database}
         />
-        <div className="flex min-h-[calc(100vh-4rem)] flex-col items-center justify-center">
+        <div className="flex min-h-[calc(100dvh-4rem)] flex-col items-center justify-center">
           <div className="flex max-w-md flex-col items-center gap-4 px-6 text-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-muted/20">
             <Database className="h-8 w-8 text-muted" />
@@ -1175,6 +1175,7 @@ export default function ScraperPage() {
                             key={`gp-${groupPage}`}
                             onKeyDown={(e) => {
                               if (e.key === "Enter") {
+                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                                 const val = parseInt((e.target as HTMLInputElement).value, 10);
                                 if (!isNaN(val) && val >= 1 && val <= groupTotalPages) {
                                   setGroupPage(val);
@@ -1420,6 +1421,7 @@ export default function ScraperPage() {
                     key={libraryPage}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                         const val = parseInt((e.target as HTMLInputElement).value, 10);
                         if (!isNaN(val) && val >= 1 && val <= libraryTotalPages) {
                           setLibraryPage(val);

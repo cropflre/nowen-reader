@@ -81,7 +81,11 @@ export function DetailInlineEditField({
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") { e.preventDefault(); handleSave(); }
+              if (e.key === "Enter") {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                e.preventDefault();
+                handleSave();
+              }
               if (e.key === "Escape") handleCancel();
             }}
             placeholder={placeholder}

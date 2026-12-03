@@ -19,6 +19,7 @@ function isCurrentScopeCache(name) {
 const PRECACHE_URLS = [
   "./",
   "./manifest.json",
+  "./theme-init.js",
 ];
 
 // Install: pre-cache static assets

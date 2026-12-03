@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { FolderPlus, X } from "lucide-react";
 import { useTranslation } from "@/lib/i18n";
+import ModalDialog from "@/components/ModalDialog";
 
 interface MergeGroupDialogProps {
   selectedCount: number;
@@ -19,21 +20,27 @@ export default function MergeGroupDialog({
   const t = useTranslation();
 
   return (
-    <>
-      <div className="fixed inset-0 z-[60] bg-black/60 animate-backdrop-in" onClick={onClose} />
-      <div className="fixed left-1/2 top-1/2 z-[60] w-[90vw] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-card p-6 shadow-2xl animate-modal-in">
+    <ModalDialog
+      open
+      onClose={onClose}
+      ariaLabelledBy="merge-group-dialog-title"
+      className="w-[90vw] max-w-sm"
+    >
+      <div className="w-full rounded-2xl border border-border bg-card p-6 shadow-2xl animate-modal-in">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
-            <FolderPlus className="h-5 w-5 text-accent" />
-            <h3 className="text-lg font-semibold text-foreground">
+            <FolderPlus aria-hidden="true" className="h-5 w-5 text-accent" />
+            <h2 id="merge-group-dialog-title" className="text-lg font-semibold text-foreground">
               {t.comicGroup?.mergeSelected || "合并为合集"}
-            </h3>
+            </h2>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label={t.common.close || "关闭"}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-card-hover"
           >
-            <X className="h-4 w-4" />
+            <X aria-hidden="true" className="h-4 w-4" />
           </button>
         </div>
 
@@ -46,23 +53,26 @@ export default function MergeGroupDialog({
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && name.trim()) {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && name.trim()) {
               onConfirm(name.trim());
             }
           }}
           placeholder={t.comicGroup?.groupNamePlaceholder || "输入合集名称..."}
           className="w-full rounded-xl bg-background px-4 py-3 text-sm text-foreground placeholder-muted/50 outline-none focus:ring-2 focus:ring-accent/30"
           autoFocus
+          data-autofocus=""
         />
 
         <div className="mt-6 flex justify-end gap-3">
           <button
+            type="button"
             onClick={onClose}
             className="rounded-lg bg-card px-4 py-2 text-sm text-foreground hover:bg-card-hover"
           >
             {t.common.cancel}
           </button>
           <button
+            type="button"
             onClick={() => {
               if (name.trim()) onConfirm(name.trim());
             }}
@@ -73,6 +83,6 @@ export default function MergeGroupDialog({
           </button>
         </div>
       </div>
-    </>
+    </ModalDialog>
   );
 }

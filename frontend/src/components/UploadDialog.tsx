@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { uploadComics, type UploadFileResult } from "@/api/comics";
 import { fetchAccessibleLibraries, scanManagedLibrary, type Library } from "@/api/libraries";
+import ModalDialog from "@/components/ModalDialog";
+import { useLocale } from "@/lib/i18n";
 
 // ============================================================
 // Types
@@ -112,6 +114,7 @@ export default function UploadDialog({
   defaultLibraryId = "",
   onUploaded,
 }: UploadDialogProps) {
+  const { locale } = useLocale();
   const [libraries, setLibraries] = useState<Library[]>([]);
   const [selectedLibraryId, setSelectedLibraryId] = useState(defaultLibraryId);
   const [queue, setQueue] = useState<QueueItem[]>([]);
@@ -318,29 +321,31 @@ export default function UploadDialog({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      {/* Backdrop */}
-      <div
-        className="absolute inset-0 bg-black/40 backdrop-blur-sm transition-opacity"
-        onClick={uploading ? undefined : onClose}
-      />
-
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      dismissible={!uploading}
+      ariaLabelledBy="upload-dialog-title"
+      className="w-[calc(100vw-2rem)] max-w-lg"
+    >
       {/* Dialog */}
-      <div className="relative z-10 w-full max-w-lg rounded-2xl border border-border/40 bg-card/95 backdrop-blur-xl shadow-2xl transition-all animate-in fade-in zoom-in-95 duration-200">
+      <div className="relative z-10 w-full rounded-2xl border border-border/40 bg-card/95 backdrop-blur-xl shadow-2xl transition-all animate-modal-in">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border/30 px-5 py-4">
           <div>
-            <h2 className="text-base font-semibold text-foreground text-balance">
+            <h2 id="upload-dialog-title" className="text-base font-semibold text-foreground text-balance">
               {uploadCopy.title}
             </h2>
             <p className="text-xs text-muted text-pretty">{uploadCopy.hint}</p>
           </div>
           <button
+            type="button"
             onClick={onClose}
             disabled={uploading}
+            aria-label={locale === "en" ? "Close" : "关闭"}
             className="rounded-lg p-1.5 text-muted hover:text-foreground hover:bg-card-hover transition-colors disabled:opacity-50"
           >
-            <X className="h-5 w-5" />
+            <X aria-hidden="true" className="h-5 w-5" />
           </button>
         </div>
 
@@ -512,6 +517,6 @@ export default function UploadDialog({
           </button>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }

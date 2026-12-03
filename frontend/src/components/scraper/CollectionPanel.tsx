@@ -79,7 +79,7 @@ export function CollectionPanel({
                   value={editingName}
                   onChange={(e) => setCollectionEditingName(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && editingName.trim()) {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && editingName.trim()) {
                       updateCollection(detail.id, editingName.trim());
                     } else if (e.key === "Escape") {
                       setCollectionEditingId(null);
@@ -364,7 +364,7 @@ export function CollectionPanel({
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && newName.trim()) {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && newName.trim()) {
                 createCollection(newName.trim());
                 setNewName("");
               } else if (e.key === "Escape") {
@@ -438,7 +438,7 @@ export function CollectionPanel({
                         value={editingName}
                         onChange={(e) => setCollectionEditingName(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter" && editingName.trim()) updateCollection(group.id, editingName.trim());
+                          if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && editingName.trim()) updateCollection(group.id, editingName.trim());
                           else if (e.key === "Escape") setCollectionEditingId(null);
                         }}
                         className="flex-1 rounded border border-accent/50 bg-card-hover/50 px-1.5 py-0.5 text-xs text-foreground outline-none"

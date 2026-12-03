@@ -1153,7 +1153,7 @@ export default function ComicDetailPage() {
                       value={titleInput}
                       onChange={(e) => setTitleInput(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") handleSaveTitle();
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) handleSaveTitle();
                         if (e.key === "Escape") setEditingTitle(false);
                       }}
                       autoFocus

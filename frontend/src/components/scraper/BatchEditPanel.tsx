@@ -124,7 +124,7 @@ export function BatchEditPanel({
                 disabled={saving}
                 className="flex-1 rounded-lg bg-card-hover/50 px-2.5 py-1.5 text-xs text-foreground placeholder-muted/50 outline-none border border-border/40 focus:border-accent/50 transition-all disabled:opacity-50"
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && applyAllInput.trim()) {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && applyAllInput.trim()) {
                     applyNameToAll(applyAllInput.trim());
                   }
                 }}

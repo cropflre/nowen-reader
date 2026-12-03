@@ -62,13 +62,13 @@ export default function Home() {
           scanning={scanningLibrary}
         />
 
-        <div className="flex min-h-[calc(100vh-4rem)]">
+        <div className="flex min-h-[calc(100dvh-4rem)]">
           {/* ═══ 主内容区 ═══ */}
           <DashboardMain refreshKey={dashboardRevision} onUpload={() => setUploadDialogOpen(true)} isAdmin={isAdmin} onFocusChange={publishFocus} />
 
           {/* ═══ 右侧面板 — 桌面端 ═══ */}
           <aside className="home-ambient-sidebar hidden xl:block w-[300px] 2xl:w-[340px] shrink-0 border-l border-border/30">
-            <div className="sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto py-6 px-4 space-y-4 scrollbar-hide" style={{ scrollbarWidth: "none" }}>
+            <div className="sticky top-16 h-[calc(100dvh-4rem)] overflow-y-auto py-6 px-4 space-y-4 scrollbar-hide" style={{ scrollbarWidth: "none" }}>
               <ServerActivityPanel />
               <LibraryOverviewCard t={t} />
               <RandomPickCard privacyEnabled={privacyEnabled} blurNSFW={blurNSFW} t={t} />

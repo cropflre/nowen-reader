@@ -48,6 +48,7 @@
       bottom: 0;
       overflow-y: auto;
       z-index: 100;
+      scroll-target-group: auto;
     }
 
     .sidebar-header {
@@ -106,11 +107,12 @@
       background: var(--bg-tertiary);
     }
 
-    .nav-group.active {
+    .nav-group:is(:target-current, .target-current) {
       color: var(--accent);
       background: rgba(88, 166, 255, 0.08);
       border-left: 3px solid var(--accent);
       padding-left: 17px;
+      font-weight: 600;
     }
 
     /* Main content */

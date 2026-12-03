@@ -339,6 +339,10 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     y: number;
     comic: Comic;
   } | null>(null);
+
+  const handleComicContextMenu = useCallback((e: React.MouseEvent, c: Comic) => {
+    setContextMenu({ x: e.clientX, y: e.clientY, comic: c });
+  }, []);
   // 右键"加入合集"时暂存的漫画ID
   const [contextAddToGroupIds, setContextAddToGroupIds] = useState<string[] | null>(null);
 
@@ -1777,7 +1781,12 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                 }
               >
                 {sortedComics.map((comic, index) => (
-                    <ScrollReveal key={comic.id} disabled={index < 20} delay={index >= 20 ? (index - 20) % 6 * 50 : 0}>
+                    <ScrollReveal
+                      key={comic.id}
+                      disabled={index < 20}
+                      delay={index >= 20 ? (index - 20) % 6 * 50 : 0}
+                      className={index >= 20 ? (viewMode === "grid" ? "cv-auto-card" : "cv-auto-list-item") : undefined}
+                    >
                     <ComicCard
                       comic={comic}
                       isReal={useRealData}
@@ -1797,9 +1806,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                       tagData={comic.tagData}
                       animationIndex={index < 20 ? index : undefined}
                       isRemoving={removingIds.has(comic.id)}
-                      onContextMenu={(e, c) => {
-                        setContextMenu({ x: e.clientX, y: e.clientY, comic: c });
-                      }}
+                      onContextMenu={handleComicContextMenu}
                     />
                     </ScrollReveal>
                 ))}
@@ -1951,6 +1958,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                     className="w-14 sm:w-16 rounded-lg border border-border/60 bg-card px-2 py-1 text-xs text-center text-foreground outline-none focus:border-accent/50 transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                         const val = parseInt((e.target as HTMLInputElement).value, 10);
                         if (val >= 1 && val <= effectiveTotalPages) {
                           setActivePage(val);

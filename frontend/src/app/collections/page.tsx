@@ -834,6 +834,7 @@ export default function CollectionsPage() {
                 className="w-14 sm:w-16 rounded-lg border border-border/60 bg-card px-2 py-1 text-xs text-center text-foreground outline-none focus:border-accent/50 transition-colors [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     const val = parseInt((e.target as HTMLInputElement).value, 10);
                     if (val >= 1 && val <= collectionsTotalPages) {
                       setCurrentPage(val);

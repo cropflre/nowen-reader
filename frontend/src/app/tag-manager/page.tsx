@@ -1122,7 +1122,7 @@ export default function TagManagerPage() {
               type="text"
               value={newTagName}
               onChange={(e) => setNewTagName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") handleCreateTag(); if (e.key === "Escape") { setShowNewTagInput(false); setNewTagName(""); } }}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) handleCreateTag(); if (e.key === "Escape") { setShowNewTagInput(false); setNewTagName(""); } }}
               placeholder={t.tagManager?.newTagPlaceholder || "输入新标签名称..."}
               className="flex-1 bg-transparent text-sm text-foreground placeholder-muted/50 outline-none"
               autoFocus
@@ -1158,7 +1158,7 @@ export default function TagManagerPage() {
               type="text"
               value={newCatName}
               onChange={(e) => setNewCatName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") handleCreateCategory(); if (e.key === "Escape") { setShowNewCatInput(false); setNewCatName(""); } }}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) handleCreateCategory(); if (e.key === "Escape") { setShowNewCatInput(false); setNewCatName(""); } }}
               placeholder="输入新分类名称..."
               className="flex-1 bg-transparent text-sm text-foreground placeholder-muted/50 outline-none"
               autoFocus
@@ -1358,6 +1358,7 @@ export default function TagManagerPage() {
                         onChange={(e) => setEditValue(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === "Enter") {
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                             e.currentTarget.blur();
                           }
                           if (e.key === "Escape") {
@@ -1493,7 +1494,7 @@ export default function TagManagerPage() {
                         value={editCatName}
                         onChange={(e) => setEditCatName(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") handleSaveCategory(cat.slug);
+                          if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) handleSaveCategory(cat.slug);
                           if (e.key === "Escape") setEditingCategory(null);
                         }}
                         className="flex-1 min-w-0 rounded-lg bg-background px-2 py-1 text-sm text-foreground outline-none ring-1 ring-accent/50"
@@ -1597,7 +1598,7 @@ export default function TagManagerPage() {
               <input
                 value={mergeTarget}
                 onChange={(e) => setMergeTarget(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") handleMergeTags(); }}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) handleMergeTags(); }}
                 className="w-full rounded-lg border border-border/50 bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-accent/50"
                 autoFocus
               />

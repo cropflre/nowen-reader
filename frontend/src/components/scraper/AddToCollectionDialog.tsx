@@ -41,7 +41,7 @@ export function AddToCollectionDialog({
               value={newGroupName}
               onChange={(e) => setNewGroupName(e.target.value)}
               onKeyDown={async (e) => {
-                if (e.key === "Enter" && newGroupName.trim()) {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && newGroupName.trim()) {
                   setCreating(true);
                   await createCollection(newGroupName.trim(), Array.from(selectedIds));
                   setCreating(false);

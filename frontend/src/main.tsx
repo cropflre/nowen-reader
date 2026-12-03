@@ -4,7 +4,7 @@ import { BrowserRouter, Routes, Route, Outlet, useLocation, useParams } from "re
 import "@/app/globals.css";
 
 import { ThemeProvider } from "@/lib/theme-context";
-import { I18nProvider } from "@/lib/i18n";
+import { I18nProvider, useTranslation, useLocale } from "@/lib/i18n";
 import { AuthProvider } from "@/lib/auth-context";
 import { AuthGuard } from "@/components/AuthGuard";
 import { PWARegister } from "@/app/pwa-register";
@@ -43,12 +43,32 @@ const FileStats = React.lazy(() => import("@/app/file-stats/page"));
 const History = React.lazy(() => import("@/app/history/page"));
 const BookFlipDevPage = React.lazy(() => import("@/app/dev/book-flip/page"));
 
-/** 动态设置浏览器标签页标题 */
+/** 动态设置浏览器标签页标题（随路由与语言变化） */
 function SiteTitle() {
   const { siteName } = useSiteSettings();
+  const { pathname } = useLocation();
+  const t = useTranslation();
+  const { locale } = useLocale();
+
   React.useEffect(() => {
-    document.title = `${siteName} - 数字阅读库`;
-  }, [siteName]);
+    const isEn = locale === "en";
+    const routeTitles: Record<string, string> = {
+      "/": t.dashboard.title,
+      "/books": isEn ? "Library" : "书库",
+      "/favorites": t.home.favorites,
+      "/recommendations": t.recommend.title,
+      "/stats": t.stats.title,
+      "/settings": t.settings.title,
+      "/history": isEn ? "Reading History" : "阅读历史",
+      "/collections": t.collections?.title || (isEn ? "Collections" : "合集管理"),
+      "/scraper": t.scraper?.title || (isEn ? "Scraper" : "元数据刮削"),
+      "/tag-manager": t.tagManager?.title || (isEn ? "Tag Manager" : "标签与分类管理"),
+      "/logs": t.errorLogs.title,
+    };
+    const section = routeTitles[pathname];
+    document.title = section ? `${section} · ${siteName}` : siteName;
+  }, [siteName, pathname, t, locale]);
+
   return null;
 }
 

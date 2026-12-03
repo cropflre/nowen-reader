@@ -133,6 +133,7 @@ export function Pagination({
               onChange={(e) => setJumpInput(e.target.value.replace(/\D/g, ""))}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   const p = parseInt(jumpInput);
                   if (p >= 1 && p <= totalPages) {
                     onPageChange(p);

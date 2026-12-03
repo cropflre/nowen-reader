@@ -50,10 +50,16 @@ function AmbientShell({ children, className }: AppShellProps) {
   const backdrop = pathname === "/" || focus.comics.length ? focus : fallback;
   return (
     <AmbientFocusContext.Provider value={publishFocus}>
-    <div className={`app-shell min-h-screen bg-background pb-16 sm:pb-0 ${className}`}>
+    <div className={`app-shell min-h-dvh bg-background pb-16 sm:pb-0 ${className}`}>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[120] focus:rounded-lg focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-white focus:shadow-lg focus:outline-2 focus:outline-offset-2 focus:outline-white"
+      >
+        跳到主内容 / Skip to main content
+      </a>
       <DashboardAmbientBackdrop {...backdrop} hideNSFW={enabled && blurNSFW} />
       <DesktopSidebar />
-      <div className="app-shell-content relative z-10 min-h-screen">{children}</div>
+      <div id="main-content" tabIndex={-1} className="app-shell-content relative z-10 min-h-dvh focus:outline-none">{children}</div>
     </div>
     </AmbientFocusContext.Provider>
   );

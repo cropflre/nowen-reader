@@ -4,7 +4,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useLocation } from "react-router-dom";
 import { LayoutDashboard, BookMarked, Settings, Layers, Tag, Heart } from "lucide-react";
-import { useTranslation } from "@/lib/i18n";
+import { useTranslation, useLocale } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
 
 /**
@@ -17,6 +17,7 @@ export default function MobileBottomNav() {
   const pathname = location.pathname;
   const searchParams = new URLSearchParams(location.search);
   const t = useTranslation();
+  const { locale } = useLocale();
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
   const [isMobile, setIsMobile] = useState(false);
@@ -42,13 +43,13 @@ export default function MobileBottomNav() {
     {
       href: "/",
       icon: LayoutDashboard,
-      label: "首页",
+      label: t.dashboard?.title || "首页",
       active: pathname === "/",
     },
     {
       href: "/books",
       icon: BookMarked,
-      label: "书库",
+      label: locale === "en" ? "Library" : "书库",
       active: pathname === "/books",
     },
     {
@@ -102,10 +103,14 @@ export default function MobileBottomNav() {
   if (shouldHide) return null;
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 border-t border-border/50 bg-surface/90 backdrop-blur-2xl sm:hidden safe-bottom overflow-hidden">
+    <nav
+      aria-label={locale === "en" ? "Mobile navigation" : "移动导航"}
+      className="fixed bottom-0 left-0 right-0 z-50 border-t border-border/50 bg-surface/90 backdrop-blur-2xl sm:hidden safe-bottom overflow-hidden"
+    >
       <div ref={navRef} className="relative flex h-14 items-center justify-around px-2">
         {/* 滑动指示器 */}
         <div
+          aria-hidden="true"
           className="nav-indicator absolute top-0 h-[2px] rounded-full bg-gradient-to-r from-accent to-accent-purple"
           style={{
             transform: `translateX(${indicatorStyle.left}px)`,
@@ -120,13 +125,14 @@ export default function MobileBottomNav() {
               key={item.href}
               href={item.href}
               data-nav-item
+              aria-current={item.active ? "page" : undefined}
               className={`flex flex-1 flex-col items-center gap-0.5 py-1 transition-all duration-200 ${
                 item.active
                   ? "text-accent -translate-y-0.5"
                   : "text-muted hover:text-foreground translate-y-0"
               }`}
             >
-              <Icon className={`h-5 w-5 transition-transform duration-200 ${item.active ? "scale-110" : "scale-100"}`} />
+              <Icon aria-hidden="true" className={`h-5 w-5 transition-transform duration-200 ${item.active ? "scale-110" : "scale-100"}`} />
               <span className={`text-[10px] font-medium transition-opacity duration-200 ${item.active ? "opacity-100" : "opacity-70"}`}>{item.label}</span>
             </Link>
           );

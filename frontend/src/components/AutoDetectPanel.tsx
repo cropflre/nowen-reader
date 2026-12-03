@@ -387,7 +387,7 @@ export default function AutoDetectPanel({
                               value={editName}
                               onChange={(e) => setEditName(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === "Enter") saveEditName(index);
+                                if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) saveEditName(index);
                                 if (e.key === "Escape") setEditingIndex(null);
                               }}
                               onBlur={() => saveEditName(index)}

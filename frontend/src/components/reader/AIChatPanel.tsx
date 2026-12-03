@@ -439,6 +439,7 @@ export default function AIChatPanel({
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 e.preventDefault();
                 e.stopPropagation();
                 handleSend();

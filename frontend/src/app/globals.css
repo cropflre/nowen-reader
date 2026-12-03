@@ -57,9 +57,22 @@
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
 }
 
+/* Color-scheme synchronization with <meta name="color-scheme"> */
+:root {
+  color-scheme: light dark;
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
 /* Dark theme (default) — 深色玻璃拟态 NAS 仪表盘风格 */
 :root,
 html.dark {
+  --scrollbar-thumb: rgba(255, 255, 255, 0.22);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.34);
   --theme-background: #070A0F;
   --theme-foreground: #F8FAFC;
   --theme-card: rgba(18, 24, 35, 0.72);
@@ -70,8 +83,15 @@ html.dark {
   --theme-elevated: rgba(15, 23, 42, 0.92); /* 悬浮/弹窗层 */
 }
 
+html.dark {
+  color-scheme: dark;
+}
+
 /* Light theme */
 html.light {
+  color-scheme: light;
+  --scrollbar-thumb: #9ca3af;
+  --scrollbar-thumb-hover: #6b7280;
   --theme-background: #f8f9fa;
   --theme-foreground: #1a1a2e;
   --theme-card: #ffffff;
@@ -143,29 +163,53 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom scrollbar */
-::-webkit-scrollbar {
-  width: 6px;
+/* Standard scrollbar styling (with legacy WebKit fallback) */
+html {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
-::-webkit-scrollbar-track {
-  background: transparent;
+@supports not (scrollbar-color: auto) {
+  html {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 3px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+  }
 }
 
-html.dark ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 3px;
+/* Prevent page scroll chaining under native modal <dialog> */
+dialog:modal {
+  overscroll-behavior: contain;
 }
-html.dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.18);
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
-html.light ::-webkit-scrollbar-thumb {
-  background: #c4c4c4;
-  border-radius: 3px;
+/* Deferred off-screen rendering for below-the-fold grid & list items */
+.cv-auto-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 300px;
 }
-html.light ::-webkit-scrollbar-thumb:hover {
-  background: #a0a0a0;
+.cv-auto-list-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 88px;
 }
 
 /* Tag color palette — 暗色主题 */
@@ -201,10 +245,14 @@ html.light .tag-default { background: rgba(113, 113, 122, 0.1); color: #52525b; 
   height: 4px;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.15);
-  outline: none;
   cursor: pointer;
   /* 避免触摸时产生延迟 */
   touch-action: none;
+}
+
+.reader-slider:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
 }
 
 .reader-slider::-webkit-slider-thumb {
@@ -334,15 +382,6 @@ html.light .tag-default { background: rgba(113, 113, 122, 0.1); color: #52525b; 
   .reader-slider {
     height: 4px;
   }
-}
-
-/* Scrollbar hide utility (for mobile horizontal scroll areas) */
-.scrollbar-hide::-webkit-scrollbar {
-  display: none;
-}
-.scrollbar-hide {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
 }
 
 /* Safe area for PWA standalone mode */
@@ -1036,7 +1075,13 @@ html.light .image-outline {
   .progress-ring-animate,
   .gauge-animate,
   .scan-shimmer,
-  .pulse-dot {
+  .pulse-dot,
+  .skeleton-shimmer,
+  .animate-slide-up,
+  .animate-slide-down,
+  .animate-slide-page-left,
+  .animate-slide-page-right,
+  .coverflow-item {
     animation: none !important;
     transition: none !important;
     opacity: 1 !important;
