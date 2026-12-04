@@ -43,6 +43,7 @@ function mount({ role = "user", canManage = false, tags = baseComic.tags, tagSou
     backgroundRequests: [],
     tagSourceRequests: [],
     tagWrites: [],
+    tagRemovals: [],
   };
   // Preserve state by the normal hook call order. Tests change it through the
   // rendered input/button handlers, never by injecting values into hook slots.
@@ -89,7 +90,8 @@ function mount({ role = "user", canManage = false, tags = baseComic.tags, tagSou
       useCategories: () => ({ categories: [], refetch: noop, initCategories: noop }),
       setReadingStatus: noop, toggleComicFavorite: noop, updateComicRating: noop,
       addComicTags: async (comicId, names) => { env.tagWrites.push({ comicId, names: Array.from(names) }); },
-      removeComicTag: noop, clearAllComicTags: noop, deleteComicById: noop,
+      removeComicTag: async (comicId, name) => { env.tagRemovals.push({ comicId, name }); },
+      clearAllComicTags: noop, deleteComicById: noop,
       addComicCategories: noop, removeComicCategory: noop, clearAllComicCategories: noop, updateComicMetadata: noop,
     },
     "@/lib/progress": { calculateStoredReadingProgress: () => 0, getReadingPageNumber: () => 1, isStoredReadingFinished: () => false },
@@ -149,6 +151,7 @@ function elements(tree, predicate) {
   return found;
 }
 const tagSection = (tree) => elements(tree, (node) => node.type === "section" && node.props["aria-label"] === t.comicDetail.tagsLabel)[0];
+const tagLinks = (tree) => elements(tree, (node) => node.props.href?.startsWith("/books?tags="));
 const buttons = (tree) => elements(tree, (node) => node.type === "button");
 const input = (tree) => elements(tree, (node) => node.type === "input" && node.props.placeholder === t.comicDetail.addTagPlaceholder)[0];
 const text = (tree) => {
@@ -161,8 +164,7 @@ const buttonWithText = (tree, label) => buttons(tree).find((button) => text(butt
 function assertReadOnlyTags(tree) {
   const section = tagSection(tree);
   assert.ok(section, "Readers can find the labeled tags section");
-  const links = elements(section, (node) => node.props.href?.startsWith("/books?tags="));
-  assert.ok(links.every((link) => buttons(link).length === 0), "Navigation links never contain management buttons");
+  assert.ok(tagLinks(section).every((link) => buttons(link).length === 0), "Navigation links never contain management buttons");
   assert.equal(input(section), undefined, "Readers cannot add tags");
   assert.equal(buttons(section).length, 0, "Readers have no remove, clear, add, AI suggestion or AI apply controls");
   for (const label of [t.comicDetail.clearAllTags, t.comicDetail.aiSuggestTags, t.comicDetail.aiAddSelected, t.comicDetail.aiAddAll]) {
@@ -205,10 +207,10 @@ assert.ok(rendered.html.includes("background-color:rgba(51, 170, 119, 0.15)"));
 assert.equal(chip("Default color").props.style, undefined);
 assert.ok(chip("Default color").props.className.includes("bg-accent/15"), "Default tags keep their existing accent styling");
 assert.deepEqual({ ...chip("Inherited color").props.style }, { color: "#1234", backgroundColor: "rgba(17, 34, 51, 0.04)" });
-assert.ok(text(chip("Inherited color")).includes("系列"), "Custom color preserves the inherited-source badge");
+assert.ok(text(tagLinks(chip("Inherited color"))[0]).includes("系列"), "The inherited-source badge is part of the filter link");
 assert.equal(chip("Excluded color").props.style, undefined, "Excluded tags ignore their saved custom color");
 assert.ok(chip("Excluded color").props.className.includes("line-through"));
-assert.ok(text(chip("Excluded color")).includes("已排除"), "Excluded tags preserve their muted source indication");
+assert.ok(text(tagLinks(chip("Excluded color"))[0]).includes("已排除"), "The excluded-source badge is part of the filter link");
 
 for (const permission of [{ role: "admin", canManage: false }, { role: "user", canManage: true }]) {
   const manager = mount(permission);
@@ -219,6 +221,11 @@ for (const permission of [{ role: "admin", canManage: false }, { role: "user", c
   assert.ok(buttons(section).some((button) => button.props.title === t.comicDetail.clearAllTags));
   assert.ok(buttons(section).some((button) => button.props.title === t.comicDetail.aiSuggestTags), "AI-configured managers retain suggestion generation");
   assert.equal(buttons(section).length, baseComic.tags.length + 3, "Each existing tag retains a removal button, alongside clear, add and AI actions");
+  assert.ok(tagLinks(section).every((link) => buttons(link).length === 0), "Manageable tag links do not contain delete buttons");
+  const remove = buttons(section).find((button) => button.props["aria-label"] === `${t.common.delete} Adventure`);
+  assert.ok(remove, "The independent delete button has an accessible name");
+  await remove.props.onClick();
+  assert.deepEqual(manager.env.tagRemovals, [{ comicId: "comic-1", name: "Adventure" }]);
   input(section).props.onChange({ target: { value: "New tag" } });
   section = tagSection(manager.render().tree);
   await input(section).props.onKeyDown({ key: "Enter" });

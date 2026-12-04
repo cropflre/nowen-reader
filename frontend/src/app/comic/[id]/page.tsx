@@ -1724,7 +1724,7 @@ export default function ComicDetailPage() {
                     <span
                       key={tag.name}
                       style={getTagColorStyle(tag.color, isExcluded)}
-                      className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                      className={`inline-flex rounded-lg text-xs font-medium ${
                         isExcluded
                           ? "bg-muted/10 text-muted/50 line-through"
                           : isFromSeries
@@ -1735,27 +1735,29 @@ export default function ComicDetailPage() {
                       <Link
                         href={tagFilterHref(tag.name)}
                         title={tag.name}
-                        className="inline-flex items-center gap-1.5 rounded-sm transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2"
+                        className={`inline-flex items-center gap-1.5 py-1.5 transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:-outline-offset-2 ${
+                          canManage ? "rounded-l-lg pl-3 pr-1.5" : "rounded-lg px-3"
+                        }`}
                       >
                         <Tag className="h-3 w-3" />
                         {tag.name}
+                        {isFromSeries && (
+                          <span className="ml-0.5 rounded bg-blue-500/20 px-1 py-0 text-[9px] text-blue-400/80">
+                            系列
+                          </span>
+                        )}
+                        {isExcluded && (
+                          <span className="ml-0.5 rounded bg-muted/20 px-1 py-0 text-[9px] text-muted/60">
+                            已排除
+                          </span>
+                        )}
                       </Link>
-                      {isFromSeries && (
-                        <span className="ml-0.5 rounded bg-blue-500/20 px-1 py-0 text-[9px] text-blue-400/80">
-                          系列
-                        </span>
-                      )}
-                      {isExcluded && (
-                        <span className="ml-0.5 rounded bg-muted/20 px-1 py-0 text-[9px] text-muted/60">
-                          已排除
-                        </span>
-                      )}
                       {canManage && (
                         <button
                           type="button"
                           onClick={() => handleRemoveTag(tag.name)}
                           aria-label={`${t.common.delete} ${tag.name}`}
-                          className="ml-0.5 rounded-full p-0.5 transition-colors hover:bg-white/10"
+                          className="inline-flex items-center justify-center rounded-r-lg px-2.5 transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2"
                         >
                           <X className="h-3 w-3" />
                         </button>
