@@ -36,6 +36,10 @@ import { useAuth } from "@/lib/auth-context";
 import { formatAppVersion } from "@/lib/version";
 import { useReaderOptions } from "@/hooks/useReaderOptions";
 import { defaultReaderOptions } from "@/types/reader";
+import communityQr from "@/assets/about/nowen-lab-wechat.jpg";
+import qqGroupQr from "@/assets/about/nowen-qq-group.png";
+import wechatSponsorQr from "@/assets/about/wechat-sponsor.jpg";
+import alipaySponsorQr from "@/assets/about/alipay-sponsor.png";
 import dynamic from "next/dynamic";
 import { appPath } from "@/lib/base-path";
 import { PageHeader } from "@/components/PageHeader";
@@ -704,12 +708,6 @@ function AboutPanel() {
   const feedbackQqGroupNumber = "1093473044";
   const feedbackMailto = `mailto:${feedbackEmail}?subject=${encodeURIComponent("[NowenReader 反馈]")}`;
   const releaseUrl = "https://github.com/cropflre/nowen-reader/releases";
-  const noteAssetRevision = "884f5bc7654fe5f5dced8c5207e36cbce11d1872";
-  const noteAssetBase = `https://raw.githubusercontent.com/cropflre/nowen-note/${noteAssetRevision}/frontend/src/assets`;
-  const communityQr = `${noteAssetBase}/community/nowen-lab-wechat.jpg`;
-  const qqGroupQr = `${noteAssetBase}/feedback/qq-group.jpg`;
-  const wechatSponsorQr = `${noteAssetBase}/sponsor/weixin.jpg`;
-  const alipaySponsorQr = `${noteAssetBase}/sponsor/zhifubao.png`;
   const [showSponsor, setShowSponsor] = useState(false);
   const [versionInfo, setVersionInfo] = useState<{ version: string; uptime: string; runtime?: { go: string; os: string; arch: string; cpus: number; goroutines: number; memoryMB: number } } | null>(null);
 
