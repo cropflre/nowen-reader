@@ -455,10 +455,11 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   }
 
   /// 开始听当前章。没有可朗读文字且没有离线音频时返回 false。
-  Future<bool> _playListeningChapter({bool restore = false, int? paragraph}) async {
+  Future<bool> _playListeningChapter(
+      {bool restore = false, int? paragraph}) async {
     final chapter = _currentChapter;
-    final text = _chapterCache[chapter] ??
-        _stripHtml(_chapterContent, _chapterMimeType);
+    final text =
+        _chapterCache[chapter] ?? _stripHtml(_chapterContent, _chapterMimeType);
     final speakable = hasSpeakableText(text);
     if (speakable) {
       _chapterCache.put(chapter, text);
@@ -468,7 +469,8 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     if (!mounted || chapter != _currentChapter) return false;
     _listeningSession
       ..bookTitle = _title
-      ..artUri = Uri.tryParse(ref.read(apiClientProvider).thumbnailUrl(widget.comicId));
+      ..artUri = Uri.tryParse(
+          ref.read(apiClientProvider).thumbnailUrl(widget.comicId));
     unawaited(_listeningSession.start(
       chapterIndex: chapter,
       chapterTitle: _chapterTitle,
@@ -588,7 +590,8 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
         onTap: () => Navigator.pop(sheetContext, true),
       ),
     );
-    if (chosen == true && mounted) unawaited(_startListening(paragraph: paragraph));
+    if (chosen == true && mounted)
+      unawaited(_startListening(paragraph: paragraph));
   }
 
   /// 翻页模式：当前朗读句不在本页时翻到它所在的页。
@@ -665,8 +668,8 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     // 段落尚未构建（离视口太远）：先按比例跳过去，再精确对齐。
     final position = _scrollController.position;
     final ratio = paragraphCount <= 1 ? 0.0 : paragraph / paragraphCount;
-    _scrollController.jumpTo(
-        (ratio * position.maxScrollExtent).clamp(0.0, position.maxScrollExtent));
+    _scrollController.jumpTo((ratio * position.maxScrollExtent)
+        .clamp(0.0, position.maxScrollExtent));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = _listeningParagraphKey.currentContext;
       if (mounted && target != null) {
@@ -969,7 +972,8 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
       final res = await _api.getReaderPreferences();
       final rawNovel = res['globalNovel'];
       if (rawNovel is Map && rawNovel.isNotEmpty) {
-        final merged = local.mergeCloudJson(Map<String, dynamic>.from(rawNovel));
+        final merged =
+            local.mergeCloudJson(Map<String, dynamic>.from(rawNovel));
         if (mounted) setState(() => _settings = merged);
         unawaited(merged.save());
         return;
@@ -1364,6 +1368,28 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   // 导航
   // ============================================================
 
+  Future<void> _handleSystemBack() async {
+    if (_showTOC ||
+        _showSettings ||
+        _showTapSettings ||
+        _showSearch ||
+        _showTtsPanel ||
+        _showRecap ||
+        _showOverlay) {
+      setState(() {
+        _showTOC = false;
+        _showSettings = false;
+        _showTapSettings = false;
+        _showSearch = false;
+        _showTtsPanel = false;
+        _showRecap = false;
+        _showOverlay = false;
+      });
+      return;
+    }
+    await _onWillPop();
+  }
+
   Future<void> _onWillPop() async {
     if (_exiting) return;
     _exiting = true;
@@ -1371,10 +1397,18 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     _autoScrollTimer?.cancel();
     _positionSaveTimer?.cancel();
     await _savePosition();
-    await _activity.finish();
-    if (mounted) {
-      notifyReadingProgress(ref, widget.comicId);
-      Navigator.of(context).pop();
+    try {
+      await _activity.finish().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // 网络慢或离线时不阻塞返回
+    }
+    if (!mounted) return;
+    notifyReadingProgress(ref, widget.comicId);
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
+    } else {
+      _exiting = false;
     }
   }
 
@@ -1654,7 +1688,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
-        await _onWillPop();
+        await _handleSystemBack();
       },
       child: Scaffold(
         backgroundColor: _settings.backgroundColor,
@@ -1912,17 +1946,41 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
       color: _settings.backgroundColor,
       child: Row(
         children: [
+          // 常驻返回按钮
+          Semantics(
+            button: true,
+            label: MaterialLocalizations.of(context).backButtonTooltip,
+            child: Tooltip(
+              message: MaterialLocalizations.of(context).backButtonTooltip,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _onWillPop,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 10, top: 2, bottom: 2),
+                  child: Icon(
+                    Icons.arrow_back_ios_new_rounded,
+                    size: 15,
+                    color: _settings.secondaryTextColor,
+                  ),
+                ),
+              ),
+            ),
+          ),
           // 目录按钮
           GestureDetector(
+            behavior: HitTestBehavior.opaque,
             onTap: () => setState(() {
               _tocInitialTab = 0;
               _showTOC = true;
               _showOverlay = false;
             }),
-            child:
-                Icon(Icons.list, size: 16, color: _settings.secondaryTextColor),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+              child: Icon(Icons.list,
+                  size: 16, color: _settings.secondaryTextColor),
+            ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           // 章节标题
           Expanded(
             child: Text(
@@ -2139,7 +2197,8 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
               error: _recapError,
               onExpand: _expandChapterRecap,
               onCollapse: _collapseChapterRecap,
-              onRefresh: () => unawaited(_fetchChapterRecap(forceRefresh: true)),
+              onRefresh: () =>
+                  unawaited(_fetchChapterRecap(forceRefresh: true)),
             ),
           // 章节正文（段落）
           if (_isHtml)
