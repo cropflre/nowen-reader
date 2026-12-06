@@ -160,6 +160,15 @@ func registerComicRoutes(api *gin.RouterGroup) {
 		audiobookGroup.POST("/chapter/:index/audiobook/prepare", audiobook.Prepare)
 	}
 
+	// 听书清单与逐段音频（登录 + 书库可见即可；不要求 AI 权限，清单默认不消耗 Token）。
+	// GET 树上已有 /chapter/:chapterIndex，这里必须沿用同名参数。
+	audiobookRead := api.Group("/comics/:id")
+	audiobookRead.Use(middleware.AuthRequired())
+	{
+		audiobookRead.GET("/chapter/:chapterIndex/audiobook/manifest", audiobook.Manifest)
+		audiobookRead.GET("/chapter/:chapterIndex/audiobook/audio/:segment", audiobook.SegmentAudio)
+	}
+
 	// Per-comic metadata translation (requires admin)
 	tagTranslate := NewTagTranslateHandler()
 	comicByIDWrite.POST("/translate-metadata", tagTranslate.TranslateMetadata)
