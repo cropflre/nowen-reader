@@ -60,16 +60,20 @@ func (h *AIHandler) ChapterRecap(c *gin.Context) {
 		startIdx = body.ChapterIndex - 10 // 最多回顾前 10 章
 	}
 
+	var lastSummaryErr error
+	nonEmptyCount := 0
 	for i := startIdx; i < body.ChapterIndex; i++ {
 		cached := service.GetChapterSummaryFromCache(comicID, i)
-		if cached != nil {
+		if cached != nil && strings.TrimSpace(cached.Summary) != "" {
 			previousSummaries = append(previousSummaries, cached.Summary)
+			nonEmptyCount++
 			continue
 		}
 
 		// 如果没有缓存，尝试即时生成（尊重 TXT 单书自定义分章规则）
 		chapter, err := service.GetResolvedChapterContent(comicID, i)
 		if err != nil {
+			lastSummaryErr = err
 			previousSummaries = append(previousSummaries, "")
 			continue
 		}
@@ -81,10 +85,19 @@ func (h *AIHandler) ChapterRecap(c *gin.Context) {
 
 		summary, err := service.SummarizeChapter(cfg, comicID, i, chapter.Title, chapterText, comic.Title, body.TargetLang)
 		if err != nil {
+			lastSummaryErr = err
 			previousSummaries = append(previousSummaries, "")
 			continue
 		}
 		previousSummaries = append(previousSummaries, summary.Summary)
+		if strings.TrimSpace(summary.Summary) != "" {
+			nonEmptyCount++
+		}
+	}
+
+	if nonEmptyCount == 0 && lastSummaryErr != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to summarize previous chapters: %v", lastSummaryErr)})
+		return
 	}
 
 	// 获取当前章节标题

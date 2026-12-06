@@ -63,27 +63,37 @@ Requirements:
 - Do NOT include any prefixes, labels, or markdown — return only the summary text
 - If the text appears to be non-content (e.g. copyright, table of contents), say "（非正文内容）" or "(Non-content page)"`, langName)
 
-	// 截断过长的章节文本
+	// 按 rune 截断过长的章节文本，避免切断 UTF-8 多字节字符
 	text := chapterText
-	if len(text) > 4000 {
-		text = text[:4000] + "\n...[text truncated]..."
+	if runes := []rune(text); len(runes) > 4000 {
+		text = string(runes[:4000]) + "\n...[text truncated]..."
 	}
 
 	userPrompt := fmt.Sprintf("Book: %s\nChapter: %s\n\nChapter text:\n%s\n\nSummarize this chapter in %s.",
 		bookTitle, chapterTitle, text, langName)
 
+	maxTokens := 800
+	if cfg.MaxTokens > maxTokens {
+		maxTokens = cfg.MaxTokens
+	}
+
 	summary, err := CallCloudLLM(cfg, systemPrompt, userPrompt, &LLMCallOptions{
 		Scenario:  "chapter_summary",
-		MaxTokens: 300,
+		MaxTokens: maxTokens,
 	})
 	if err != nil {
 		return nil, err
 	}
 
+	cleanedSummary := strings.TrimSpace(stripThinkTags(summary))
+	if cleanedSummary == "" {
+		return nil, fmt.Errorf("AI returned empty chapter summary")
+	}
+
 	result := &ChapterSummary{
 		ChapterIndex: chapterIndex,
 		Title:        chapterTitle,
-		Summary:      strings.TrimSpace(summary),
+		Summary:      cleanedSummary,
 		GeneratedAt:  time.Now(),
 	}
 

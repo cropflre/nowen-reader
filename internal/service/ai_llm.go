@@ -8,9 +8,69 @@ import (
 	"math"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var (
+	thinkBlockRe   = regexp.MustCompile(`(?is)<think>.*?</think>`)
+	thinkTagOnlyRe = regexp.MustCompile(`(?i)</?think>`)
+)
+
+// stripThinkTags removes reasoning <think>...</think> wrappers from LLM output.
+// If removing closed think blocks leaves non-empty content, that content is returned;
+// otherwise lone <think>/<​/think> tags are unwrapped so thinking-only payloads are not lost.
+func stripThinkTags(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return ""
+	}
+	withoutBlocks := strings.TrimSpace(thinkBlockRe.ReplaceAllString(trimmed, ""))
+	if withoutBlocks != "" {
+		return strings.TrimSpace(thinkTagOnlyRe.ReplaceAllString(withoutBlocks, ""))
+	}
+	return strings.TrimSpace(thinkTagOnlyRe.ReplaceAllString(trimmed, ""))
+}
+
+// extractOpenAIMessageText supports both standard string content and multipart
+// array content ([{"type":"text","text":"..."}]) returned by some OpenAI-compatible gateways.
+func extractOpenAIMessageText(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s
+	}
+	var parts []struct {
+		Type    string `json:"type"`
+		Text    string `json:"text"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(raw, &parts); err == nil {
+		var sb strings.Builder
+		for _, p := range parts {
+			partType := strings.ToLower(strings.TrimSpace(p.Type))
+			if partType != "" && partType != "text" && partType != "output_text" {
+				continue
+			}
+			val := p.Text
+			if val == "" {
+				val = p.Content
+			}
+			if val != "" {
+				if sb.Len() > 0 {
+					sb.WriteByte('\n')
+				}
+				sb.WriteString(val)
+			}
+		}
+		return sb.String()
+	}
+	return ""
+}
 
 // ============================================================
 // Cloud LLM Unified Caller (增强版)
@@ -261,7 +321,9 @@ func callOpenAICompatible(cfg AIConfig, apiURL, systemPrompt, userPrompt string,
 	var data struct {
 		Choices []struct {
 			Message struct {
-				Content string `json:"content"`
+				Content          json.RawMessage `json:"content"`
+				ReasoningContent string          `json:"reasoning_content"`
+				Reasoning        string          `json:"reasoning"`
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
@@ -286,7 +348,19 @@ func callOpenAICompatible(cfg AIConfig, apiURL, systemPrompt, userPrompt string,
 		OutputTokens: data.Usage.CompletionTokens,
 		TotalTokens:  data.Usage.TotalTokens,
 	}
-	return data.Choices[0].Message.Content, usage, nil
+
+	msg := data.Choices[0].Message
+	content := stripThinkTags(extractOpenAIMessageText(msg.Content))
+	if content == "" {
+		content = stripThinkTags(msg.ReasoningContent)
+	}
+	if content == "" {
+		content = stripThinkTags(msg.Reasoning)
+	}
+	if content == "" {
+		return "", usage, fmt.Errorf("empty response from LLM")
+	}
+	return content, usage, nil
 }
 
 // ============================================================
@@ -441,7 +515,8 @@ func callGemini(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTokens
 		Candidates []struct {
 			Content struct {
 				Parts []struct {
-					Text string `json:"text"`
+					Text    string `json:"text"`
+					Thought bool   `json:"thought"`
 				} `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
@@ -462,7 +537,28 @@ func callGemini(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTokens
 	}
 
 	if len(data.Candidates) > 0 && len(data.Candidates[0].Content.Parts) > 0 {
-		return data.Candidates[0].Content.Parts[0].Text, usage, nil
+		var answerParts []string
+		var fallbackParts []string
+		for _, p := range data.Candidates[0].Content.Parts {
+			text := strings.TrimSpace(p.Text)
+			if text == "" {
+				continue
+			}
+			fallbackParts = append(fallbackParts, text)
+			if !p.Thought {
+				answerParts = append(answerParts, text)
+			}
+		}
+		if len(answerParts) > 0 {
+			if out := stripThinkTags(strings.Join(answerParts, "\n")); out != "" {
+				return out, usage, nil
+			}
+		}
+		if len(fallbackParts) > 0 {
+			if out := stripThinkTags(strings.Join(fallbackParts, "\n")); out != "" {
+				return out, usage, nil
+			}
+		}
 	}
 	return "", usage, fmt.Errorf("no response from Gemini")
 }

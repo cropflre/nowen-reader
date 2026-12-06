@@ -90,13 +90,67 @@ export default function TextReaderView({
   // 前情提要状态
   const [recapLoading, setRecapLoading] = useState(false);
   const [recapData, setRecapData] = useState<{ summary: string; keyCharacters?: string; lastCliffhanger?: string } | null>(null);
+  const [recapError, setRecapError] = useState<string | null>(null);
   const [showRecap, setShowRecap] = useState(false);
+  const recapReqIdRef = useRef(0);
 
-  // 当章节切换时隐藏前情提要
+  // 当章节切换时隐藏前情提要并使旧请求失效
   useEffect(() => {
+    recapReqIdRef.current += 1;
     setShowRecap(false);
     setRecapData(null);
+    setRecapError(null);
+    setRecapLoading(false);
   }, [currentPage]);
+
+  const handleLoadChapterRecap = useCallback(async () => {
+    if (!comicId || recapLoading) return;
+    const reqId = ++recapReqIdRef.current;
+    setRecapLoading(true);
+    setRecapError(null);
+    setShowRecap(true);
+    try {
+      const res = await fetch(apiPath(`/api/comics/${comicId}/ai-chapter-recap`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chapterIndex: currentPage, targetLang: locale }),
+      });
+      if (recapReqIdRef.current !== reqId) return;
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setRecapData(null);
+        setRecapError(
+          (typeof data?.error === "string" && data.error.trim()) ||
+            (locale === "zh-CN" ? "生成前情提要失败，请稍后重试" : "Failed to generate recap")
+        );
+        return;
+      }
+      const raw = data?.recap;
+      const normalized =
+        raw && typeof raw === "object"
+          ? {
+              summary: typeof raw.summary === "string" ? raw.summary.trim() : "",
+              keyCharacters: typeof raw.keyCharacters === "string" ? raw.keyCharacters.trim() : "",
+              lastCliffhanger: typeof raw.lastCliffhanger === "string" ? raw.lastCliffhanger.trim() : "",
+            }
+          : typeof raw === "string" && raw.trim()
+            ? { summary: raw.trim(), keyCharacters: "", lastCliffhanger: "" }
+            : null;
+      if (normalized && (normalized.summary || normalized.keyCharacters || normalized.lastCliffhanger)) {
+        setRecapData(normalized);
+      } else {
+        setRecapData(null);
+      }
+    } catch {
+      if (recapReqIdRef.current !== reqId) return;
+      setRecapData(null);
+      setRecapError(locale === "zh-CN" ? "网络异常，生成前情提要失败" : "Network error while generating recap");
+    } finally {
+      if (recapReqIdRef.current === reqId) {
+        setRecapLoading(false);
+      }
+    }
+  }, [comicId, currentPage, locale, recapLoading]);
 
   // 外部控制TOC和Settings的显示
   useEffect(() => {
@@ -2201,26 +2255,7 @@ export default function TextReaderView({
                 <div className="mb-6">
                   {!showRecap ? (
                     <button
-                      onClick={async () => {
-                        if (recapLoading) return;
-                        setRecapLoading(true);
-                        setShowRecap(true);
-                        try {
-                          const res = await fetch(apiPath(`/api/comics/${comicId}/ai-chapter-recap`), {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ chapterIndex: currentPage, targetLang: locale }),
-                          });
-                          if (res.ok) {
-                            const data = await res.json();
-                            setRecapData(data.recap || null);
-                          }
-                        } catch {
-                          setRecapData(null);
-                        } finally {
-                          setRecapLoading(false);
-                        }
-                      }}
+                      onClick={handleLoadChapterRecap}
                       disabled={recapLoading}
                       className={`mx-auto flex items-center gap-2 rounded-xl px-4 py-2 text-xs transition-all ${
                         isDark
@@ -2244,14 +2279,26 @@ export default function TextReaderView({
                           <BookOpenCheck className="h-3.5 w-3.5" />
                           {locale === "zh-CN" ? "前情提要" : "Previously On..."}
                         </span>
-                        <button
-                          onClick={() => setShowRecap(false)}
-                          className={`text-xs px-2 py-0.5 rounded ${
-                            isDark ? "text-zinc-500 hover:text-zinc-300" : "text-zinc-400 hover:text-zinc-600"
-                          }`}
-                        >
-                          ✕
-                        </button>
+                        <div className="flex items-center gap-1">
+                          {!recapLoading && (
+                            <button
+                              onClick={handleLoadChapterRecap}
+                              className={`text-xs px-2 py-0.5 rounded ${
+                                isDark ? "text-purple-400/70 hover:text-purple-300" : "text-purple-500/80 hover:text-purple-700"
+                              }`}
+                            >
+                              {locale === "zh-CN" ? "重试" : "Retry"}
+                            </button>
+                          )}
+                          <button
+                            onClick={() => setShowRecap(false)}
+                            className={`text-xs px-2 py-0.5 rounded ${
+                              isDark ? "text-zinc-500 hover:text-zinc-300" : "text-zinc-400 hover:text-zinc-600"
+                            }`}
+                          >
+                            ✕
+                          </button>
+                        </div>
                       </div>
                       {recapLoading ? (
                         <div className="flex items-center gap-2 py-4 justify-center">
@@ -2262,9 +2309,11 @@ export default function TextReaderView({
                         </div>
                       ) : recapData ? (
                         <div className="space-y-2">
-                          <p className={`text-sm leading-relaxed ${isDark ? "text-zinc-300/80" : "text-zinc-600"}`}>
-                            {recapData.summary}
-                          </p>
+                          {recapData.summary && (
+                            <p className={`text-sm leading-relaxed whitespace-pre-line ${isDark ? "text-zinc-300/80" : "text-zinc-600"}`}>
+                              {recapData.summary}
+                            </p>
+                          )}
                           {recapData.keyCharacters && (
                             <p className={`text-xs ${isDark ? "text-purple-400/60" : "text-purple-500/70"}`}>
                               👤 {recapData.keyCharacters}
@@ -2276,6 +2325,10 @@ export default function TextReaderView({
                             </p>
                           )}
                         </div>
+                      ) : recapError ? (
+                        <p className={`text-xs py-2 ${isDark ? "text-red-400/80" : "text-red-500"}`}>
+                          {recapError}
+                        </p>
                       ) : (
                         <p className={`text-xs py-2 ${isDark ? "text-zinc-500" : "text-zinc-400"}`}>
                           {locale === "zh-CN" ? "暂无前情提要" : "No recap available"}
