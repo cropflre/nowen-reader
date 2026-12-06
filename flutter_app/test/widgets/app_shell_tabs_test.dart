@@ -128,10 +128,10 @@ void main() {
     await tester.pumpWidget(MaterialApp.router(routerConfig: router));
     await tester.pumpAndSettle();
 
-    NavigationBar navBar() =>
-        tester.widget<NavigationBar>(find.byType(NavigationBar));
+    NowenFloatingDock dock() =>
+        tester.widget<NowenFloatingDock>(find.byType(NowenFloatingDock));
 
-    expect(navBar().selectedIndex, 0);
+    expect(dock().currentIndex, 0);
     expect(find.text('home-count-0'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('increment-home')));
@@ -140,7 +140,7 @@ void main() {
 
     await tester.tap(find.text('搜索'));
     await tester.pumpAndSettle();
-    expect(navBar().selectedIndex, 1);
+    expect(dock().currentIndex, 1);
     expect(find.text('search-count-0'), findsOneWidget);
     expect(find.text('home-count-1', skipOffstage: false), findsOneWidget);
 
@@ -150,22 +150,22 @@ void main() {
 
     await tester.tap(find.text('统计'));
     await tester.pumpAndSettle();
-    expect(navBar().selectedIndex, 2);
+    expect(dock().currentIndex, 2);
     expect(find.text('stats-count-0'), findsOneWidget);
 
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
-    expect(navBar().selectedIndex, 3);
+    expect(dock().currentIndex, 3);
     expect(find.text('settings-count-0'), findsOneWidget);
 
     await tester.tap(find.text('首页'));
     await tester.pumpAndSettle();
-    expect(navBar().selectedIndex, 0);
+    expect(dock().currentIndex, 0);
     expect(find.text('home-count-1'), findsOneWidget);
 
     await tester.tap(find.text('搜索'));
     await tester.pumpAndSettle();
-    expect(navBar().selectedIndex, 1);
+    expect(dock().currentIndex, 1);
     expect(find.text('search-count-1'), findsOneWidget);
   });
 }

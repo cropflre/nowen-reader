@@ -1,17 +1,20 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../app/nowen_tokens.dart';
 import '../data/api/api_client.dart';
 import '../data/api/comic_api.dart';
 import '../data/models/comic.dart';
 import '../data/providers/auth_provider.dart';
 import '../data/providers/comic_provider.dart';
 import 'authenticated_image.dart';
-import 'animations.dart';
+import 'nowen_ui.dart';
 
-/// 继续阅读 — 优雅的横向滚动卡片
+/// 继续阅读区块 — NOWEN 灵动横向画廊 + 轻呼吸能量指示
 class ContinueReading extends ConsumerStatefulWidget {
   const ContinueReading({super.key});
 
@@ -23,7 +26,6 @@ class _ContinueReadingState extends ConsumerState<ContinueReading> {
   List<Comic> _recentComics = [];
   bool _loading = true;
   bool _collapsed = false;
-  int _fetchGeneration = 0;
 
   @override
   void initState() {
@@ -32,7 +34,6 @@ class _ContinueReadingState extends ConsumerState<ContinueReading> {
   }
 
   Future<void> _fetchRecent() async {
-    final generation = ++_fetchGeneration;
     try {
       final api = ref.read(comicApiProvider);
       final data = await api.listComics(
@@ -41,21 +42,19 @@ class _ContinueReadingState extends ConsumerState<ContinueReading> {
         sort: 'lastReadAt',
         order: 'desc',
       );
-      final comics = ((data['comics'] as List<dynamic>?) ?? [])
-          .map((e) => Comic.fromJson(e))
-          .where((c) => c.hasReadingProgress && !c.isFinished)
-          .take(8)
-          .toList();
-      if (mounted && generation == _fetchGeneration) {
+      final list = (data['comics'] as List<dynamic>?)
+              ?.map((e) => Comic.fromJson(e))
+              .where((c) => c.lastReadAt != null && c.lastReadAt!.isNotEmpty)
+              .toList() ??
+          [];
+      if (mounted) {
         setState(() {
-          _recentComics = comics;
+          _recentComics = list;
           _loading = false;
         });
       }
     } catch (_) {
-      if (mounted && generation == _fetchGeneration) {
-        setState(() => _loading = false);
-      }
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -81,75 +80,54 @@ class _ContinueReadingState extends ConsumerState<ContinueReading> {
     ref.listen(readingProgressRevisionProvider, (_, __) => _fetchRecent());
     if (_loading || _recentComics.isEmpty) return const SizedBox.shrink();
 
-    final cs = Theme.of(context).colorScheme;
+    final t = NowenTokens.of(context);
     final serverUrl = ref.watch(authProvider).serverUrl;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // ─── 标题栏 ───
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 16, 0),
-          child: GestureDetector(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: NowenSectionHeader(
+            title: '继续阅读',
+            icon: Icons.auto_stories_rounded,
+            badge: '${_recentComics.length}',
+            showBreathingDot: true,
             onTap: () {
               HapticFeedback.selectionClick();
               setState(() => _collapsed = !_collapsed);
             },
-            behavior: HitTestBehavior.opaque,
-            child: Row(
-              children: [
-                Text(
-                  '继续阅读',
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: cs.onSurface,
-                    letterSpacing: -0.3,
-                  ),
+            trailing: AnimatedRotation(
+              turns: _collapsed ? 0.5 : 0,
+              duration: const Duration(milliseconds: 260),
+              curve: NowenMotion.playful,
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: t.glass,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: t.glassBorder),
                 ),
-                const SizedBox(width: 6),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: cs.primary.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    '${_recentComics.length}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: cs.primary,
-                    ),
-                  ),
+                child: Icon(
+                  Icons.keyboard_arrow_up_rounded,
+                  size: 18,
+                  color: t.textSecondary,
                 ),
-                const Spacer(),
-                AnimatedRotation(
-                  turns: _collapsed ? 0.5 : 0,
-                  duration: const Duration(milliseconds: 200),
-                  child: Icon(
-                    Icons.keyboard_arrow_up_rounded,
-                    size: 22,
-                    color: cs.onSurfaceVariant.withOpacity(0.5),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
-
-        // ─── 横向滚动列表 ───
         AnimatedCrossFade(
           firstChild: Padding(
             padding: const EdgeInsets.only(top: 12),
             child: SizedBox(
-              height: 190,
+              height: 204,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 20),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
                 itemCount: _recentComics.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 14),
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
                 itemBuilder: (context, index) {
                   final comic = _recentComics[index];
                   return _ContinueReadingCard(
@@ -165,28 +143,23 @@ class _ContinueReadingState extends ConsumerState<ContinueReading> {
               ),
             ),
           ),
-          secondChild: const SizedBox(height: 8),
+          secondChild: const SizedBox(height: 6),
           crossFadeState:
               _collapsed ? CrossFadeState.showSecond : CrossFadeState.showFirst,
-          duration: const Duration(milliseconds: 250),
-          sizeCurve: Curves.easeInOut,
+          duration: const Duration(milliseconds: 260),
+          sizeCurve: NowenMotion.standard,
         ),
-
-        // 底部分隔
         if (!_collapsed)
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-            child: Divider(
-              height: 1,
-              color: cs.outlineVariant.withOpacity(0.3),
-            ),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Divider(height: 1, color: t.borderLight),
           ),
       ],
     );
   }
 }
 
-/// 继续阅读卡片 — 精致的封面+进度+按压缩放
+/// 继续阅读卡片 — 玻璃质感封面 + 俏皮进度徽章 + Q 弹按压
 class _ContinueReadingCard extends StatelessWidget {
   final Comic comic;
   final String serverUrl;
@@ -202,33 +175,27 @@ class _ContinueReadingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final t = NowenTokens.of(context);
     final progress = comic.pageCount > 0 ? comic.progress : 0;
     final thumbUrl = getImageUrl(serverUrl, comic.id, thumbnail: true);
 
-    return PressableScale(
+    return NowenBouncyTap(
       onTap: onTap,
-      scaleDown: 0.95,
+      scaleDown: 0.94,
       child: SizedBox(
-        width: 120,
+        width: 124,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 封面
             Expanded(
               child: Container(
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(10),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.06),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
+                  borderRadius: BorderRadius.circular(NowenRadius.card),
+                  border: Border.all(color: t.glassBorder),
+                  boxShadow: t.cardShadows,
                 ),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(NowenRadius.card),
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -236,96 +203,131 @@ class _ContinueReadingCard extends StatelessWidget {
                         imageUrl: thumbUrl,
                         fit: BoxFit.cover,
                         placeholder: Container(
-                          color: cs.surfaceContainerHighest,
+                          color: t.bgTertiary,
                           child: Center(
-                            child: Icon(Icons.image_outlined,
-                                size: 22,
-                                color: cs.onSurfaceVariant.withOpacity(0.3)),
+                            child: Icon(
+                              Icons.auto_stories_outlined,
+                              size: 24,
+                              color: t.textMuted,
+                            ),
                           ),
                         ),
                         errorWidget: Container(
-                          color: cs.surfaceContainerHighest,
+                          color: t.bgTertiary,
+                          child: Center(
+                            child: Icon(
+                              Icons.menu_book_rounded,
+                              size: 24,
+                              color: t.textMuted,
+                            ),
+                          ),
                         ),
                       ),
-
-                      // 底部渐变 + 进度
+                      // 右上角俏皮进度百分比胶囊
+                      Positioned(
+                        top: 7,
+                        right: 7,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            gradient: t.energyGradient,
+                            borderRadius:
+                                BorderRadius.circular(NowenRadius.pill),
+                            boxShadow: [
+                              BoxShadow(
+                                color: t.primary.withValues(alpha: 0.35),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Text(
+                            '$progress%',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ),
+                      // 居中磨砂播放徽标
+                      Center(
+                        child: ClipOval(
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+                            child: Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.34),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.35),
+                                  width: 1,
+                                ),
+                              ),
+                              child: const Icon(
+                                Icons.play_arrow_rounded,
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      // 底部渐变 + 能量进度条
                       Positioned(
                         left: 0,
                         right: 0,
                         bottom: 0,
                         child: Container(
-                          padding: const EdgeInsets.fromLTRB(8, 24, 8, 8),
+                          padding: const EdgeInsets.fromLTRB(8, 22, 8, 8),
                           decoration: const BoxDecoration(
                             gradient: LinearGradient(
                               begin: Alignment.bottomCenter,
                               end: Alignment.topCenter,
-                              colors: [Colors.black87, Colors.transparent],
+                              colors: [Color(0xD8000000), Colors.transparent],
                             ),
                           ),
                           child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // 进度文字
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                      child: FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          alignment: Alignment.centerLeft,
-                                          child: Text(
-                                            comic.pageCount > 0
-                                                ? '${comic.displayPage}/${comic.pageCount}'
-                                                : '${comic.displayPage}',
-                                            style: const TextStyle(
-                                              color: Colors.white60,
-                                              fontSize: 9,
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                          ))),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '$progress%',
-                                    style: TextStyle(
-                                      color: cs.primary,
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
+                              Text(
+                                comic.pageCount > 0
+                                    ? '${comic.displayPage}/${comic.pageCount}'
+                                    : '${comic.displayPage}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
                               ),
                               const SizedBox(height: 4),
-                              // 进度条
                               ClipRRect(
-                                borderRadius: BorderRadius.circular(2),
-                                child: LinearProgressIndicator(
-                                  value: progress / 100,
-                                  minHeight: 2.5,
-                                  backgroundColor: Colors.white.withAlpha(30),
-                                  valueColor:
-                                      AlwaysStoppedAnimation(cs.primary),
+                                borderRadius:
+                                    BorderRadius.circular(NowenRadius.pill),
+                                child: Container(
+                                  height: 3.5,
+                                  color: Colors.white.withValues(alpha: 0.22),
+                                  alignment: Alignment.centerLeft,
+                                  child: FractionallySizedBox(
+                                    widthFactor:
+                                        (progress / 100).clamp(0.0, 1.0),
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        gradient: t.energyGradient,
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ],
-                          ),
-                        ),
-                      ),
-
-                      // 播放按钮覆盖层
-                      Positioned.fill(
-                        child: Center(
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: Colors.black.withOpacity(0.35),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.play_arrow_rounded,
-                              color: Colors.white,
-                              size: 22,
-                            ),
                           ),
                         ),
                       ),
@@ -335,26 +337,26 @@ class _ContinueReadingCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-            // 标题
             Text(
               comic.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: cs.onSurface,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: t.textPrimary,
                 height: 1.2,
               ),
             ),
-            const SizedBox(height: 3),
-            // 时间
+            const SizedBox(height: 2),
             Text(
               timeStr,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 10,
-                color: cs.onSurfaceVariant.withOpacity(0.6),
-                fontWeight: FontWeight.w400,
+                fontSize: 10.5,
+                color: t.textMuted,
+                fontWeight: FontWeight.w500,
               ),
             ),
           ],

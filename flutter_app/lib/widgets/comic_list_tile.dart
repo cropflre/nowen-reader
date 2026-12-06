@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../app/nowen_tokens.dart';
 import '../data/api/api_client.dart';
 import '../data/models/comic.dart';
-import 'authenticated_image.dart';
 import 'animations.dart';
+import 'authenticated_image.dart';
+import 'nowen_ui.dart';
 
-/// 漫画列表项组件 — 精致的列表模式卡片
+/// 漫画/小说列表项组件 — NOWEN 灵动玻璃卡片
 class ComicListTile extends StatelessWidget {
   final Comic comic;
   final String serverUrl;
@@ -21,10 +25,11 @@ class ComicListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final t = NowenTokens.of(context);
     final rawCover = comic.coverImageUrl?.trim() ?? '';
-    final cleanServerUrl =
-        serverUrl.endsWith('/') ? serverUrl.substring(0, serverUrl.length - 1) : serverUrl;
+    final cleanServerUrl = serverUrl.endsWith('/')
+        ? serverUrl.substring(0, serverUrl.length - 1)
+        : serverUrl;
     final thumbUrl = rawCover.isNotEmpty
         ? (rawCover.startsWith('http://') || rawCover.startsWith('https://')
             ? rawCover
@@ -32,226 +37,253 @@ class ComicListTile extends StatelessWidget {
         : getImageUrl(serverUrl, comic.id, thumbnail: true);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-      child: Material(
-        color: Theme.of(context).cardTheme.color ?? cs.surface,
-        borderRadius: BorderRadius.circular(14),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(14),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                // 封面缩略图
-                Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.06),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
+      padding: const EdgeInsets.fromLTRB(16, 5, 16, 5),
+      child: NowenGlassCard(
+        radius: NowenRadius.card,
+        padding: const EdgeInsets.all(12),
+        onTap: onTap,
+        child: Row(
+          children: [
+            // 封面缩略图
+            Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(NowenRadius.control),
+                border: Border.all(color: t.borderLight),
+                boxShadow: [
+                  BoxShadow(
+                    color: t.shadow.withValues(alpha: t.isDark ? 0.30 : 0.08),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(NowenRadius.control),
+                child: SizedBox(
+                  width: 60,
+                  height: 84,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      AuthenticatedImage(
+                        imageUrl: thumbUrl,
+                        fit: BoxFit.cover,
+                        placeholder: Container(
+                          color: t.bgTertiary,
+                          child: Icon(Icons.image_outlined,
+                              size: 22, color: t.textMuted),
+                        ),
+                        errorWidget: Container(
+                          color: t.bgTertiary,
+                          child: Icon(Icons.broken_image_outlined,
+                              size: 22, color: t.textMuted),
+                        ),
                       ),
+                      if (comic.progress > 0)
+                        Positioned(
+                          bottom: 0,
+                          left: 0,
+                          right: 0,
+                          child: Container(
+                            height: 3,
+                            color: Colors.black38,
+                            child: FractionallySizedBox(
+                              alignment: Alignment.centerLeft,
+                              widthFactor:
+                                  (comic.progress / 100).clamp(0.0, 1.0),
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  gradient: t.energyGradient,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: SizedBox(
-                      width: 58,
-                      height: 82,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          AuthenticatedImage(
-                            imageUrl: thumbUrl,
-                            fit: BoxFit.cover,
-                            placeholder: Container(
-                              color: cs.surfaceContainerHighest,
-                              child: Icon(Icons.image_outlined,
-                                  size: 22, color: cs.onSurfaceVariant.withOpacity(0.3)),
-                            ),
-                            errorWidget: Container(
-                              color: cs.surfaceContainerHighest,
-                              child: Icon(Icons.broken_image_outlined,
-                                  size: 22, color: cs.onSurfaceVariant.withOpacity(0.3)),
-                            ),
-                          ),
-                          // 阅读进度条
-                          if (comic.progress > 0)
-                            Positioned(
-                              bottom: 0,
-                              left: 0,
-                              right: 0,
-                              child: Container(
-                                height: 2.5,
-                                color: Colors.black26,
-                                child: FractionallySizedBox(
-                                  alignment: Alignment.centerLeft,
-                                  widthFactor: comic.progress / 100,
-                                  child: Container(color: cs.primary),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
                 ),
-                const SizedBox(width: 14),
-                // 信息区域
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
+              ),
+            ),
+            const SizedBox(width: 14),
+            // 信息区域
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
                     children: [
-                      // 标题行
-                      Row(
-                        children: [
-                          if (comic.isSeriesShelfItem)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              margin: const EdgeInsets.only(right: 8),
-                              decoration: BoxDecoration(
-                                color: cs.primaryContainer.withOpacity(0.65),
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                              child: Text(
-                                '作品',
-                                style: TextStyle(
-                                  color: cs.onPrimaryContainer,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            )
-                          else if (comic.isNovel)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              margin: const EdgeInsets.only(right: 8),
-                              decoration: BoxDecoration(
-                                color: cs.tertiaryContainer.withOpacity(0.6),
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                              child: Text(
-                                '小说',
-                                style: TextStyle(
-                                  color: cs.onTertiaryContainer,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          Expanded(
-                            child: Text(
-                              comic.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                                color: cs.onSurface,
-                                letterSpacing: -0.2,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      // 作者
-                      if (comic.author.isNotEmpty) ...[
-                        const SizedBox(height: 3),
-                        Text(
-                          comic.author,
+                      if (comic.isSeriesShelfItem)
+                        _TypeBadge(
+                          label: '作品',
+                          color: t.primary,
+                          isDark: t.isDark,
+                        )
+                      else if (comic.isNovel)
+                        _TypeBadge(
+                          label: '小说',
+                          color: t.accent,
+                          isDark: t.isDark,
+                        ),
+                      Expanded(
+                        child: Text(
+                          comic.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: cs.onSurfaceVariant.withOpacity(0.7),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w400,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: t.textPrimary,
+                            letterSpacing: -0.2,
                           ),
                         ),
-                      ],
-                      const SizedBox(height: 6),
-                      // 元信息行
-                      Row(
-                        children: [
-                          if (comic.progress > 0) ...[
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: cs.primary.withOpacity(0.1),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                '${comic.progress}%',
-                                style: TextStyle(
-                                  color: cs.primary,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                          if (comic.pageCount > 0)
-                            Text(
-                              comic.isSeriesShelfItem
-                                  ? '${comic.seriesItemCount}项'
-                                  : comic.isNovel
-                                      ? '${comic.pageCount}章'
-                                      : '${comic.pageCount}页',
-                              style: TextStyle(
-                                color: cs.onSurfaceVariant.withOpacity(0.5),
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          if (comic.rating != null && comic.rating! > 0) ...[
-                            const SizedBox(width: 8),
-                            Icon(Icons.star_rounded,
-                                size: 13, color: Colors.amber.shade600),
-                            const SizedBox(width: 2),
-                            Text(
-                              comic.rating!.toStringAsFixed(1),
-                              style: TextStyle(
-                                color: cs.onSurfaceVariant.withOpacity(0.6),
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ],
-                        ],
                       ),
                     ],
                   ),
-                ),
-                // 收藏按钮
-                if (onFavoriteToggle != null && !comic.isSeriesShelfItem)
-                  GestureDetector(
-                    onTap: onFavoriteToggle,
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: HeartBounce(
-                        trigger: comic.isFavorite,
-                        child: Icon(
-                          comic.isFavorite
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
-                          color: comic.isFavorite
-                              ? const Color(0xFFFF6B6B)
-                              : cs.onSurfaceVariant.withOpacity(0.3),
-                          size: 20,
+                  if (comic.author.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      comic.author,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: t.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      if (comic.progress > 0) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2.5),
+                          decoration: BoxDecoration(
+                            gradient: t.softEnergyGradient,
+                            borderRadius:
+                                BorderRadius.circular(NowenRadius.pill),
+                            border: Border.all(
+                              color: t.primary.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Text(
+                            '${comic.progress}%',
+                            style: TextStyle(
+                              color: t.primary,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures()
+                              ],
+                            ),
+                          ),
                         ),
+                        const SizedBox(width: 8),
+                      ],
+                      if (comic.pageCount > 0)
+                        Text(
+                          comic.isSeriesShelfItem
+                              ? '${comic.seriesItemCount} 项'
+                              : comic.isNovel
+                                  ? '${comic.pageCount} 章'
+                                  : '${comic.pageCount} 页',
+                          style: TextStyle(
+                            color: t.textMuted,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      if (comic.rating != null && comic.rating! > 0) ...[
+                        const SizedBox(width: 10),
+                        Icon(Icons.star_rounded,
+                            size: 14, color: Colors.amber.shade500),
+                        const SizedBox(width: 2),
+                        Text(
+                          comic.rating!.toStringAsFixed(1),
+                          style: TextStyle(
+                            color: t.textSecondary,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (onFavoriteToggle != null && !comic.isSeriesShelfItem)
+              NowenBouncyTap(
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  onFavoriteToggle?.call();
+                },
+                scaleDown: 0.85,
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: HeartBounce(
+                    trigger: comic.isFavorite,
+                    child: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: comic.isFavorite
+                            ? const Color(0xFFFF6B6B).withValues(alpha: 0.14)
+                            : t.bgTertiary,
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(
+                        comic.isFavorite
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        color: comic.isFavorite
+                            ? const Color(0xFFFF6B6B)
+                            : t.textMuted,
+                        size: 18,
                       ),
                     ),
                   ),
-              ],
-            ),
-          ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TypeBadge extends StatelessWidget {
+  final String label;
+  final Color color;
+  final bool isDark;
+
+  const _TypeBadge({
+    required this.label,
+    required this.color,
+    required this.isDark,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      margin: const EdgeInsets.only(right: 8),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: isDark ? 0.22 : 0.12),
+        borderRadius: BorderRadius.circular(NowenRadius.badge),
+        border: Border.all(
+          color: color.withValues(alpha: isDark ? 0.36 : 0.24),
+        ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: isDark ? Color.lerp(color, Colors.white, 0.25) : color,
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
         ),
       ),
     );

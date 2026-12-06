@@ -3,12 +3,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../app/nowen_tokens.dart';
 import '../../data/api/api_client.dart';
 import '../../data/api/comic_api.dart';
 import '../../widgets/authenticated_image.dart';
 import '../../widgets/continue_reading.dart';
 import '../../widgets/comic_list_tile.dart';
 import '../../widgets/delete_confirm_dialog.dart';
+import '../../widgets/nowen_ui.dart';
+import '../shell/app_shell.dart';
 import '../../data/models/comic.dart';
 import '../../data/providers/auth_provider.dart';
 import '../../data/providers/comic_provider.dart';
@@ -248,313 +251,364 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           )
         : null;
 
+    final t = NowenTokens.of(context);
+    final timeInfo = nowenTimeGreeting();
+    final filterActive =
+        state.params.type != null || (state.params.favoritesOnly == true);
+
     return Scaffold(
-      body: RefreshIndicator(
-        onRefresh: () async {
-          final brandingRefresh =
-              ref.read(serverBrandingProvider.notifier).refresh(force: true);
-          ref.read(readingProgressRevisionProvider.notifier).state++;
-          ref.invalidate(accessibleLibrariesProvider);
-          ref.invalidate(libraryDirectoriesProvider);
-          await ref.read(comicListProvider.notifier).loadComics();
-          await brandingRefresh;
-        },
-        color: cs.primary,
-        child: CustomScrollView(
-          key: const PageStorageKey('home-shelf'),
-          controller: _scrollController,
-          slivers: [
-            // ─── 优雅的顶部区域 ───
-            SliverAppBar(
-              floating: true,
-              snap: true,
-              toolbarHeight:
-                  56 + (MediaQuery.textScalerOf(context).scale(16) - 16) * 2,
-              title: _batchMode
-                  ? Text('已选 ${_selectedIds.length} 项',
-                      style: const TextStyle(fontSize: 16))
-                  : Row(
-                      children: [
-                        ServerLogo(branding: branding, size: 30),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(branding.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 16)),
-                              Text(activeLibrary?.name ?? '书库',
+      backgroundColor: Colors.transparent,
+      body: NowenBackdrop(
+        child: RefreshIndicator(
+          onRefresh: () async {
+            final brandingRefresh =
+                ref.read(serverBrandingProvider.notifier).refresh(force: true);
+            ref.read(readingProgressRevisionProvider.notifier).state++;
+            ref.invalidate(accessibleLibrariesProvider);
+            ref.invalidate(libraryDirectoriesProvider);
+            await ref.read(comicListProvider.notifier).loadComics();
+            await brandingRefresh;
+          },
+          color: t.primary,
+          backgroundColor: t.bgSecondary,
+          child: CustomScrollView(
+            key: const PageStorageKey('home-shelf'),
+            controller: _scrollController,
+            slivers: [
+              // ─── NOWEN 灵动玻璃顶栏 ───
+              SliverAppBar(
+                floating: true,
+                snap: true,
+                backgroundColor: Colors.transparent,
+                toolbarHeight:
+                    64 + (MediaQuery.textScalerOf(context).scale(16) - 16) * 3,
+                titleSpacing: 14,
+                title: _batchMode
+                    ? Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              gradient: t.energyGradient,
+                              borderRadius:
+                                  BorderRadius.circular(NowenRadius.pill),
+                            ),
+                            child: Text(
+                              '已选 ${_selectedIds.length} 项',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(2),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: t.primary.withValues(alpha: 0.28),
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: t.glow.withValues(alpha: 0.22),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: ServerLogo(branding: branding, size: 30),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  branding.name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                      fontSize: 11,
-                                      color: cs.onSurfaceVariant)),
-                            ],
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    color: t.textPrimary,
+                                    letterSpacing: -0.3,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Row(
+                                  children: [
+                                    Icon(
+                                      activeLibrary != null
+                                          ? Icons.folder_special_rounded
+                                          : timeInfo.icon,
+                                      size: 11,
+                                      color: t.primary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Expanded(
+                                      child: Text(
+                                        activeLibrary?.name ??
+                                            timeInfo.greeting,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w500,
+                                          color: t.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                actions: _batchMode && isAdmin
+                    ? [
+                        _ActionIcon(
+                          icon: Icons.done_all_rounded,
+                          tooltip: '全选本页',
+                          onTap: () => _selectAll(state.comics),
+                        ),
+                        _ActionIcon(
+                          icon: Icons.flip_rounded,
+                          tooltip: '反选',
+                          onTap: () => _invertSelection(state.comics),
+                        ),
+                        IconButton(
+                          tooltip: '删除选中',
+                          icon: Icon(Icons.delete_outline_rounded,
+                              color: _selectedIds.isNotEmpty ? cs.error : null),
+                          onPressed: _selectedIds.isEmpty
+                              ? null
+                              : () => _confirmBatchDelete(state.comics),
+                        ),
+                        _ActionIcon(
+                          icon: Icons.close_rounded,
+                          tooltip: '退出多选',
+                          onTap: _exitBatchMode,
+                        ),
+                        const SizedBox(width: 10),
+                      ]
+                    : [
+                        if (isAdmin)
+                          _ActionIcon(
+                            icon: Icons.checklist_rounded,
+                            tooltip: '批量删除管理',
+                            onTap: () => setState(() => _batchMode = true),
+                          ),
+                        _ActionIcon(
+                          icon: Icons.collections_bookmark_outlined,
+                          tooltip: '合集',
+                          onTap: () => context.push('/collections'),
+                        ),
+                        _ActionIcon(
+                          icon: viewMode == ViewMode.grid
+                              ? Icons.view_agenda_outlined
+                              : Icons.grid_view_rounded,
+                          tooltip: viewMode == ViewMode.grid ? '列表视图' : '网格视图',
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            ref.read(viewModeProvider.notifier).state =
+                                viewMode == ViewMode.grid
+                                    ? ViewMode.list
+                                    : ViewMode.grid;
+                          },
+                        ),
+                        PopupMenuButton<String>(
+                          tooltip: '排序',
+                          position: PopupMenuPosition.under,
+                          onSelected: (sort) {
+                            final current = state.params;
+                            String order = 'desc';
+                            if (sort == 'title') order = 'asc';
+                            ref.read(comicListProvider.notifier).updateParams(
+                                  current.copyWith(
+                                      sort: sort, order: order, page: 1),
+                                );
+                          },
+                          itemBuilder: (_) => [
+                            _buildSortItem('addedAt', '最近添加',
+                                Icons.schedule_rounded, state.params.sort),
+                            _buildSortItem('title', '标题',
+                                Icons.sort_by_alpha_rounded, state.params.sort),
+                            _buildSortItem('lastReadAt', '最近阅读',
+                                Icons.auto_stories_outlined, state.params.sort),
+                            _buildSortItem('rating', '评分',
+                                Icons.star_outline_rounded, state.params.sort),
+                            if (!_seriesView)
+                              _buildSortItem(
+                                  'pageCount',
+                                  '页数',
+                                  Icons.description_outlined,
+                                  state.params.sort),
+                          ],
+                          child: Container(
+                            width: 34,
+                            height: 34,
+                            margin: const EdgeInsets.symmetric(horizontal: 2),
+                            decoration: BoxDecoration(
+                              color: t.glass,
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(color: t.glassBorder),
+                            ),
+                            child: Icon(Icons.swap_vert_rounded,
+                                size: 18, color: t.textPrimary),
                           ),
                         ),
-                      ],
-                    ),
-              actions: _batchMode && isAdmin
-                  ? [
-                      _ActionIcon(
-                        icon: Icons.done_all_rounded,
-                        tooltip: '全选本页',
-                        onTap: () => _selectAll(state.comics),
-                      ),
-                      _ActionIcon(
-                        icon: Icons.flip_rounded,
-                        tooltip: '反选',
-                        onTap: () => _invertSelection(state.comics),
-                      ),
-                      IconButton(
-                        tooltip: '删除选中',
-                        icon: Icon(Icons.delete_outline_rounded,
-                            color: _selectedIds.isNotEmpty ? cs.error : null),
-                        onPressed: _selectedIds.isEmpty
-                            ? null
-                            : () => _confirmBatchDelete(state.comics),
-                      ),
-                      _ActionIcon(
-                        icon: Icons.close_rounded,
-                        tooltip: '退出多选',
-                        onTap: _exitBatchMode,
-                      ),
-                      const SizedBox(width: 4),
-                    ]
-                  : [
-                if (isAdmin)
-                  _ActionIcon(
-                    icon: Icons.checklist_rounded,
-                    tooltip: '批量删除管理',
-                    onTap: () => setState(() => _batchMode = true),
-                  ),
-                // 合集入口
-                _ActionIcon(
-                  icon: Icons.collections_bookmark_outlined,
-                  tooltip: '合集',
-                  onTap: () => context.push('/collections'),
-                ),
-                // 视图模式切换
-                _ActionIcon(
-                  icon: viewMode == ViewMode.grid
-                      ? Icons.view_agenda_outlined
-                      : Icons.grid_view_rounded,
-                  tooltip: viewMode == ViewMode.grid ? '列表视图' : '网格视图',
-                  onTap: () {
-                    HapticFeedback.lightImpact();
-                    ref.read(viewModeProvider.notifier).state =
-                        viewMode == ViewMode.grid
-                            ? ViewMode.list
-                            : ViewMode.grid;
-                  },
-                ),
-                // 排序
-                PopupMenuButton<String>(
-                  icon: const Icon(Icons.swap_vert_rounded),
-                  tooltip: '排序',
-                  position: PopupMenuPosition.under,
-                  onSelected: (sort) {
-                    final current = state.params;
-                    String order = 'desc';
-                    if (sort == 'title') order = 'asc';
-                    ref.read(comicListProvider.notifier).updateParams(
-                          current.copyWith(sort: sort, order: order, page: 1),
-                        );
-                  },
-                  itemBuilder: (_) => [
-                    _buildSortItem('addedAt', '最近添加', Icons.schedule_rounded,
-                        state.params.sort),
-                    _buildSortItem('title', '标题', Icons.sort_by_alpha_rounded,
-                        state.params.sort),
-                    _buildSortItem('lastReadAt', '最近阅读',
-                        Icons.auto_stories_outlined, state.params.sort),
-                    _buildSortItem('rating', '评分', Icons.star_outline_rounded,
-                        state.params.sort),
-                    if (!_seriesView)
-                      _buildSortItem('pageCount', '页数',
-                          Icons.description_outlined, state.params.sort),
-                  ],
-                ),
-                // 筛选
-                PopupMenuButton<String>(
-                  icon: Icon(
-                    Icons.tune_rounded,
-                    color: (state.params.type != null ||
-                            (state.params.favoritesOnly == true))
-                        ? cs.primary
-                        : null,
-                  ),
-                  tooltip: '筛选',
-                  position: PopupMenuPosition.under,
-                  onSelected: (filter) {
-                    final current = state.params;
-                    if (filter == 'all') {
-                      ref.read(comicListProvider.notifier).updateParams(
-                            current.copyWith(
-                              clearType: true,
-                              favoritesOnly: false,
-                              page: 1,
+                        PopupMenuButton<String>(
+                          tooltip: '筛选',
+                          position: PopupMenuPosition.under,
+                          onSelected: (filter) {
+                            final current = state.params;
+                            if (filter == 'all') {
+                              ref.read(comicListProvider.notifier).updateParams(
+                                    current.copyWith(
+                                      clearType: true,
+                                      favoritesOnly: false,
+                                      page: 1,
+                                    ),
+                                  );
+                            } else if (filter == 'favorites') {
+                              ref.read(comicListProvider.notifier).updateParams(
+                                    current.copyWith(
+                                        favoritesOnly: true, page: 1),
+                                  );
+                            } else {
+                              ref.read(comicListProvider.notifier).updateParams(
+                                    current.copyWith(
+                                        type: filter,
+                                        favoritesOnly: false,
+                                        page: 1),
+                                  );
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            _buildFilterItem(
+                                'all', '全部', Icons.apps_rounded, state.params),
+                            _buildFilterItem('comic', '漫画',
+                                Icons.photo_library_outlined, state.params),
+                            _buildFilterItem('novel', '小说',
+                                Icons.menu_book_outlined, state.params),
+                            _buildFilterItem('favorites', '收藏',
+                                Icons.favorite_rounded, state.params),
+                          ],
+                          child: Container(
+                            width: 34,
+                            height: 34,
+                            margin: const EdgeInsets.symmetric(horizontal: 2),
+                            decoration: BoxDecoration(
+                              color: filterActive
+                                  ? t.primary
+                                      .withValues(alpha: t.isDark ? 0.25 : 0.14)
+                                  : t.glass,
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(
+                                color: filterActive
+                                    ? t.primary.withValues(alpha: 0.45)
+                                    : t.glassBorder,
+                              ),
                             ),
-                          );
-                    } else if (filter == 'favorites') {
-                      ref.read(comicListProvider.notifier).updateParams(
-                            current.copyWith(favoritesOnly: true, page: 1),
-                          );
-                    } else {
-                      ref.read(comicListProvider.notifier).updateParams(
-                            current.copyWith(
-                                type: filter, favoritesOnly: false, page: 1),
-                          );
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    _buildFilterItem(
-                        'all', '全部', Icons.apps_rounded, state.params),
-                    _buildFilterItem('comic', '漫画',
-                        Icons.photo_library_outlined, state.params),
-                    _buildFilterItem(
-                        'novel', '小说', Icons.menu_book_outlined, state.params),
-                    _buildFilterItem('favorites', '收藏', Icons.favorite_rounded,
-                        state.params),
-                  ],
-                ),
-                const SizedBox(width: 4),
-              ],
-            ),
-
-            // ─── 继续阅读 ───
-            const SliverToBoxAdapter(
-              child: ContinueReading(),
-            ),
-
-            // ─── 书架模式：作品 / 文件 ───
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: _buildShelfModeToggle(cs),
+                            child: Icon(
+                              Icons.tune_rounded,
+                              size: 18,
+                              color: filterActive ? t.primary : t.textPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
               ),
-            ),
 
-            // ─── 多书库切换栏 ───
-            if (libraries.length > 1)
+              // ─── 继续阅读 ───
+              const SliverToBoxAdapter(
+                child: ContinueReading(),
+              ),
+
+              // ─── 书架模式：作品 / 文件（弹性滑动胶囊） ───
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                  child: _buildLibrarySelector(
-                      cs, libraries, selectedLibId, state.params),
+                  child: _buildShelfModeToggle(cs),
                 ),
               ),
 
-            // ─── 物理目录分类导航（独立于人工 Category） ───
-            if (supportsDirNav && dirAsync != null)
-              SliverToBoxAdapter(
-                child: _buildDirectoryNavigation(
-                  cs: cs,
-                  serverUrl: authState.serverUrl,
-                  library: activeLibrary,
-                  currentDir: currentDir,
-                  params: state.params,
-                  dirAsync: dirAsync,
-                  directoryContext: directoryContext,
-                  directoryPage: directoryPage,
+              // ─── 多书库切换栏 ───
+              if (libraries.length > 1)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                    child: _buildLibrarySelector(
+                        cs, libraries, selectedLibId, state.params),
+                  ),
                 ),
-              ),
 
-            // ─── 内容区域 ───
-            if (!_shelfModeReady || (state.comics.isEmpty && state.isLoading))
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(
-                  child: _LoadingIndicator(),
+              // ─── 物理目录分类导航（独立于人工 Category） ───
+              if (supportsDirNav && dirAsync != null)
+                SliverToBoxAdapter(
+                  child: _buildDirectoryNavigation(
+                    cs: cs,
+                    serverUrl: authState.serverUrl,
+                    library: activeLibrary,
+                    currentDir: currentDir,
+                    params: state.params,
+                    dirAsync: dirAsync,
+                    directoryContext: directoryContext,
+                    directoryPage: directoryPage,
+                  ),
                 ),
-              )
-            else if (state.comics.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: _EmptyState(),
-              )
-            else
-              _buildContent(context, state, authState, viewMode),
-          ],
-        ),
-      ),
-    );
-  }
 
-  /// 书架展示模式。系列模式与 Web 一致，由服务端 seriesView=true 统一折叠目录作品。
-  Widget _buildShelfModeToggle(ColorScheme cs) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: cs.outlineVariant.withOpacity(0.25)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _buildShelfModeButton(
-              cs: cs,
-              selected: _seriesView,
-              icon: Icons.auto_stories_outlined,
-              label: '作品',
-              onTap: () => _setSeriesView(true),
-            ),
-          ),
-          Expanded(
-            child: _buildShelfModeButton(
-              cs: cs,
-              selected: !_seriesView,
-              icon: Icons.view_module_outlined,
-              label: '文件',
-              onTap: () => _setSeriesView(false),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+              // ─── 内容区域 ───
+              if (!_shelfModeReady || (state.comics.isEmpty && state.isLoading))
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: _LoadingIndicator(),
+                  ),
+                )
+              else if (state.comics.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: _EmptyState(),
+                )
+              else
+                _buildContent(context, state, authState, viewMode),
 
-  Widget _buildShelfModeButton({
-    required ColorScheme cs,
-    required bool selected,
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color:
-          selected ? cs.primaryContainer.withOpacity(0.55) : Colors.transparent,
-      borderRadius: BorderRadius.circular(9),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(9),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 9),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 17,
-                color: selected ? cs.primary : cs.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? cs.primary : cs.onSurfaceVariant,
-                ),
+              // 为悬浮底部 Dock 预留空间
+              const SliverToBoxAdapter(
+                child: SizedBox(height: AppShell.dockClearance),
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  /// 书架展示模式：采用 NOWEN 弹性滑动胶囊切换「作品 / 文件」
+  Widget _buildShelfModeToggle(ColorScheme cs) {
+    return NowenSegmentedCapsule(
+      items: const [
+        NowenSegmentItem(
+          icon: Icons.auto_stories_rounded,
+          label: '作品',
+        ),
+        NowenSegmentItem(
+          icon: Icons.view_module_rounded,
+          label: '文件',
+        ),
+      ],
+      selectedIndex: _seriesView ? 0 : 1,
+      onChanged: (index) => _setSeriesView(index == 0),
     );
   }
 
@@ -1073,23 +1127,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final isAdmin = authState.user?.isAdmin == true;
     final cs = Theme.of(context).colorScheme;
     final width = MediaQuery.of(context).size.width;
-    // 更多列数，更小卡片
+    // 移动端 3 列舒适比例，平板自适应 4~6 列
     final crossAxisCount = width > 900
-        ? 8
-        : width > 600
-            ? 5
-            : width > 400
-                ? 4
-                : 3;
+        ? 6
+        : width > 640
+            ? 4
+            : 3;
 
     return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       sliver: SliverGrid(
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: crossAxisCount,
-          childAspectRatio: 0.75, // 更紧凑的宽高比
-          crossAxisSpacing: 8,
-          mainAxisSpacing: 10,
+          childAspectRatio: 0.66,
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 16,
         ),
         delegate: SliverChildBuilderDelegate(
           (context, index) {
@@ -1146,8 +1198,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             child: Icon(
                               Icons.check_rounded,
                               size: 14,
-                              color:
-                                  isSelected ? Colors.white : Colors.transparent,
+                              color: isSelected
+                                  ? Colors.white
+                                  : Colors.transparent,
                             ),
                           ),
                         ),
@@ -1225,7 +1278,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
-/// 顶部操作图标按钮
+/// 顶部操作图标按钮 — NOWEN 玻璃胶囊风格
 class _ActionIcon extends StatelessWidget {
   final IconData icon;
   final String tooltip;
@@ -1239,13 +1292,10 @@ class _ActionIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      icon: Icon(icon),
+    return NowenIconPillButton(
+      icon: icon,
       tooltip: tooltip,
-      onPressed: onTap,
-      style: IconButton.styleFrom(
-        padding: const EdgeInsets.all(8),
-      ),
+      onTap: onTap,
     );
   }
 }
@@ -1256,60 +1306,70 @@ class _LoadingIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 28,
-      height: 28,
+    final t = NowenTokens.of(context);
+    return Container(
+      width: 44,
+      height: 44,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: t.glass,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: t.glassBorder),
+      ),
       child: CircularProgressIndicator(
         strokeWidth: 2.5,
-        color: Theme.of(context).colorScheme.primary.withOpacity(0.6),
+        color: t.primary,
       ),
     );
   }
 }
 
-/// 空状态
+/// 空状态 — 灵动漂浮图标 + NOWEN 玻璃卡
 class _EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final t = NowenTokens.of(context);
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 80,
-            height: 80,
-            decoration: BoxDecoration(
-              color: cs.primaryContainer.withOpacity(0.3),
-              borderRadius: BorderRadius.circular(24),
-            ),
-            child: Icon(
-              Icons.library_books_outlined,
-              size: 36,
-              color: cs.primary.withOpacity(0.6),
-            ),
-          ),
-          const SizedBox(height: 20),
-          Text(
-            '书库空空如也',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  color: cs.onSurfaceVariant,
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: NowenGlassCard(
+          radius: NowenRadius.shell,
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const NowenFloatingIcon(
+                icon: Icons.auto_stories_rounded,
+                boxSize: 78,
+                iconSize: 36,
+              ),
+              const SizedBox(height: 20),
+              Text(
+                '书库空空如也',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: t.textPrimary,
                 ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '添加一些漫画或小说开始阅读吧',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: cs.onSurfaceVariant.withOpacity(0.6),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '添加一些漫画或小说，开始今天的阅读冒险吧 ✨',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: t.textSecondary,
                 ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 }
 
-/// 漫画卡片组件 — mini 紧凑风格
+/// 漫画/小说网格卡片 — NOWEN 灵动圆润封面 + Q 弹反馈
 class _ComicCard extends StatelessWidget {
   final Comic comic;
   final String serverUrl;
@@ -1325,7 +1385,7 @@ class _ComicCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final t = NowenTokens.of(context);
     final rawCover = comic.coverImageUrl?.trim() ?? '';
     final cleanServerUrl = serverUrl.endsWith('/')
         ? serverUrl.substring(0, serverUrl.length - 1)
@@ -1336,9 +1396,9 @@ class _ComicCard extends StatelessWidget {
             : '$cleanServerUrl${rawCover.startsWith('/') ? rawCover : '/$rawCover'}')
         : getImageUrl(serverUrl, comic.id, thumbnail: true);
 
-    return PressableScale(
+    return NowenBouncyTap(
       onTap: onTap,
-      scaleDown: 0.95,
+      scaleDown: 0.94,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1346,90 +1406,77 @@ class _ComicCard extends StatelessWidget {
           Expanded(
             child: Container(
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.06),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
+                borderRadius: BorderRadius.circular(NowenRadius.card),
+                border: Border.all(color: t.glassBorder),
+                boxShadow: t.cardShadows,
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(NowenRadius.card),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    // 封面图片
                     AuthenticatedImage(
                       imageUrl: thumbUrl,
                       fit: BoxFit.cover,
                       placeholder: Container(
-                        color: cs.surfaceContainerHighest,
+                        color: t.bgTertiary,
                         child: Center(
-                          child: Icon(Icons.image_outlined,
-                              size: 24,
-                              color: cs.onSurfaceVariant.withOpacity(0.3)),
+                          child: Icon(Icons.auto_stories_outlined,
+                              size: 26, color: t.textMuted),
                         ),
                       ),
                       errorWidget: Container(
-                        color: cs.surfaceContainerHighest,
+                        color: t.bgTertiary,
                         child: Center(
-                          child: Icon(Icons.broken_image_outlined,
-                              size: 24,
-                              color: cs.onSurfaceVariant.withOpacity(0.3)),
+                          child: Icon(Icons.menu_book_rounded,
+                              size: 26, color: t.textMuted),
                         ),
                       ),
                     ),
 
-                    // 底部渐变
+                    // 底部轻渐变
                     Positioned(
                       bottom: 0,
                       left: 0,
                       right: 0,
-                      height: 40,
+                      height: 44,
                       child: Container(
                         decoration: const BoxDecoration(
                           gradient: LinearGradient(
                             begin: Alignment.bottomCenter,
                             end: Alignment.topCenter,
-                            colors: [Colors.black54, Colors.transparent],
+                            colors: [Color(0x99000000), Colors.transparent],
                           ),
                         ),
                       ),
                     ),
 
-                    // 阅读进度条
+                    // 阅读能量进度条
                     if (comic.progress > 0)
                       Positioned(
                         bottom: 0,
                         left: 0,
                         right: 0,
                         child: Container(
-                          height: 2,
-                          decoration: BoxDecoration(
-                            color: Colors.black26,
-                          ),
+                          height: 3.5,
+                          color: Colors.black38,
                           child: FractionallySizedBox(
                             alignment: Alignment.centerLeft,
-                            widthFactor: comic.progress / 100,
+                            widthFactor: (comic.progress / 100).clamp(0.0, 1.0),
                             child: Container(
                               decoration: BoxDecoration(
-                                color: cs.primary,
-                                borderRadius: const BorderRadius.only(
-                                  bottomLeft: Radius.circular(10),
-                                ),
+                                gradient: t.energyGradient,
                               ),
                             ),
                           ),
                         ),
                       ),
 
-                    // 收藏图标（系列虚拟项不可直接走单册收藏接口）
+                    // 收藏按钮（Q 弹心跳）
                     if (onFavoriteToggle != null && !comic.isSeriesShelfItem)
                       Positioned(
-                        top: 4,
-                        right: 4,
+                        top: 6,
+                        right: 6,
                         child: GestureDetector(
                           onTap: () {
                             HapticFeedback.lightImpact();
@@ -1438,65 +1485,82 @@ class _ComicCard extends StatelessWidget {
                           child: HeartBounce(
                             trigger: comic.isFavorite,
                             child: Container(
-                              width: 22,
-                              height: 22,
+                              width: 26,
+                              height: 26,
                               decoration: BoxDecoration(
-                                color: Colors.black.withOpacity(0.3),
-                                borderRadius: BorderRadius.circular(6),
+                                color: comic.isFavorite
+                                    ? const Color(0xFFFF6B6B)
+                                        .withValues(alpha: 0.90)
+                                    : Colors.black.withValues(alpha: 0.36),
+                                borderRadius: BorderRadius.circular(9),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.25),
+                                  width: 0.8,
+                                ),
                               ),
                               child: Icon(
                                 comic.isFavorite
                                     ? Icons.favorite_rounded
                                     : Icons.favorite_border_rounded,
-                                color: comic.isFavorite
-                                    ? const Color(0xFFFF6B6B)
-                                    : Colors.white70,
-                                size: 12,
+                                color: Colors.white,
+                                size: 13,
                               ),
                             ),
                           ),
                         ),
                       ),
 
-                    // 作品 / 类型标识
+                    // 作品 / 类型俏皮胶囊角标
                     if (comic.isSeriesShelfItem)
                       Positioned(
-                        top: 4,
-                        left: 4,
+                        top: 6,
+                        left: 6,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 5, vertical: 2),
+                              horizontal: 7, vertical: 3),
                           decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.55),
-                            borderRadius: BorderRadius.circular(4),
+                            color: Colors.black.withValues(alpha: 0.56),
+                            borderRadius:
+                                BorderRadius.circular(NowenRadius.pill),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.22),
+                              width: 0.8,
+                            ),
                           ),
                           child: Text(
                             '${comic.seriesItemCount} 项',
                             style: const TextStyle(
                               color: Colors.white,
-                              fontSize: 9,
-                              fontWeight: FontWeight.w600,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
                       )
                     else if (comic.isNovel)
                       Positioned(
-                        top: 4,
-                        left: 4,
+                        top: 6,
+                        left: 6,
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 5, vertical: 2),
+                              horizontal: 7, vertical: 3),
                           decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.5),
-                            borderRadius: BorderRadius.circular(4),
+                            gradient: t.energyGradient,
+                            borderRadius:
+                                BorderRadius.circular(NowenRadius.pill),
+                            boxShadow: [
+                              BoxShadow(
+                                color: t.primary.withValues(alpha: 0.35),
+                                blurRadius: 6,
+                              ),
+                            ],
                           ),
                           child: const Text(
                             '小说',
                             style: TextStyle(
                               color: Colors.white,
-                              fontSize: 9,
-                              fontWeight: FontWeight.w600,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
@@ -1509,16 +1573,16 @@ class _ComicCard extends StatelessWidget {
 
           // 标题
           Padding(
-            padding: const EdgeInsets.fromLTRB(2, 4, 2, 0),
+            padding: const EdgeInsets.fromLTRB(3, 7, 3, 0),
             child: Text(
               comic.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontWeight: FontWeight.w500,
-                fontSize: 11,
-                height: 1.2,
-                color: cs.onSurface,
+                fontWeight: FontWeight.w600,
+                fontSize: 12,
+                height: 1.25,
+                color: t.textPrimary,
               ),
             ),
           ),

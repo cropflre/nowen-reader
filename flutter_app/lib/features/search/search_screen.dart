@@ -2,16 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
+import '../../app/nowen_tokens.dart';
 import '../../data/api/api_client.dart';
-import '../../widgets/authenticated_image.dart';
-import '../../widgets/comic_list_tile.dart';
+import '../../data/api/comic_api.dart';
 import '../../data/models/comic.dart';
 import '../../data/providers/auth_provider.dart';
 import '../../data/providers/comic_provider.dart';
-import '../../data/api/comic_api.dart';
 import '../../widgets/animations.dart';
+import '../../widgets/authenticated_image.dart';
+import '../../widgets/comic_list_tile.dart';
+import '../../widgets/nowen_ui.dart';
+import '../shell/app_shell.dart';
 
-/// 搜索页面 — 极简优雅风格
+/// 搜索发现页 — NOWEN 邀请式搜索胶囊 + 稳定哈希彩色标签云
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
 
@@ -61,7 +65,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   Future<void> _search() async {
     final query = _searchCtrl.text.trim();
-    if (query.isEmpty && _selectedTag == null && _selectedCategory == null) return;
+    if (query.isEmpty && _selectedTag == null && _selectedCategory == null) {
+      return;
+    }
 
     _focusNode.unfocus();
     setState(() {
@@ -79,231 +85,355 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ?.map((e) => Comic.fromJson(e))
               .toList() ??
           [];
-      setState(() {
-        _results = list;
-        _searching = false;
-      });
+      if (mounted) {
+        setState(() {
+          _results = list;
+          _searching = false;
+        });
+      }
     } catch (_) {
-      setState(() => _searching = false);
+      if (mounted) setState(() => _searching = false);
     }
+  }
+
+  void _clearAllFilters() {
+    HapticFeedback.lightImpact();
+    _searchCtrl.clear();
+    setState(() {
+      _selectedTag = null;
+      _selectedCategory = null;
+      _results = [];
+      _hasSearched = false;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final t = NowenTokens.of(context);
     final serverUrl = ref.watch(authProvider).serverUrl;
-    final cs = Theme.of(context).colorScheme;
     final viewMode = ref.watch(viewModeProvider);
+    final hasAnyFilter = _searchCtrl.text.trim().isNotEmpty ||
+        _selectedTag != null ||
+        _selectedCategory != null;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('搜索'),
-        actions: [
-          IconButton(
-            icon: Icon(
-              viewMode == ViewMode.grid
-                  ? Icons.view_agenda_outlined
-                  : Icons.grid_view_rounded,
-            ),
-            tooltip: viewMode == ViewMode.grid ? '列表视图' : '网格视图',
-            onPressed: () {
-              ref.read(viewModeProvider.notifier).state =
-                  viewMode == ViewMode.grid ? ViewMode.list : ViewMode.grid;
-            },
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          // ─── 搜索栏 ───
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-            child: TextField(
-              controller: _searchCtrl,
-              focusNode: _focusNode,
-              decoration: InputDecoration(
-                hintText: '搜索漫画、小说...',
-                prefixIcon: Icon(Icons.search_rounded,
-                    color: cs.onSurfaceVariant.withOpacity(0.5)),
-                suffixIcon: _searchCtrl.text.isNotEmpty
-                    ? IconButton(
-                        icon: Icon(Icons.close_rounded,
-                            size: 20, color: cs.onSurfaceVariant.withOpacity(0.5)),
-                        onPressed: () {
-                          _searchCtrl.clear();
-                          setState(() {});
-                        },
-                      )
-                    : null,
-              ),
-              onSubmitted: (_) => _search(),
-              onChanged: (_) => setState(() {}),
-            ),
-          ),
-
-          // ─── 标签筛选 ───
-          if (_tags.isNotEmpty)
-            SizedBox(
-              height: 38,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                itemCount: _tags.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, i) {
-                  final tag = _tags[i];
-                  final selected = _selectedTag == tag.name;
-                  return FilterChip(
-                    label: Text(tag.name, style: const TextStyle(fontSize: 12)),
-                    selected: selected,
-                    onSelected: (v) {
-                      HapticFeedback.selectionClick();
-                      setState(() => _selectedTag = v ? tag.name : null);
-                      _search();
-                    },
-                    visualDensity: VisualDensity.compact,
-                    showCheckmark: false,
-                    selectedColor: cs.primary.withOpacity(0.12),
-                    labelStyle: TextStyle(
-                      color: selected ? cs.primary : cs.onSurfaceVariant,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                    ),
-                  );
-                },
-              ),
-            ),
-
-          // ─── 分类筛选 ───
-          if (_categories.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: SizedBox(
-                height: 38,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  itemCount: _categories.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) {
-                    final cat = _categories[i];
-                    final selected = _selectedCategory == cat.slug;
-                    return FilterChip(
-                      label: Text(cat.name, style: const TextStyle(fontSize: 12)),
-                      selected: selected,
-                      onSelected: (v) {
-                        HapticFeedback.selectionClick();
-                        setState(() => _selectedCategory = v ? cat.slug : null);
-                        _search();
-                      },
-                      visualDensity: VisualDensity.compact,
-                      showCheckmark: false,
-                      selectedColor: cs.secondary.withOpacity(0.12),
-                      labelStyle: TextStyle(
-                        color: selected ? cs.secondary : cs.onSurfaceVariant,
-                        fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-
-          const SizedBox(height: 12),
-
-          // ─── 搜索按钮 ───
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: SizedBox(
-              height: 46,
-              child: FilledButton(
-                onPressed: _searching ? null : _search,
-                style: FilledButton.styleFrom(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: _searching
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2.5, color: Colors.white))
-                    : const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+      backgroundColor: Colors.transparent,
+      body: NowenBackdrop(
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // ─── 顶部标题与视图切换 ───
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 10, 14, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(Icons.search_rounded, size: 20),
-                          SizedBox(width: 8),
-                          Text('搜索', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                          Text(
+                            '发现与搜索',
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              color: t.textPrimary,
+                              letterSpacing: -0.4,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '按书名、作者或彩色标签探索书库',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: t.textSecondary,
+                            ),
+                          ),
                         ],
                       ),
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 12),
-
-          // ─── 搜索结果 ───
-          Expanded(
-            child: _results.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _hasSearched
-                              ? Icons.search_off_rounded
-                              : Icons.search_rounded,
-                          size: 48,
-                          color: cs.onSurfaceVariant.withOpacity(0.2),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          _hasSearched ? '没有找到相关内容' : '输入关键词或选择标签搜索',
-                          style: TextStyle(
-                            color: cs.onSurfaceVariant.withOpacity(0.5),
-                            fontSize: 14,
-                          ),
-                        ),
-                      ],
                     ),
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    if (hasAnyFilter)
+                      NowenIconPillButton(
+                        icon: Icons.restart_alt_rounded,
+                        tooltip: '重置条件',
+                        onTap: _clearAllFilters,
+                      ),
+                    NowenIconPillButton(
+                      icon: viewMode == ViewMode.grid
+                          ? Icons.view_agenda_outlined
+                          : Icons.grid_view_rounded,
+                      tooltip: viewMode == ViewMode.grid ? '列表视图' : '网格视图',
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        ref.read(viewModeProvider.notifier).state =
+                            viewMode == ViewMode.grid
+                                ? ViewMode.list
+                                : ViewMode.grid;
+                      },
+                    ),
+                  ],
+                ),
+              ),
+
+              // ─── NOWEN 邀请式玻璃搜索胶囊 ───
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: t.glass,
+                    borderRadius: BorderRadius.circular(NowenRadius.card),
+                    border: Border.all(
+                      color: _focusNode.hasFocus
+                          ? t.primary.withValues(alpha: 0.65)
+                          : t.glassBorder,
+                      width: _focusNode.hasFocus ? 1.5 : 1,
+                    ),
+                    boxShadow: _focusNode.hasFocus
+                        ? [
+                            BoxShadow(
+                              color: t.glow.withValues(alpha: 0.28),
+                              blurRadius: 18,
+                              offset: const Offset(0, 6),
+                            ),
+                          ]
+                        : t.cardShadows,
+                  ),
+                  padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                  child: Row(
                     children: [
-                      // 结果数量
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-                        child: Text(
-                          '找到 ${_results.length} 个结果',
+                      Icon(
+                        Icons.search_rounded,
+                        size: 20,
+                        color: _focusNode.hasFocus ? t.primary : t.textMuted,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _searchCtrl,
+                          focusNode: _focusNode,
                           style: TextStyle(
-                            fontSize: 12,
-                            color: cs.onSurfaceVariant.withOpacity(0.5),
+                            color: t.textPrimary,
+                            fontSize: 14.5,
                             fontWeight: FontWeight.w500,
                           ),
+                          decoration: InputDecoration(
+                            hintText: '搜索漫画、小说、作者…',
+                            hintStyle: TextStyle(color: t.textMuted),
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            filled: false,
+                            contentPadding:
+                                const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                          textInputAction: TextInputAction.search,
+                          onSubmitted: (_) => _search(),
+                          onChanged: (_) => setState(() {}),
                         ),
                       ),
-                      Expanded(
-                        child: viewMode == ViewMode.list
-                            ? ListView.builder(
-                                itemCount: _results.length,
-                                itemBuilder: (context, index) {
-                                  final comic = _results[index];
-                                  return StaggeredFadeSlide(
-                                    index: index,
-                                    child: ComicListTile(
-                                      comic: comic,
-                                      serverUrl: serverUrl,
-                                      onTap: () =>
-                                          context.push('/comic/${comic.id}'),
+                      if (_searchCtrl.text.isNotEmpty)
+                        GestureDetector(
+                          onTap: () {
+                            _searchCtrl.clear();
+                            setState(() {});
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 18,
+                              color: t.textMuted,
+                            ),
+                          ),
+                        ),
+                      NowenBouncyTap(
+                        onTap: _searching ? null : _search,
+                        scaleDown: 0.92,
+                        child: Container(
+                          height: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          decoration: BoxDecoration(
+                            gradient: t.energyGradient,
+                            borderRadius:
+                                BorderRadius.circular(NowenRadius.control),
+                            boxShadow: [
+                              BoxShadow(
+                                color: t.primary.withValues(alpha: 0.32),
+                                blurRadius: 10,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: Center(
+                            child: _searching
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
                                     ),
-                                  );
-                                },
-                              )
-                            : _buildSearchGrid(context, serverUrl),
+                                  )
+                                : const Text(
+                                    '搜索',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                          ),
+                        ),
                       ),
                     ],
                   ),
+                ),
+              ),
+
+              // ─── 俏皮彩色标签胶囊行 ───
+              if (_tags.isNotEmpty)
+                SizedBox(
+                  height: 36,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: _tags.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (_, i) {
+                      final tag = _tags[i];
+                      final selected = _selectedTag == tag.name;
+                      return NowenTagPill(
+                        label: tag.name,
+                        icon: Icons.tag_rounded,
+                        selected: selected,
+                        onTap: () {
+                          setState(
+                              () => _selectedTag = selected ? null : tag.name);
+                          _search();
+                        },
+                      );
+                    },
+                  ),
+                ),
+
+              // ─── 分类胶囊行 ───
+              if (_categories.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      itemCount: _categories.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (_, i) {
+                        final cat = _categories[i];
+                        final selected = _selectedCategory == cat.slug;
+                        return NowenTagPill(
+                          label: cat.name,
+                          icon: Icons.category_rounded,
+                          selected: selected,
+                          onTap: () {
+                            setState(() =>
+                                _selectedCategory = selected ? null : cat.slug);
+                            _search();
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ),
+
+              const SizedBox(height: 12),
+
+              // ─── 搜索结果区 ───
+              Expanded(
+                child: _results.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                              24, 0, 24, AppShell.dockClearance),
+                          child: NowenGlassCard(
+                            radius: NowenRadius.shell,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 28, vertical: 30),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                NowenFloatingIcon(
+                                  icon: _hasSearched
+                                      ? Icons.search_off_rounded
+                                      : Icons.travel_explore_rounded,
+                                  color: _hasSearched ? t.warning : t.primary,
+                                  boxSize: 72,
+                                  iconSize: 32,
+                                ),
+                                const SizedBox(height: 18),
+                                Text(
+                                  _hasSearched ? '没有找到相关作品' : '想读点什么？',
+                                  style: TextStyle(
+                                    color: t.textPrimary,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  _hasSearched
+                                      ? '试试换个关键词，或者点上面的彩色标签逛逛'
+                                      : '输入书名、作者，或直接点选上方标签快速筛选 ✨',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: t.textSecondary,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(18, 2, 18, 10),
+                            child: NowenSectionHeader(
+                              title: '搜索结果',
+                              icon: Icons.auto_awesome_rounded,
+                              badge: '${_results.length}',
+                            ),
+                          ),
+                          Expanded(
+                            child: viewMode == ViewMode.list
+                                ? ListView.builder(
+                                    padding: const EdgeInsets.only(
+                                      bottom: AppShell.dockClearance,
+                                    ),
+                                    itemCount: _results.length,
+                                    itemBuilder: (context, index) {
+                                      final comic = _results[index];
+                                      return StaggeredFadeSlide(
+                                        index: index.clamp(0, 10),
+                                        child: ComicListTile(
+                                          comic: comic,
+                                          serverUrl: serverUrl,
+                                          onTap: () => context
+                                              .push('/comic/${comic.id}'),
+                                        ),
+                                      );
+                                    },
+                                  )
+                                : _buildSearchGrid(context, serverUrl),
+                          ),
+                        ],
+                      ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -312,17 +442,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final width = MediaQuery.of(context).size.width;
     final crossAxisCount = width > 900
         ? 6
-        : width > 600
+        : width > 640
             ? 4
-            : width > 400
-                ? 3
-                : 2;
+            : 3;
 
     return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, AppShell.dockClearance),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: crossAxisCount,
-        childAspectRatio: 0.62,
+        childAspectRatio: 0.64,
         crossAxisSpacing: 12,
         mainAxisSpacing: 14,
       ),
@@ -339,7 +467,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 }
 
-/// 搜索结果网格卡片
+/// 搜索结果网格卡片 — NOWEN 灵动圆角封面卡
 class _SearchGridCard extends StatelessWidget {
   final Comic comic;
   final String serverUrl;
@@ -353,28 +481,24 @@ class _SearchGridCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final t = NowenTokens.of(context);
     final thumbUrl = getImageUrl(serverUrl, comic.id, thumbnail: true);
 
-    return GestureDetector(
+    return NowenBouncyTap(
       onTap: onTap,
+      scaleDown: 0.94,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
             child: Container(
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.08),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
+                borderRadius: BorderRadius.circular(NowenRadius.card),
+                border: Border.all(color: t.glassBorder),
+                boxShadow: t.cardShadows,
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(NowenRadius.card),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -382,38 +506,16 @@ class _SearchGridCard extends StatelessWidget {
                       imageUrl: thumbUrl,
                       fit: BoxFit.cover,
                       placeholder: Container(
-                        color: cs.surfaceContainerHighest,
-                        child: Center(
-                          child: Icon(Icons.image_outlined,
-                              size: 28, color: cs.onSurfaceVariant.withOpacity(0.3)),
-                        ),
+                        color: t.bgTertiary,
+                        child: Icon(Icons.auto_stories_outlined,
+                            color: t.textMuted),
                       ),
                       errorWidget: Container(
-                        color: cs.surfaceContainerHighest,
-                        child: Center(
-                          child: Icon(Icons.broken_image_outlined,
-                              size: 28, color: cs.onSurfaceVariant.withOpacity(0.3)),
-                        ),
+                        color: t.bgTertiary,
+                        child:
+                            Icon(Icons.menu_book_rounded, color: t.textMuted),
                       ),
                     ),
-                    if (comic.isFavorite)
-                      Positioned(
-                        top: 6,
-                        right: 6,
-                        child: Container(
-                          width: 26,
-                          height: 26,
-                          decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.3),
-                            borderRadius: BorderRadius.circular(7),
-                          ),
-                          child: const Icon(
-                            Icons.favorite_rounded,
-                            color: Color(0xFFFF6B6B),
-                            size: 14,
-                          ),
-                        ),
-                      ),
                     if (comic.isNovel)
                       Positioned(
                         top: 6,
@@ -422,16 +524,35 @@ class _SearchGridCard extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 7, vertical: 3),
                           decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.5),
-                            borderRadius: BorderRadius.circular(6),
+                            gradient: t.energyGradient,
+                            borderRadius:
+                                BorderRadius.circular(NowenRadius.pill),
                           ),
                           child: const Text(
                             '小说',
                             style: TextStyle(
                               color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 0.5,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (comic.progress > 0)
+                      Positioned(
+                        bottom: 0,
+                        left: 0,
+                        right: 0,
+                        child: Container(
+                          height: 3.5,
+                          color: Colors.black38,
+                          child: FractionallySizedBox(
+                            alignment: Alignment.centerLeft,
+                            widthFactor: (comic.progress / 100).clamp(0.0, 1.0),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                gradient: t.energyGradient,
+                              ),
                             ),
                           ),
                         ),
@@ -442,17 +563,16 @@ class _SearchGridCard extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(2, 8, 2, 0),
+            padding: const EdgeInsets.fromLTRB(3, 6, 3, 0),
             child: Text(
               comic.title,
-              maxLines: 2,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 12,
-                    height: 1.3,
-                    color: cs.onSurface,
-                  ),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: t.textPrimary,
+              ),
             ),
           ),
         ],
@@ -460,4 +580,3 @@ class _SearchGridCard extends StatelessWidget {
     );
   }
 }
-

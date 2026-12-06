@@ -2,105 +2,333 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../app/nowen_tokens.dart';
 import '../../data/models/comic.dart';
 import '../../data/providers/comic_provider.dart';
 import '../../widgets/animations.dart';
+import '../../widgets/nowen_ui.dart';
+import '../shell/app_shell.dart';
 
-/// 阅读统计页面 — 精致的数据可视化
+/// 阅读统计页面 — NOWEN Bento 数据看板与灵动能量可视化
 class StatsScreen extends ConsumerWidget {
   const StatsScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final t = NowenTokens.of(context);
     final statsAsync = ref.watch(statsProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('阅读统计')),
-      body: statsAsync.when(
-        loading: () => const Center(
-          child: SizedBox(
-            width: 28,
-            height: 28,
-            child: CircularProgressIndicator(strokeWidth: 2.5),
-          ),
-        ),
-        error: (e, _) => Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.error_outline_rounded,
-                  size: 48, color: Theme.of(context).colorScheme.error.withOpacity(0.5)),
-              const SizedBox(height: 16),
-              Text('加载失败', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            ],
-          ),
-        ),
-        data: (stats) => RefreshIndicator(
-          onRefresh: () => ref.refresh(statsProvider.future),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-            children: [
-              // ─── 总览卡片 ───
-              _buildOverviewCards(context, stats),
-              const SizedBox(height: 28),
+      backgroundColor: Colors.transparent,
+      body: NowenBackdrop(
+        child: SafeArea(
+          bottom: false,
+          child: statsAsync.when(
+            loading: () => Center(
+              child: Container(
+                width: 44,
+                height: 44,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: t.glass,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: t.glassBorder),
+                ),
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  color: t.primary,
+                ),
+              ),
+            ),
+            error: (e, _) => Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: NowenGlassCard(
+                  radius: NowenRadius.shell,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 28, vertical: 30),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      NowenFloatingIcon(
+                        icon: Icons.cloud_off_rounded,
+                        color: t.danger,
+                        boxSize: 68,
+                        iconSize: 30,
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        '统计加载失败',
+                        style: TextStyle(
+                          color: t.textPrimary,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      NowenBouncyTap(
+                        onTap: () => ref.invalidate(statsProvider),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 18, vertical: 9),
+                          decoration: BoxDecoration(
+                            gradient: t.energyGradient,
+                            borderRadius:
+                                BorderRadius.circular(NowenRadius.pill),
+                          ),
+                          child: const Text(
+                            '重新加载',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            data: (stats) => RefreshIndicator(
+              color: t.primary,
+              backgroundColor: t.bgSecondary,
+              onRefresh: () => ref.refresh(statsProvider.future),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(
+                    16, 10, 16, AppShell.dockClearance),
+                children: [
+                  // ─── 顶部大标题 ───
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(2, 0, 2, 16),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '阅读统计',
+                                style: TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w800,
+                                  color: t.textPrimary,
+                                  letterSpacing: -0.4,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '记录每一段沉浸在字里行间的时光',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: t.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            gradient: t.softEnergyGradient,
+                            borderRadius:
+                                BorderRadius.circular(NowenRadius.pill),
+                            border: Border.all(
+                              color: t.primary.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              NowenBreathingDot(color: t.accent, size: 6),
+                              const SizedBox(width: 6),
+                              Text(
+                                _readerTitle(stats.totalReadTime),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: t.primary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
 
-              // ─── 每日阅读 ───
-              _SectionTitle(title: '每日阅读', icon: Icons.show_chart_rounded),
-              const SizedBox(height: 14),
-              _buildDailyChart(context, stats),
-              const SizedBox(height: 28),
+                  // ─── Bento 总览网格 ───
+                  _buildBentoOverview(context, stats),
+                  const SizedBox(height: 24),
 
-              // ─── 最近阅读记录 ───
-              _SectionTitle(title: '最近阅读', icon: Icons.history_rounded),
-              const SizedBox(height: 14),
-              _buildRecentSessions(context, stats),
-            ],
+                  // ─── 每日阅读趋势 ───
+                  const NowenSectionHeader(
+                    title: '每日阅读',
+                    icon: Icons.bar_chart_rounded,
+                    showBreathingDot: true,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildDailyChart(context, stats),
+                  const SizedBox(height: 24),
+
+                  // ─── 最近阅读记录 ───
+                  NowenSectionHeader(
+                    title: '最近阅读',
+                    icon: Icons.history_rounded,
+                    badge: stats.safeRecentSessions.isNotEmpty
+                        ? '${stats.safeRecentSessions.take(10).length}'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildRecentSessions(context, stats),
+                ],
+              ),
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildOverviewCards(BuildContext context, ReadingStats stats) {
-    final cs = Theme.of(context).colorScheme;
+  Widget _buildBentoOverview(BuildContext context, ReadingStats stats) {
+    final t = NowenTokens.of(context);
 
-    return Row(
+    return Column(
       children: [
-        Expanded(
-          child: _StatCard(
-            icon: Icons.timer_outlined,
-            label: '总阅读',
-            value: _formatDuration(stats.totalReadTime),
-            gradient: [cs.primary, cs.primary.withOpacity(0.7)],
+        // 顶部宽幅 Hero 卡片：总阅读时长
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            gradient: t.energyGradient,
+            borderRadius: BorderRadius.circular(NowenRadius.shell),
+            boxShadow: [
+              BoxShadow(
+                color: t.primary.withValues(alpha: t.isDark ? 0.36 : 0.28),
+                blurRadius: 22,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // 俏皮装饰光环
+              Positioned(
+                right: -18,
+                top: -22,
+                child: Container(
+                  width: 96,
+                  height: 96,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withValues(alpha: 0.14),
+                  ),
+                ),
+              ),
+              Positioned(
+                right: 36,
+                bottom: -30,
+                child: Container(
+                  width: 62,
+                  height: 62,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withValues(alpha: 0.10),
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.20),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.28),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.timer_rounded,
+                      color: Colors.white,
+                      size: 26,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '累计沉浸阅读',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.85),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        AnimatedCount(
+                          value: stats.totalReadTime,
+                          formatter: (_) =>
+                              _formatDuration(stats.totalReadTime),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 28,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.8,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _StatCard(
-            icon: Icons.auto_stories_outlined,
-            label: '阅读场次',
-            value: '${stats.totalSessions}',
-            gradient: [cs.secondary, cs.secondary.withOpacity(0.7)],
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _StatCard(
-            icon: Icons.menu_book_outlined,
-            label: '已读',
-            value: '${stats.totalComicsRead}',
-            gradient: [cs.tertiary, cs.tertiary.withOpacity(0.7)],
-          ),
+        const SizedBox(height: 12),
+        // 下方双列 Bento 玻璃卡
+        Row(
+          children: [
+            Expanded(
+              child: _BentoMetricCard(
+                icon: Icons.auto_stories_rounded,
+                accentColor: t.accent,
+                label: '阅读场次',
+                value: '${stats.totalSessions}',
+                unit: '次',
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _BentoMetricCard(
+                icon: Icons.menu_book_rounded,
+                accentColor: t.primary,
+                label: '已读作品',
+                value: '${stats.totalComicsRead}',
+                unit: '本',
+              ),
+            ),
+          ],
         ),
       ],
     );
   }
 
   Widget _buildDailyChart(BuildContext context, ReadingStats stats) {
-    final cs = Theme.of(context).colorScheme;
+    final t = NowenTokens.of(context);
 
     if (stats.safeDailyStats.isEmpty) {
-      return _EmptyHint(text: '暂无每日统计数据');
+      return const _EmptyHint(
+        icon: Icons.bar_chart_rounded,
+        text: '还没有每日阅读数据，先读几页吧 ✨',
+      );
     }
 
     final recent = stats.safeDailyStats.take(14).toList().reversed.toList();
@@ -109,68 +337,95 @@ class StatsScreen extends ConsumerWidget {
         ? recent.fold<int>(0, (max, d) => d.sessions > max ? d.sessions : max)
         : recent.fold<int>(0, (max, d) => d.duration > max ? d.duration : max);
 
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardTheme.color,
-        borderRadius: BorderRadius.circular(16),
-      ),
+    return NowenGlassCard(
+      radius: NowenRadius.shell,
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
       child: SizedBox(
-        height: 140,
+        height: 152,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
-          children: recent.map((d) {
-            final ratio = maxVal > 0
-                ? (allDurationZero ? d.sessions / maxVal : d.duration / maxVal)
-                : 0.0;
-            final tooltipMsg = allDurationZero
-                ? '${d.date}\n${d.sessions} 次阅读'
-                : '${d.date}\n${_formatDuration(d.duration)}';
-            return Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Tooltip(
-                  message: tooltipMsg,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Flexible(
-                        child: AnimatedBar(
-                          heightFactor: ratio.clamp(0.05, 1.0),
-                          duration: Duration(milliseconds: 600 + (recent.indexOf(d) * 40)),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.bottomCenter,
-                                end: Alignment.topCenter,
-                                colors: [
-                                  cs.primary,
-                                  cs.primary.withOpacity(0.4),
-                                ],
+          children: [
+            for (int i = 0; i < recent.length; i++)
+              Builder(builder: (context) {
+                final d = recent[i];
+                final currentVal = allDurationZero ? d.sessions : d.duration;
+                final ratio = maxVal > 0 ? currentVal / maxVal : 0.0;
+                final isPeak = maxVal > 0 && currentVal == maxVal;
+                final tooltipMsg = allDurationZero
+                    ? '${d.date}\n${d.sessions} 次阅读'
+                    : '${d.date}\n${_formatDuration(d.duration)}';
+                return Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2.5),
+                    child: Tooltip(
+                      message: tooltipMsg,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          if (isPeak)
+                            Container(
+                              width: 5,
+                              height: 5,
+                              margin: const EdgeInsets.only(bottom: 4),
+                              decoration: BoxDecoration(
+                                color: t.accent,
+                                shape: BoxShape.circle,
                               ),
-                              borderRadius: const BorderRadius.vertical(
-                                  top: Radius.circular(4)),
+                            ),
+                          Flexible(
+                            child: AnimatedBar(
+                              heightFactor: ratio.clamp(0.08, 1.0),
+                              duration: Duration(milliseconds: 520 + (i * 35)),
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 26),
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.bottomCenter,
+                                        end: Alignment.topCenter,
+                                        colors: isPeak
+                                            ? [t.primary, t.accent]
+                                            : [
+                                                t.primary
+                                                    .withValues(alpha: 0.85),
+                                                t.primaryLight
+                                                    .withValues(alpha: 0.45),
+                                              ],
+                                      ),
+                                      borderRadius: const BorderRadius.vertical(
+                                        top: Radius.circular(8),
+                                        bottom: Radius.circular(4),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
-                        ),
+                          const SizedBox(height: 8),
+                          Text(
+                            d.date.length >= 2
+                                ? d.date.substring(d.date.length - 2)
+                                : d.date,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              color: isPeak ? t.primary : t.textMuted,
+                              fontWeight:
+                                  isPeak ? FontWeight.w800 : FontWeight.w500,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures()
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        d.date.length >= 2
-                            ? d.date.substring(d.date.length - 2)
-                            : d.date,
-                        style: TextStyle(
-                          fontSize: 9,
-                          color: cs.onSurfaceVariant.withOpacity(0.5),
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            );
-          }).toList(),
+                );
+              }),
+          ],
         ),
       ),
     );
@@ -178,15 +433,30 @@ class StatsScreen extends ConsumerWidget {
 
   Widget _buildRecentSessions(BuildContext context, ReadingStats stats) {
     if (stats.safeRecentSessions.isEmpty) {
-      return _EmptyHint(text: '暂无阅读记录');
+      return const _EmptyHint(
+        icon: Icons.history_rounded,
+        text: '还没有阅读足迹',
+      );
     }
 
     final sessions = stats.safeRecentSessions.take(10).toList();
     return Column(
-      children: sessions.map((s) {
-        return _RecentSessionTile(session: s);
-      }).toList(),
+      children: [
+        for (int i = 0; i < sessions.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _RecentSessionTile(session: sessions[i]),
+          ),
+      ],
     );
+  }
+
+  static String _readerTitle(int seconds) {
+    if (seconds < 600) return '初翻扉页';
+    if (seconds < 3600) return '书页拾光';
+    if (seconds < 18000) return '沉浸读者';
+    if (seconds < 72000) return '书海漫游者';
+    return '深夜藏书家';
   }
 
   static String _formatDuration(int seconds) {
@@ -198,61 +468,119 @@ class StatsScreen extends ConsumerWidget {
   }
 }
 
-/// 区域标题
-class _SectionTitle extends StatelessWidget {
-  final String title;
+class _BentoMetricCard extends StatelessWidget {
   final IconData icon;
+  final Color accentColor;
+  final String label;
+  final String value;
+  final String unit;
 
-  const _SectionTitle({required this.title, required this.icon});
+  const _BentoMetricCard({
+    required this.icon,
+    required this.accentColor,
+    required this.label,
+    required this.value,
+    required this.unit,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Row(
-      children: [
-        Icon(icon, size: 18, color: cs.primary.withOpacity(0.7)),
-        const SizedBox(width: 8),
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w700,
-            color: cs.onSurface,
-            letterSpacing: -0.3,
+    final t = NowenTokens.of(context);
+
+    return NowenGlassCard(
+      radius: NowenRadius.card,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: accentColor.withValues(alpha: t.isDark ? 0.20 : 0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: accentColor.withValues(alpha: t.isDark ? 0.34 : 0.22),
+              ),
+            ),
+            child: Icon(icon, size: 19, color: accentColor),
           ),
-        ),
-      ],
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              AnimatedCount(
+                value: int.tryParse(value) ?? 0,
+                formatter: (_) => value,
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                  color: t.textPrimary,
+                  letterSpacing: -0.6,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                unit,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: t.textMuted,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: t.textSecondary,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
-/// 空提示
 class _EmptyHint extends StatelessWidget {
+  final IconData icon;
   final String text;
-  const _EmptyHint({required this.text});
+  const _EmptyHint({required this.icon, required this.text});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardTheme.color,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Center(
-        child: Text(
-          text,
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurfaceVariant.withOpacity(0.4),
-            fontSize: 14,
+    final t = NowenTokens.of(context);
+    return NowenGlassCard(
+      radius: NowenRadius.card,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+      child: Column(
+        children: [
+          NowenFloatingIcon(
+            icon: icon,
+            boxSize: 54,
+            iconSize: 24,
           ),
-        ),
+          const SizedBox(height: 12),
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: t.textSecondary,
+              fontSize: 13,
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-/// 最近阅读记录条目
+/// 最近阅读记录条目 — NOWEN 玻璃行卡
 class _RecentSessionTile extends StatelessWidget {
   final RecentSession session;
 
@@ -260,7 +588,9 @@ class _RecentSessionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final t = NowenTokens.of(context);
+    final style = NowenTagStyle.forLabel(session.comicTitle, isDark: t.isDark);
+
     String timeStr = '';
     try {
       final dt = DateTime.parse(session.startedAt).toLocal();
@@ -280,145 +610,78 @@ class _RecentSessionTile extends StatelessWidget {
       timeStr = session.startedAt;
     }
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardTheme.color,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(14),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => context.push('/comic/${session.comicId}'),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
+    return NowenGlassCard(
+      radius: NowenRadius.card,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      onTap: () => context.push('/comic/${session.comicId}'),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: style.background,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: style.border),
+            ),
+            child: Icon(
+              Icons.auto_stories_rounded,
+              color: style.foreground,
+              size: 19,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // 图标
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: cs.primaryContainer.withOpacity(0.4),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Icon(Icons.auto_stories_rounded,
-                      color: cs.primary, size: 18),
-                ),
-                const SizedBox(width: 14),
-                // 信息
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        session.comicTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: cs.onSurface,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '第${session.startPage + 1}-${session.endPage + 1}页 · ${_formatDuration(session.duration)}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: cs.onSurfaceVariant.withOpacity(0.6),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                // 时间
                 Text(
-                  timeStr,
+                  session.comicTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11,
-                    color: cs.onSurfaceVariant.withOpacity(0.4),
-                    fontWeight: FontWeight.w500,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: t.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '第${session.startPage + 1}-${session.endPage + 1}页 · ${_formatDuration(session.duration)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: t.textSecondary,
                   ),
                 ),
               ],
             ),
           ),
-        ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: t.bgTertiary,
+              borderRadius: BorderRadius.circular(NowenRadius.pill),
+            ),
+            child: Text(
+              timeStr,
+              style: TextStyle(
+                fontSize: 10.5,
+                color: t.textMuted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
   static String _formatDuration(int seconds) {
     if (seconds <= 0) return '未记录';
-    if (seconds < 60) return '${seconds}秒';
+    if (seconds < 60) return '$seconds秒';
     if (seconds < 3600) return '${seconds ~/ 60}分钟';
     final h = seconds ~/ 3600;
     final m = (seconds % 3600) ~/ 60;
-    return '${h}小时${m}分钟';
-  }
-}
-
-/// 统计卡片 — 渐变背景
-class _StatCard extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
-  final List<Color> gradient;
-
-  const _StatCard({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.gradient,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 12),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: gradient,
-        ),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: gradient.first.withOpacity(0.2),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          Icon(icon, color: Colors.white.withOpacity(0.9), size: 24),
-          const SizedBox(height: 10),
-          AnimatedCount(
-            value: int.tryParse(value.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0,
-            formatter: (_) => value,
-            style: const TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
-              letterSpacing: -0.5,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              color: Colors.white.withOpacity(0.75),
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
-    );
+    return '$h小时$m分钟';
   }
 }

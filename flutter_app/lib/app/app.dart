@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../l10n/app_localizations.dart';
 import '../data/providers/server_route_provider.dart';
 import '../data/providers/server_branding_provider.dart';
+import '../data/providers/theme_provider.dart';
+import 'nowen_tokens.dart';
 import 'router.dart';
 import 'theme.dart';
 
@@ -43,13 +45,16 @@ class _NowenReaderAppState extends ConsumerState<NowenReaderApp>
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
     final branding = ref.watch(currentServerBrandingProvider);
+    final themeSettings = ref.watch(nowenThemeProvider);
 
     return MaterialApp.router(
       title: branding.name,
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.lightTheme,
-      darkTheme: AppTheme.darkTheme,
-      themeMode: ThemeMode.system,
+      theme: AppTheme.buildTheme(themeSettings.lightPalette.tokens),
+      darkTheme: AppTheme.buildTheme(themeSettings.darkPalette.tokens),
+      themeMode: themeSettings.themeMode,
+      themeAnimationDuration: const Duration(milliseconds: 380),
+      themeAnimationCurve: NowenMotion.standard,
       routerConfig: router,
       // 国际化支持
       localizationsDelegates: const [
