@@ -167,9 +167,9 @@ func TestBuildAudiobookManifestUsesCachedAIScriptAndCasting(t *testing.T) {
 	checks := []struct {
 		role, voice string
 	}{
-		{VoiceRoleFemale, casting.Female[SpeakerHash("林黛玉")%uint32(len(casting.Female))]},
+		{VoiceRoleFemale, casting.Female[0]}, // 角色表按首次出场分配：第一个女角色
 		{VoiceRoleNarrator, casting.Narrator},
-		{VoiceRoleMale, casting.Male[SpeakerHash("贾宝玉")%uint32(len(casting.Male))]},
+		{VoiceRoleMale, casting.Male[0]}, // 第一个男角色
 		{VoiceRoleThought, casting.Thought},
 		{VoiceRoleSystem, casting.System},
 	}

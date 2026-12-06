@@ -32,12 +32,16 @@ type AudiobookManifestSegment struct {
 	Paragraph    int    `json:"paragraph"` // 规则分段时为非空段落序号；AI 剧本为 -1
 	VoiceRole    string `json:"voiceRole"`
 	VoiceSlot    int    `json:"voiceSlot"`
-	Voice        string `json:"voice,omitempty"`
-	AudioKey     string `json:"audioKey,omitempty"`
-	AudioURL     string `json:"audioUrl,omitempty"`
-	Cached       bool   `json:"cached"`
+	// CastIndex 说话人在本书角色表中的序号（男、女分别从 0 起，按首次出场分配）。
+	// 只有带名字的男、女角色才有；客户端在自己的音色池中按它轮转，与服务端一样不撞声。
+	CastIndex *int   `json:"castIndex,omitempty"`
+	Voice     string `json:"voice,omitempty"`
+	AudioKey  string `json:"audioKey,omitempty"`
+	AudioURL  string `json:"audioUrl,omitempty"`
+	Cached    bool   `json:"cached"`
 
-	spec ttsSpec
+	spec          ttsSpec
+	resolvedVoice string
 }
 
 // AudiobookManifestTTS 清单中的合成参数。
@@ -188,10 +192,13 @@ func BuildAudiobookManifest(comicID string, chapterIndex int, chapter *ChapterCo
 	}
 	if !opts.MultiVoice {
 		casting = TTSCasting{Narrator: casting.Narrator}
+	} else if script != nil {
+		assignAudiobookCast(comicID, segments)
 	}
 	for i := range segments {
-		a := ResolveTTSVoice(casting, TTSVoiceQuery{Type: segments[i].Type, Gender: segments[i].Gender, Speaker: segments[i].Speaker})
-		segments[i].VoiceRole, segments[i].VoiceSlot = a.Role, a.Slot
+		seg := &segments[i]
+		a := ResolveTTSVoice(casting, TTSVoiceQuery{Type: seg.Type, Gender: seg.Gender, Speaker: seg.Speaker, CastIndex: seg.CastIndex})
+		seg.VoiceRole, seg.VoiceSlot, seg.resolvedVoice = a.Role, a.Slot, a.Voice
 	}
 
 	if err := m.attachAudio(cfg, casting, opts, segments); err != nil {
@@ -261,8 +268,9 @@ func (m *AudiobookManifest) attachAudio(cfg TTSConfig, casting TTSCasting, opts 
 	skipped := 0
 	for i := range segments {
 		seg := &segments[i]
+		// 音色已按角色表分配好，直接传入，保证与 voiceSlot / castIndex 一致。
 		spec, _, err := buildTTSSpec(cfg, provider, casting, TTSSynthesizeParams{
-			Text: seg.Text, Role: seg.VoiceRole, Type: seg.Type, Gender: seg.Gender, Speaker: seg.Speaker,
+			Text: seg.Text, Voice: seg.resolvedVoice, Role: seg.VoiceRole, Type: seg.Type, Gender: seg.Gender, Speaker: seg.Speaker,
 			Rate: m.TTS.Rate, Emotion: seg.Emotion, Format: format,
 		})
 		if err != nil {

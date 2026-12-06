@@ -91,7 +91,7 @@ func TestEdgeProsodyFor(t *testing.T) {
 		{"pitch clamp", 1, "surprise", "", 45, 0, 5, 50, 0},
 	}
 	for _, c := range cases {
-		p := edgeProsodyFor(c.rate, c.emotion, c.style, c.pitch, c.volume)
+		p := edgeProsodyFor(c.rate, c.emotion, c.style, edgeProsody{PitchHz: c.pitch, VolumePercent: c.volume})
 		if p.RatePercent != c.wantRate || p.PitchHz != c.wantPitch || p.VolumePercent != c.wantVolume {
 			t.Errorf("%s: got %+v, want rate=%d pitch=%d volume=%d", c.name, p, c.wantRate, c.wantPitch, c.wantVolume)
 		}
@@ -589,7 +589,7 @@ func TestEdgeVoicesBuiltinRemoteAndFallback(t *testing.T) {
 	ctx := context.Background()
 
 	builtin, source, err := p.Voices(ctx, false)
-	if err != nil || source != "builtin" || len(builtin) != len(edgeBuiltinVoices) || hits.Load() != 0 {
+	if err != nil || source != "builtin" || len(builtin) != len(edgeBuiltinVoices)+len(edgeCuratedVariants) || hits.Load() != 0 {
 		t.Fatalf("builtin voices: source=%q n=%d err=%v hits=%d", source, len(builtin), err, hits.Load())
 	}
 	builtin[0].Roles[0] = "mutated"
@@ -612,7 +612,7 @@ func TestEdgeVoicesBuiltinRemoteAndFallback(t *testing.T) {
 	resetEdgeRemoteVoices(t)
 	fail.Store(true)
 	fallback, source, err := p.Voices(ctx, true)
-	if err == nil || source != "builtin" || len(fallback) != len(edgeBuiltinVoices) {
+	if err == nil || source != "builtin" || len(fallback) != len(edgeBuiltinVoices)+len(edgeCuratedVariants) {
 		t.Fatalf("failed refresh should fall back to builtin with an error: source=%q n=%d err=%v", source, len(fallback), err)
 	}
 }

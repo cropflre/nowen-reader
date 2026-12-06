@@ -374,7 +374,25 @@ type TTSVoiceList struct {
 	Source   string     `json:"source"`
 	Voices   []TTSVoice `json:"voices"`
 	Casting  TTSCasting `json:"casting"`
-	Warning  string     `json:"warning,omitempty"`
+	// DefaultCasting 推荐的角色音色（设置页「恢复推荐音色池」使用）；自定义服务没有推荐值。
+	DefaultCasting *TTSCasting `json:"defaultCasting,omitempty"`
+	Warning        string      `json:"warning,omitempty"`
+}
+
+// RecommendedTTSCasting 返回指定 Provider 的推荐角色音色：Edge 为内置默认，
+// OpenAI 兼容服务为当前预设的默认；自定义服务返回 nil。
+func RecommendedTTSCasting(cfg TTSConfig, providerName string) *TTSCasting {
+	if providerName != TTSProviderOpenAI {
+		c := defaultEdgeCasting()
+		return &c
+	}
+	for _, preset := range OpenAITTSPresets() {
+		if preset.ID == cfg.OpenAI.Preset && preset.Casting.Narrator != "" {
+			c := cloneTTSCasting(preset.Casting)
+			return &c
+		}
+	}
+	return nil
 }
 
 // ListTTSVoices 列出指定 Provider（为空则为当前 Provider）的音色；locale 为前缀过滤。
@@ -398,7 +416,8 @@ func ListTTSVoices(ctx context.Context, providerName string, refresh bool, local
 	if err != nil && len(voices) == 0 {
 		return nil, AsTTSError(err)
 	}
-	list := &TTSVoiceList{Provider: providerName, Source: source, Voices: voices, Casting: scoped.ActiveCasting()}
+	list := &TTSVoiceList{Provider: providerName, Source: source, Voices: voices, Casting: scoped.ActiveCasting(),
+		DefaultCasting: RecommendedTTSCasting(scoped, providerName)}
 	if err != nil {
 		list.Warning = AsTTSError(err).Message
 	}

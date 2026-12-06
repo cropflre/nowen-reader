@@ -226,6 +226,9 @@ type TTSVoiceQuery struct {
 	Type    string // narration | dialogue | thought | system
 	Gender  string
 	Speaker string
+	// CastIndex 是说话人在本书角色表中的序号（按首次出场分配，见 audiobook_cast.go）。
+	// 非空时按序号在音色池中轮转，前 len(池) 个角色互不撞声；为空时按 SpeakerHash 取模。
+	CastIndex *int
 }
 
 // TTSVoiceAssignment 分配结果。Voice 为空表示使用 Provider 默认音色。
@@ -301,7 +304,9 @@ func ResolveTTSVoice(c TTSCasting, q TTSVoiceQuery) TTSVoiceAssignment {
 			return TTSVoiceAssignment{Role: role, Voice: narrator}
 		}
 		slot := 0
-		if speaker := strings.TrimSpace(q.Speaker); speaker != "" && len(pool) > 1 {
+		if q.CastIndex != nil && *q.CastIndex >= 0 {
+			slot = *q.CastIndex % len(pool)
+		} else if speaker := strings.TrimSpace(q.Speaker); speaker != "" && len(pool) > 1 {
 			slot = int(SpeakerHash(speaker) % uint32(len(pool)))
 		}
 		return TTSVoiceAssignment{Role: role, Slot: slot, Voice: pool[slot]}

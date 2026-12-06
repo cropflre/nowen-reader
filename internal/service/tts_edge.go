@@ -93,11 +93,16 @@ func (p *EdgeTTSProvider) Synthesize(ctx context.Context, req TTSSynthesisReques
 	if !p.SupportsFormat(req.Format) {
 		return nil, ttsInvalid("Edge 神经语音只支持 mp3 格式")
 	}
-	if err := p.ValidateVoice(req.Voice); err != nil {
+	base, variant, err := parseEdgeVoice(req.Voice)
+	if err != nil {
 		return nil, err
 	}
-	voiceName := edgeLongVoiceName(req.Voice)
-	prosody := edgeProsodyFor(req.Rate, req.Emotion, req.Style, p.settings.Pitch, p.settings.Volume)
+	voiceName := edgeLongVoiceName(base)
+	prosody := edgeProsodyFor(req.Rate, req.Emotion, req.Style, edgeProsody{
+		RatePercent:   variant.RatePercent,
+		PitchHz:       p.settings.Pitch + variant.PitchHz,
+		VolumePercent: p.settings.Volume + variant.VolumePercent,
+	})
 	var out []byte
 	for _, chunk := range splitEscapedForEdge(edgeEscapeText(req.Text), edgeMaxChunkBytes) {
 		audio, err := p.synthesizeChunk(ctx, voiceName, prosody, chunk)
@@ -302,14 +307,15 @@ func (p edgeProsody) pitch() string  { return fmt.Sprintf("%+dHz", p.PitchHz) }
 func (p edgeProsody) volume() string { return fmt.Sprintf("%+d%%", p.VolumePercent) }
 
 // edgeProsodyFor 把倍速、情绪与内心独白映射为韵律微调（Edge 免费端点不支持 express-as）。
-func edgeProsodyFor(rate float64, emotion, style string, basePitch, baseVolume int) edgeProsody {
+// base 是叠加在最前面的固定偏移：管理员设置的音高/音量，加上声线变体。
+func edgeProsodyFor(rate float64, emotion, style string, base edgeProsody) edgeProsody {
 	if rate <= 0 {
 		rate = 1
 	}
 	p := edgeProsody{
-		RatePercent:   int(math.Round((rate - 1) * 100)),
-		PitchHz:       basePitch,
-		VolumePercent: baseVolume,
+		RatePercent:   int(math.Round((rate-1)*100)) + base.RatePercent,
+		PitchHz:       base.PitchHz,
+		VolumePercent: base.VolumePercent,
 	}
 	switch emotion {
 	case "happy":
@@ -490,19 +496,115 @@ func cloneTTSVoices(voices []TTSVoice) []TTSVoice {
 // Voices 默认返回内置精选表；refresh=true 时拉取 Edge 在线全量表（内存缓存 24h）。
 func (p *EdgeTTSProvider) Voices(ctx context.Context, refresh bool) ([]TTSVoice, string, error) {
 	if !refresh {
-		return cloneTTSVoices(edgeBuiltinVoices), "builtin", nil
+		return withEdgeVoiceVariants(edgeBuiltinVoices), "builtin", nil
 	}
 	edgeRemoteVoices.mu.Lock()
 	defer edgeRemoteVoices.mu.Unlock()
 	if len(edgeRemoteVoices.voices) > 0 && time.Since(edgeRemoteVoices.fetched) < 24*time.Hour {
-		return cloneTTSVoices(edgeRemoteVoices.voices), "remote", nil
+		return withEdgeVoiceVariants(edgeRemoteVoices.voices), "remote", nil
 	}
 	voices, err := p.fetchRemoteVoices(ctx)
 	if err != nil {
-		return cloneTTSVoices(edgeBuiltinVoices), "builtin", err
+		return withEdgeVoiceVariants(edgeBuiltinVoices), "builtin", err
 	}
 	edgeRemoteVoices.voices, edgeRemoteVoices.fetched = voices, time.Now()
-	return cloneTTSVoices(voices), "remote", nil
+	return withEdgeVoiceVariants(voices), "remote", nil
+}
+
+// ============================================================
+// 声线变体：Edge 免费端点的普通话男声只有云希、云健、云扬与台湾国语雲哲。
+// 在同一音色上叠加固定的音高/语速/音量偏移，得到听感明显不同的角色声线，
+// 写法为「音色@变体」，例如 zh-CN-YunjianNeural@deep。变体名进入音色字符串，
+// 因而进入缓存 key，不同声线的音频互不混用。
+// ============================================================
+
+type edgeVoiceVariant struct {
+	ID            string
+	Name          string
+	Description   string
+	PitchHz       int
+	RatePercent   int
+	VolumePercent int
+}
+
+var edgeVoiceVariants = []edgeVoiceVariant{
+	{ID: "deep", Name: "低沉", Description: "声音更低、语速稍慢：中年、硬汉、反派", PitchHz: -10, RatePercent: -4},
+	{ID: "elder", Name: "苍老", Description: "声音低、语速慢：老者、长辈", PitchHz: -15, RatePercent: -12, VolumePercent: -6},
+	{ID: "bright", Name: "清亮", Description: "声音更高、语速稍快：少年、少女、活泼角色", PitchHz: 10, RatePercent: 6},
+	{ID: "calm", Name: "沉稳", Description: "略低、从容放慢：书生、谋士、温柔角色", PitchHz: -4, RatePercent: -12},
+}
+
+// edgeCuratedVariants 出现在音色列表里的变体（设置页可直接勾选进音色池）。
+var edgeCuratedVariants = []struct{ base, variant string }{
+	{"zh-CN-YunxiNeural", "bright"},
+	{"zh-CN-YunxiNeural", "calm"},
+	{"zh-CN-YunxiNeural", "deep"},
+	{"zh-CN-YunjianNeural", "deep"},
+	{"zh-CN-YunjianNeural", "calm"},
+	{"zh-CN-YunyangNeural", "deep"},
+	{"zh-CN-YunyangNeural", "elder"},
+	{"zh-TW-YunJheNeural", "deep"},
+	{"zh-TW-YunJheNeural", "elder"},
+	{"zh-CN-XiaoyiNeural", "bright"},
+	{"zh-CN-XiaoyiNeural", "deep"},
+	{"zh-TW-HsiaoChenNeural", "calm"},
+}
+
+func edgeVoiceVariantByID(id string) (edgeVoiceVariant, bool) {
+	for _, v := range edgeVoiceVariants {
+		if v.ID == id {
+			return v, true
+		}
+	}
+	return edgeVoiceVariant{}, false
+}
+
+// parseEdgeVoice 拆分「音色@变体」；没有变体时返回零值偏移。
+func parseEdgeVoice(voice string) (string, edgeVoiceVariant, error) {
+	base, variantID, hasVariant := strings.Cut(voice, "@")
+	if !edgeVoicePattern.MatchString(base) {
+		return "", edgeVoiceVariant{}, ttsInvalid(fmt.Sprintf("Edge 音色名不合法: %q（示例: zh-CN-XiaoxiaoNeural、zh-CN-YunjianNeural@deep）", truncateForError(voice)))
+	}
+	if !hasVariant {
+		return base, edgeVoiceVariant{}, nil
+	}
+	variant, ok := edgeVoiceVariantByID(variantID)
+	if !ok {
+		return "", edgeVoiceVariant{}, ttsInvalid(fmt.Sprintf("未知的声线变体: %q（可选 deep、elder、bright、calm）", truncateForError(variantID)))
+	}
+	return base, variant, nil
+}
+
+// withEdgeVoiceVariants 复制音色表，并在末尾追加列表中已有音色的精选变体。
+func withEdgeVoiceVariants(voices []TTSVoice) []TTSVoice {
+	out := cloneTTSVoices(voices)
+	byID := make(map[string]TTSVoice, len(voices))
+	for _, v := range voices {
+		byID[v.ID] = v
+	}
+	for _, c := range edgeCuratedVariants {
+		base, ok := byID[c.base]
+		variant, known := edgeVoiceVariantByID(c.variant)
+		if !ok || !known {
+			continue
+		}
+		var roles []string
+		switch base.Gender {
+		case "male":
+			roles = []string{VoiceRoleMale}
+		case "female":
+			roles = []string{VoiceRoleFemale}
+		}
+		out = append(out, TTSVoice{
+			ID:          base.ID + "@" + variant.ID,
+			Name:        base.Name + "·" + variant.Name,
+			Locale:      base.Locale,
+			Gender:      base.Gender,
+			Description: variant.Description,
+			Roles:       roles,
+		})
+	}
+	return out
 }
 
 func (p *EdgeTTSProvider) fetchRemoteVoices(ctx context.Context) ([]TTSVoice, error) {

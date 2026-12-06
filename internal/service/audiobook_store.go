@@ -163,8 +163,8 @@ func pruneAudiobookScripts(dir string, maxFiles int) {
 	}
 	var files []entry
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || filepath.Ext(path) != ".json" {
-			return nil
+		if err != nil || d.IsDir() || filepath.Ext(path) != ".json" || d.Name() == audiobookCastFileName {
+			return nil // 角色表不是剧本，不参与修剪
 		}
 		if info, infoErr := d.Info(); infoErr == nil {
 			files = append(files, entry{path, info.ModTime()})

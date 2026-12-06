@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +28,14 @@ const (
 	ttsMinRate        = 0.5
 	ttsMaxRate        = 3.0
 	ttsMaxVoiceLength = 200
+
+	// ttsCastingVersion 默认音色池的版本。旧版本配置中原样保存着旧的默认男声池时，
+	// 加载时升级为新的默认值；管理员保存过的配置带上当前版本，不再改动。
+	ttsCastingVersion = 2
 )
+
+// legacyEdgeMalePool 是版本 1 的默认男声池（只有 3 个音色，多个男角色经常撞声）。
+var legacyEdgeMalePool = []string{"zh-CN-YunxiNeural", "zh-CN-YunjianNeural", "zh-CN-YunyangNeural"}
 
 // TTSCasting 多角色音色分配。Male/Female 是音色池：同一角色名稳定映射到池中
 // 某个音色，让不同角色拥有不同声音；池为空时回落到旁白。
@@ -69,6 +77,7 @@ type TTSConfig struct {
 	TimeoutSec        int               `json:"timeoutSec"`
 	Edge              EdgeTTSSettings   `json:"edge"`
 	OpenAI            OpenAITTSSettings `json:"openai"`
+	CastingVersion    int               `json:"castingVersion"`
 }
 
 // OpenAITTSPreset 供设置页一键填充的 OpenAI 兼容服务模板。
@@ -95,7 +104,7 @@ func OpenAITTSPresets() []OpenAITTSPreset {
 		{
 			ID: "openai", Name: "OpenAI", BaseURL: "https://api.openai.com/v1", Model: "gpt-4o-mini-tts",
 			Voices: append([]string(nil), openAIVoices...), EmotionField: "instructions",
-			Casting: TTSCasting{Narrator: "alloy", Male: []string{"onyx", "echo", "ash"}, Female: []string{"nova", "shimmer", "coral"}, Thought: "sage", System: "alloy"},
+			Casting: TTSCasting{Narrator: "alloy", Male: []string{"onyx", "echo", "ash", "ballad", "verse", "fable"}, Female: []string{"nova", "shimmer", "coral"}, Thought: "sage", System: "alloy"},
 		},
 		{
 			ID: "siliconflow", Name: "SiliconFlow（CosyVoice2）", BaseURL: "https://api.siliconflow.cn/v1", Model: cosyVoice2Model,
@@ -118,13 +127,24 @@ func OpenAITTSPresets() []OpenAITTSPreset {
 	}
 }
 
+// defaultEdgeCasting 的男声池按「先出场先分配」的顺序排列：前 4 个是不同的真人音色，
+// 之后是声线变体，前 8 个男角色互不撞声。
 func defaultEdgeCasting() TTSCasting {
 	return TTSCasting{
 		Narrator: "zh-CN-XiaoxiaoNeural",
-		Male:     []string{"zh-CN-YunxiNeural", "zh-CN-YunjianNeural", "zh-CN-YunyangNeural"},
-		Female:   []string{"zh-CN-XiaoyiNeural", "zh-TW-HsiaoChenNeural"},
-		Thought:  "zh-CN-XiaoxiaoNeural",
-		System:   "zh-CN-YunyangNeural",
+		Male: []string{
+			"zh-CN-YunxiNeural",         // 云希：青年
+			"zh-CN-YunjianNeural",       // 云健：激昂
+			"zh-CN-YunyangNeural",       // 云扬：成熟
+			"zh-CN-YunjianNeural@deep",  // 云健·低沉：中年、硬汉
+			"zh-CN-YunxiNeural@bright",  // 云希·清亮：少年
+			"zh-TW-YunJheNeural",        // 雲哲：温和（台湾国语）
+			"zh-CN-YunyangNeural@elder", // 云扬·苍老：老者
+			"zh-CN-YunxiNeural@calm",    // 云希·沉稳：书生
+		},
+		Female:  []string{"zh-CN-XiaoyiNeural", "zh-TW-HsiaoChenNeural"},
+		Thought: "zh-CN-XiaoxiaoNeural",
+		System:  "zh-CN-YunyangNeural",
 	}
 }
 
@@ -209,6 +229,8 @@ func LoadTTSConfig() TTSConfig {
 	if data, readErr := os.ReadFile(path); readErr == nil {
 		if jsonErr := json.Unmarshal(data, &cfg); jsonErr != nil {
 			cfg = DefaultTTSConfig()
+		} else {
+			upgradeTTSCasting(&cfg, data)
 		}
 	}
 	normalizeTTSConfig(&cfg)
@@ -307,7 +329,22 @@ func MaskedTTSConfig(cfg TTSConfig) TTSConfig {
 	return masked
 }
 
+// upgradeTTSCasting 把旧版本原样保存的默认男声池升级为当前默认值。
+// 只看文件里的 castingVersion：管理员用当前版本保存过的选择（哪怕恰好是旧的 3 个）保持不变。
+func upgradeTTSCasting(cfg *TTSConfig, persisted []byte) {
+	var meta struct {
+		CastingVersion int `json:"castingVersion"`
+	}
+	if json.Unmarshal(persisted, &meta) != nil || meta.CastingVersion >= ttsCastingVersion {
+		return
+	}
+	if slices.Equal(dedupeTrimmed(cfg.Edge.Casting.Male), legacyEdgeMalePool) {
+		cfg.Edge.Casting.Male = defaultEdgeCasting().Male
+	}
+}
+
 func normalizeTTSConfig(cfg *TTSConfig) {
+	cfg.CastingVersion = ttsCastingVersion
 	cfg.Provider = strings.ToLower(strings.TrimSpace(cfg.Provider))
 	if cfg.Provider == "" {
 		cfg.Provider = TTSProviderEdge
@@ -368,11 +405,10 @@ var edgeVoicePattern = regexp.MustCompile(`^[a-z]{2,3}-[A-Z]{2,3}(-[A-Za-z]{2,20
 
 var openAITTSFormats = map[string]bool{"mp3": true, "opus": true, "aac": true, "flac": true, "wav": true, "pcm": true}
 
+// validateEdgeVoice 接受 Edge 短音色名，以及「音色@声线变体」（见 tts_edge.go）。
 func validateEdgeVoice(voice string) error {
-	if !edgeVoicePattern.MatchString(voice) {
-		return ttsInvalid(fmt.Sprintf("Edge 音色名不合法: %q（示例: zh-CN-XiaoxiaoNeural）", truncateForError(voice)))
-	}
-	return nil
+	_, _, err := parseEdgeVoice(voice)
+	return err
 }
 
 func validateGenericVoice(voice string) error {
