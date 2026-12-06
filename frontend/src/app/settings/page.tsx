@@ -29,6 +29,7 @@ import {
   ChevronRight,
   ChevronDown,
   Mail,
+  Headphones,
   Settings as SettingsIcon,
 } from "lucide-react";
 import { useLocale, useTranslation } from "@/lib/i18n";
@@ -95,6 +96,11 @@ const NASDiagnosticsPanel = dynamic(
   { loading: LoadingSkeleton }
 );
 
+const TtsSettingsPanel = dynamic(
+  () => import("@/components/settings/TtsSettingsPanel").then((mod) => mod.TtsSettingsPanel),
+  { loading: LoadingSkeleton }
+);
+
 /* ── 类型 ── */
 type SettingsTab =
   | "account"
@@ -106,6 +112,7 @@ type SettingsTab =
   | "user-groups"
   | "diagnostics"
   | "reader"
+  | "tts"
   | "about";
 
 interface TabDef {
@@ -142,6 +149,7 @@ export default function SettingsPage() {
   const validTabs: SettingsTab[] = [
     "account",
     "reader",
+    "tts",
     ...(isAdmin
       ? ["site" as const, "ai" as const, "scan-rules" as const, "users" as const, "libraries" as const, "user-groups" as const, "diagnostics" as const]
       : []),
@@ -176,6 +184,7 @@ export default function SettingsPage() {
       tabs: [
         { id: "account", label: "我的账户", icon: <UserCog className="h-[18px] w-[18px]" />, desc: "密码、昵称", keywords: ["密码", "昵称", "password", "profile"] },
         { id: "reader", label: "阅读与显示", icon: <Eye className="h-[18px] w-[18px]" />, desc: "模式、方向、隐私、语言", keywords: ["reader", "reading", "page", "zoom", "direction", "animation", "progress", "阅读器", "阅读", "方向", "缩放", "翻页", "模式", "进度", "隐私", "成人", "封面", "语言", "中文", "英文"] },
+        { id: "tts", label: "听书语音", icon: <Headphones className="h-[18px] w-[18px]" />, desc: isAdmin ? "神经语音、多角色、试听与服务配置" : "神经语音、多角色、试听", keywords: ["听书", "朗读", "语音", "配音", "音色", "多角色", "试听", "TTS", "tts", "speech", "voice", "Edge", "OpenAI", "CosyVoice"] },
       ],
     },
     {
@@ -279,6 +288,7 @@ export default function SettingsPage() {
       {activeTab === "user-groups" && <UserGroupManagementPanel />}
       {activeTab === "diagnostics" && <NASDiagnosticsPanel />}
       {activeTab === "reader" && <ReaderPreferencesPanel />}
+      {activeTab === "tts" && <TtsSettingsPanel />}
       {activeTab === "about" && <AboutPanel />}
     </div>
   );

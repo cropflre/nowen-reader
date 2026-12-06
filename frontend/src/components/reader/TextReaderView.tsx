@@ -8,6 +8,8 @@ import { useAIStatus } from "@/hooks/useAIStatus";
 import { useAuth } from "@/lib/auth-context";
 import { apiPath } from "@/lib/base-path";
 import { idbSave, idbLoad } from "@/lib/idb-backup";
+import { useNeuralTtsPlayer } from "@/hooks/useNeuralTtsPlayer";
+import { fetchTtsStatus, loadWebTtsPreferences, TTS_PREFERENCES_EVENT, type TtsStatus, type WebTtsPreferences } from "@/lib/tts-api";
 import {
   listBookmarks,
   upsertBookmark,
@@ -488,18 +490,56 @@ export default function TextReaderView({
   const [aiTtsError, setAiTtsError] = useState<string | null>(null);
   const [aiTtsCached, setAiTtsCached] = useState(false);
 
+  // 服务器神经语音（章节清单 + <audio>），不可用时回退浏览器 speechSynthesis
+  const [ttsServerStatus, setTtsServerStatus] = useState<TtsStatus | null>(null);
+  const [ttsPrefs, setTtsPrefs] = useState<WebTtsPreferences>(() => loadWebTtsPreferences());
+  const neuralUsable = !!comicId && ttsPrefs.engine !== "browser" && !!ttsServerStatus?.canUse;
+  const neuralChapterEndRef = useRef<() => void>(() => {});
+  const stopTTSRef = useRef<() => void>(() => {});
+  const neural = useNeuralTtsPlayer({
+    rate: ttsRate,
+    onChapterEnd: () => neuralChapterEndRef.current(),
+    onExternalStop: () => stopTTSRef.current(),
+    onPausedChange: (value) => setTtsPaused(value),
+  });
+  const {
+    prime: neuralPrime,
+    start: neuralStart,
+    stop: neuralStop,
+    pause: neuralPause,
+    resume: neuralResume,
+    seek: neuralSeek,
+    active: neuralActive,
+    currentIndex: neuralIndex,
+    manifest: neuralManifest,
+  } = neural;
+  const neuralSegment = neuralActive ? neuralManifest?.segments[neuralIndex] : undefined;
+  // 本次播放使用的方式（用于断点记录）
+  const ttsModeRef = useRef<"neural" | "ai" | "original">("original");
+  // 自动下一章 / 断点续听：目标章节加载完成后再开始播放
+  const pendingAutoStartRef = useRef<{
+    chapter: number;
+    from: number;
+    session: number;
+    resume?: { segmentIndex: number; contentHash?: string };
+  } | null>(null);
+  const [autoStartTick, setAutoStartTick] = useState(0);
+
   // 睡眠定时状态
   const [sleepTimer, setSleepTimer] = useState<number | null>(null); // 分钟数，null 表示未设置
   const [sleepTimerRemaining, setSleepTimerRemaining] = useState(0); // 剩余秒数
   const sleepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sleepTimerStartRef = useRef<number>(0);
   const [showSleepMenu, setShowSleepMenu] = useState(false);
+  const sleepTimerValueRef = useRef<number | null>(null);
+  sleepTimerValueRef.current = sleepTimer;
 
   // 断点续听状态
   const [resumePrompt, setResumePrompt] = useState<{
     chapterIndex: number;
     segmentIndex: number;
     mode: string;
+    contentHash?: string;
   } | null>(null);
 
   // 自动翻页状态
@@ -1164,6 +1204,22 @@ export default function TextReaderView({
     setTtsSupported(typeof window !== 'undefined' && 'speechSynthesis' in window);
   }, []);
 
+  // 服务器神经语音状态与本地偏好（设置页修改后实时生效）
+  useEffect(() => {
+    let cancelled = false;
+    fetchTtsStatus().then((status) => {
+      if (!cancelled) setTtsServerStatus(status);
+    });
+    const onPreferences = () => setTtsPrefs(loadWebTtsPreferences());
+    window.addEventListener(TTS_PREFERENCES_EVENT, onPreferences);
+    window.addEventListener("storage", onPreferences);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(TTS_PREFERENCES_EVENT, onPreferences);
+      window.removeEventListener("storage", onPreferences);
+    };
+  }, []);
+
   // 保存 TTS 语速设置
   useEffect(() => {
     localStorage.setItem("textReaderTtsRate", String(ttsRate));
@@ -1183,6 +1239,7 @@ export default function TextReaderView({
   useEffect(() => {
     if (ttsPlaying) {
       window.speechSynthesis?.cancel();
+      neuralStop();
       setTtsPlaying(false);
       setTtsPaused(false);
     }
@@ -1284,6 +1341,31 @@ export default function TextReaderView({
     window.speechSynthesis.speak(utterance);
   }, [ttsSupported, ttsRate]);
 
+  // 一章播完：「本章结束停止」时停下（断点移到下一章开头），否则翻到下一章，加载完成后继续
+  const finishChapterAndAdvance = useCallback((session: number) => {
+    if (session !== ttsSessionRef.current) return;
+    setTtsPlaying(false);
+    setTtsPaused(false);
+    const hasNext = currentPage < chapters.length - 1;
+    if (sleepTimerValueRef.current === -1) {
+      setSleepTimer(null);
+      if (comicId && hasNext) {
+        localStorage.setItem(`novel-tts-resume-${comicId}`, JSON.stringify({
+          chapterIndex: currentPage + 1,
+          segmentIndex: 0,
+          mode: ttsModeRef.current,
+          timestamp: Date.now(),
+        }));
+      }
+      return;
+    }
+    if (hasNext) {
+      pendingAutoStartRef.current = { chapter: currentPage + 1, from: currentPage, session };
+      onPageChange(currentPage + 1);
+    }
+  }, [comicId, currentPage, chapters.length, onPageChange]);
+  neuralChapterEndRef.current = () => finishChapterAndAdvance(ttsSessionRef.current);
+
   // 播放 AI segments 队列（带会话检查）
   const playSegmentsQueue = useCallback((startIndex: number, session: number) => {
     // 检查会话是否仍然有效
@@ -1291,17 +1373,7 @@ export default function TextReaderView({
 
     if (startIndex >= aiTtsSegments.length) {
       // 当前章节播放完毕，自动下一章
-      setTtsPlaying(false);
-      setTtsPaused(false);
-      if (currentPage < chapters.length - 1) {
-        onPageChange(currentPage + 1);
-        // 使用 ref 存储定时器，以便清除
-        autoNextTimerRef.current = setTimeout(() => {
-          if (session === ttsSessionRef.current) {
-            window.dispatchEvent(new CustomEvent('novel-tts-auto-next'));
-          }
-        }, 1500);
-      }
+      finishChapterAndAdvance(session);
       return;
     }
 
@@ -1314,23 +1386,62 @@ export default function TextReaderView({
         playSegmentsQueue(startIndex + 1, session);
       }, segment.pauseAfterMs || 500);
     });
-  }, [aiTtsSegments, currentPage, chapters.length, onPageChange, speakSegment]);
+  }, [aiTtsSegments, finishChapterAndAdvance, speakSegment]);
 
-  // 开始 TTS 朗读
-  const startTTS = useCallback(async () => {
-    if (!ttsSupported) return;
+  // 开始 TTS 朗读：优先服务器神经语音，不可用时回退浏览器朗读（AI 优化 / 原始）
+  const startTTS = useCallback(async (resume?: { segmentIndex: number; contentHash?: string }) => {
+    const wantNeural = !!comicId && ttsPrefs.engine !== "browser";
+    if (!ttsSupported && !wantNeural) return;
+
+    // 结束上一段神经语音；随后在用户手势内同步解锁 <audio>，之后自动翻章也能出声
+    if (neuralActive) neuralStop();
+    if (wantNeural) neuralPrime();
 
     // 增加会话 ID，取消之前的播放
     const session = ++ttsSessionRef.current;
-    window.speechSynthesis.cancel();
+    window.speechSynthesis?.cancel();
     // 清除之前的 auto-next 定时器
     if (autoNextTimerRef.current) {
       clearTimeout(autoNextTimerRef.current);
       autoNextTimerRef.current = null;
     }
+    pendingAutoStartRef.current = null;
+
+    // 服务器神经语音
+    if (wantNeural) {
+      setTtsPlaying(true);
+      setTtsPaused(false);
+      setShowTtsPanel(true);
+      const status = await fetchTtsStatus();
+      if (session !== ttsSessionRef.current) return;
+      setTtsServerStatus(status);
+      if (status?.canUse && comicId) {
+        const useAi = aiTtsEnabled && aiConfigured;
+        ttsModeRef.current = "neural";
+        const result = await neuralStart({
+          comicId,
+          chapterIndex: currentPage,
+          startIndex: resume?.segmentIndex,
+          expectedContentHash: resume?.contentHash,
+          source: useAi ? "ai" : "auto",
+          multiVoice: ttsPrefs.multiVoice,
+          voice: ttsPrefs.voice || undefined,
+          includeRecap: useAi && aiTtsRecap,
+          title: chapterTitle || chapters[currentPage]?.title,
+        });
+        if (session !== ttsSessionRef.current || result !== "unavailable") return;
+      }
+      // 服务器语音不可用（离线、未开启、无权限）：回退浏览器朗读
+      if (!ttsSupported) {
+        setTtsPlaying(false);
+        setTtsPaused(false);
+        return;
+      }
+    }
 
     // AI 优化朗读模式
     if (aiTtsEnabled && aiConfigured) {
+      ttsModeRef.current = "ai";
       setTtsPlaying(true);
       setTtsPaused(false);
       setShowTtsPanel(true);
@@ -1357,61 +1468,50 @@ export default function TextReaderView({
           setTtsPlaying(false);
           return;
         }
-        speakSegment(text, session, () => {
-          if (session !== ttsSessionRef.current) return;
-          setTtsPlaying(false);
-          setTtsPaused(false);
-          if (currentPage < chapters.length - 1) {
-            onPageChange(currentPage + 1);
-            autoNextTimerRef.current = setTimeout(() => {
-              if (session === ttsSessionRef.current) {
-                window.dispatchEvent(new CustomEvent('novel-tts-auto-next'));
-              }
-            }, 1500);
-          }
-        });
+        speakSegment(text, session, () => finishChapterAndAdvance(session));
       }
       return;
     }
 
     // 原始朗读模式
     const text = getChapterText();
-    if (!text.trim()) return;
-
-    speakSegment(text, session, () => {
-      if (session !== ttsSessionRef.current) return;
+    if (!text.trim()) {
       setTtsPlaying(false);
       setTtsPaused(false);
-      if (currentPage < chapters.length - 1) {
-        onPageChange(currentPage + 1);
-        autoNextTimerRef.current = setTimeout(() => {
-          if (session === ttsSessionRef.current) {
-            window.dispatchEvent(new CustomEvent('novel-tts-auto-next'));
-          }
-        }, 1500);
-      }
-    });
+      return;
+    }
+    ttsModeRef.current = "original";
+
+    speakSegment(text, session, () => finishChapterAndAdvance(session));
     setTtsPlaying(true);
     setTtsPaused(false);
-  }, [ttsSupported, aiTtsEnabled, aiConfigured, aiTtsRecap, getChapterText, speakSegment, prepareAiTts, playSegmentsQueue, currentPage, chapters.length, onPageChange]);
+  }, [comicId, ttsPrefs, ttsSupported, neuralActive, neuralStop, neuralPrime, neuralStart, aiTtsEnabled, aiConfigured, aiTtsRecap, chapterTitle, chapters, currentPage, getChapterText, speakSegment, prepareAiTts, playSegmentsQueue, finishChapterAndAdvance]);
 
   // 暂停/继续 TTS
   const toggleTTSPause = useCallback(() => {
     if (!ttsPlaying) return;
+    if (neuralActive) {
+      // 暂停状态由播放器回调同步到 ttsPaused
+      if (ttsPaused) neuralResume();
+      else neuralPause();
+      return;
+    }
     if (ttsPaused) {
-      window.speechSynthesis.resume();
+      window.speechSynthesis?.resume();
       setTtsPaused(false);
     } else {
-      window.speechSynthesis.pause();
+      window.speechSynthesis?.pause();
       setTtsPaused(true);
     }
-  }, [ttsPlaying, ttsPaused]);
+  }, [ttsPlaying, ttsPaused, neuralActive, neuralPause, neuralResume]);
 
   // 停止 TTS
   const stopTTS = useCallback(() => {
     // 增加会话 ID，使所有旧的回调失效
     ttsSessionRef.current++;
     window.speechSynthesis?.cancel();
+    neuralStop();
+    pendingAutoStartRef.current = null;
     // 清除 auto-next 定时器
     if (autoNextTimerRef.current) {
       clearTimeout(autoNextTimerRef.current);
@@ -1431,7 +1531,8 @@ export default function TextReaderView({
     if (comicId) {
       localStorage.removeItem(`novel-tts-resume-${comicId}`);
     }
-  }, [comicId]);
+  }, [comicId, neuralStop]);
+  stopTTSRef.current = stopTTS;
 
   // 睡眠定时器
   const startSleepTimer = useCallback((minutes: number | 'chapter-end') => {
@@ -1487,14 +1588,22 @@ export default function TextReaderView({
   // 保存断点续听状态
   const saveTtsResumePoint = useCallback(() => {
     if (!comicId || !ttsPlaying) return;
-    const resumeData = {
-      chapterIndex: currentPage,
-      segmentIndex: aiTtsCurrentIndex,
-      mode: aiTtsEnabled ? 'ai' : 'original',
-      timestamp: Date.now(),
-    };
+    const resumeData = neuralActive && neuralManifest
+      ? {
+          chapterIndex: currentPage,
+          segmentIndex: neuralIndex,
+          mode: 'neural',
+          contentHash: neuralManifest.contentHash,
+          timestamp: Date.now(),
+        }
+      : {
+          chapterIndex: currentPage,
+          segmentIndex: aiTtsCurrentIndex,
+          mode: aiTtsEnabled ? 'ai' : 'original',
+          timestamp: Date.now(),
+        };
     localStorage.setItem(`novel-tts-resume-${comicId}`, JSON.stringify(resumeData));
-  }, [comicId, ttsPlaying, currentPage, aiTtsCurrentIndex, aiTtsEnabled]);
+  }, [comicId, ttsPlaying, currentPage, aiTtsCurrentIndex, aiTtsEnabled, neuralActive, neuralManifest, neuralIndex]);
 
   // 检查断点续听
   useEffect(() => {
@@ -1516,26 +1625,55 @@ export default function TextReaderView({
   }, [comicId]);
 
   // 继续听
-  const handleResumeTts = useCallback(async () => {
+  const handleResumeTts = useCallback(() => {
     if (!resumePrompt) return;
-    const { chapterIndex, segmentIndex, mode } = resumePrompt;
+    const { chapterIndex, segmentIndex, mode, contentHash } = resumePrompt;
     setResumePrompt(null);
-
-    // 如果需要跳转章节
-    if (chapterIndex !== currentPage) {
-      onPageChange(chapterIndex);
-      // 等待章节加载后开始播放
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
 
     // 设置 AI 模式
     if (mode === 'ai') {
       setAiTtsEnabled(true);
     }
+    // 在点击中解锁 <audio>：章节加载完成后才真正开播
+    if (comicId && ttsPrefs.engine !== "browser") neuralPrime();
 
-    // 开始播放
-    startTTS();
-  }, [resumePrompt, currentPage, onPageChange, startTTS]);
+    // 跳到断点所在章节，等内容加载完成（且上面的设置生效）后再开始播放
+    pendingAutoStartRef.current = {
+      chapter: chapterIndex,
+      from: currentPage,
+      session: ttsSessionRef.current,
+      resume: mode === 'neural' ? { segmentIndex, contentHash } : undefined,
+    };
+    if (chapterIndex !== currentPage) {
+      onPageChange(chapterIndex);
+    } else {
+      setAutoStartTick((tick) => tick + 1);
+    }
+  }, [resumePrompt, currentPage, onPageChange, comicId, ttsPrefs.engine, neuralPrime]);
+
+  // 自动下一章 / 断点续听：目标章节加载完成后开始播放
+  const startTTSRef = useRef(startTTS);
+  startTTSRef.current = startTTS;
+  useEffect(() => {
+    const pending = pendingAutoStartRef.current;
+    if (!pending) return;
+    if (pending.session !== ttsSessionRef.current) {
+      pendingAutoStartRef.current = null;
+      return;
+    }
+    if (currentPage !== pending.chapter) {
+      // 用户跳到了别的章节：放弃自动开始
+      if (currentPage !== pending.from) pendingAutoStartRef.current = null;
+      return;
+    }
+    if (loading || !chapterLoadedRef.current) return;
+    pendingAutoStartRef.current = null;
+    const { session, resume } = pending;
+    autoNextTimerRef.current = setTimeout(() => {
+      autoNextTimerRef.current = null;
+      if (session === ttsSessionRef.current) void startTTSRef.current(resume);
+    }, 300);
+  }, [currentPage, loading, autoStartTick]);
 
   // 定期保存听书进度
   useEffect(() => {
@@ -1554,6 +1692,10 @@ export default function TextReaderView({
 
   // 上一句（AI 模式）
   const ttsPrevSegment = useCallback(() => {
+    if (neuralActive) {
+      neuralSeek(neuralIndex - 1);
+      return;
+    }
     if (!aiTtsEnabled || aiTtsSegments.length === 0) return;
     // 增加会话 ID，取消之前的播放
     const session = ++ttsSessionRef.current;
@@ -1565,10 +1707,14 @@ export default function TextReaderView({
         playSegmentsQueue(prevIndex + 1, session);
       }, aiTtsSegments[prevIndex].pauseAfterMs || 500);
     });
-  }, [aiTtsEnabled, aiTtsSegments, aiTtsCurrentIndex, speakSegment, playSegmentsQueue]);
+  }, [aiTtsEnabled, aiTtsSegments, aiTtsCurrentIndex, speakSegment, playSegmentsQueue, neuralActive, neuralSeek, neuralIndex]);
 
   // 下一句（AI 模式）
   const ttsNextSegment = useCallback(() => {
+    if (neuralActive) {
+      neuralSeek(neuralIndex + 1);
+      return;
+    }
     if (!aiTtsEnabled || aiTtsSegments.length === 0) return;
     // 增加会话 ID，取消之前的播放
     const session = ++ttsSessionRef.current;
@@ -1580,27 +1726,7 @@ export default function TextReaderView({
         playSegmentsQueue(nextIndex + 1, session);
       }, aiTtsSegments[nextIndex].pauseAfterMs || 500);
     });
-  }, [aiTtsEnabled, aiTtsSegments, aiTtsCurrentIndex, speakSegment, playSegmentsQueue]);
-
-  // 监听自动播放下一章事件
-  useEffect(() => {
-    const handleAutoNext = () => {
-      if (ttsPlaying || ttsPaused) return; // 已在播放
-      // 等待章节加载完成
-      if (!chapterLoadedRef.current) {
-        // 延迟重试
-        setTimeout(() => {
-          if (chapterLoadedRef.current && !ttsPlaying && !ttsPaused) {
-            startTTS();
-          }
-        }, 500);
-        return;
-      }
-      startTTS();
-    };
-    window.addEventListener('novel-tts-auto-next', handleAutoNext);
-    return () => window.removeEventListener('novel-tts-auto-next', handleAutoNext);
-  }, [startTTS, ttsPlaying, ttsPaused]);
+  }, [aiTtsEnabled, aiTtsSegments, aiTtsCurrentIndex, speakSegment, playSegmentsQueue, neuralActive, neuralSeek, neuralIndex]);
 
   // ========== 自动翻页 ==========
   // 保存自动翻页速度
@@ -1884,7 +2010,7 @@ export default function TextReaderView({
             <span className="hidden sm:inline ml-1">{t.reader.typesetting}</span>
           </button>
           {/* TTS 和自动翻页在桌面端显示 */}
-          {ttsSupported && (
+          {(ttsSupported || neuralUsable) && (
             <button
               onClick={() => {
                 if (ttsPlaying) {
@@ -2961,14 +3087,24 @@ export default function TextReaderView({
                 <div className="flex items-center gap-2 mt-0.5">
                   {/* 模式标签 */}
                   <span className={`text-[10px] px-1.5 py-0.5 rounded ${
-                    aiTtsEnabled && aiTtsSegments.length > 0
+                    neuralActive || (aiTtsEnabled && aiTtsSegments.length > 0)
                       ? "bg-accent/20 text-accent"
                       : isDark ? "bg-zinc-700 text-zinc-400" : "bg-zinc-200 text-zinc-500"
                   }`}>
-                    {aiTtsEnabled && aiTtsSegments.length > 0 ? "AI" : "原始"}
+                    {neuralActive
+                      ? neural.degraded
+                        ? "神经语音·部分回退"
+                        : neuralManifest?.source === "ai"
+                          ? "神经语音·AI"
+                          : "神经语音"
+                      : aiTtsEnabled && aiTtsSegments.length > 0 ? "AI" : "原始"}
                   </span>
                   {/* 进度 */}
-                  {aiTtsEnabled && aiTtsSegments.length > 0 ? (
+                  {neuralActive && neuralManifest ? (
+                    <span className={`text-[10px] ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
+                      {neuralIndex + 1}/{neuralManifest.segments.length}
+                    </span>
+                  ) : aiTtsEnabled && aiTtsSegments.length > 0 ? (
                     <span className={`text-[10px] ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
                       {aiTtsCurrentIndex + 1}/{aiTtsSegments.length}
                     </span>
@@ -2983,7 +3119,7 @@ export default function TextReaderView({
                 </div>
               </div>
               {/* 状态指示 */}
-              {aiTtsPreparing && (
+              {(aiTtsPreparing || neural.loading) && (
                 <Loader2 className="h-4 w-4 animate-spin text-accent shrink-0" />
               )}
               {aiTtsError && !aiTtsPreparing && (
@@ -3004,7 +3140,9 @@ export default function TextReaderView({
                 {/* 上一句 */}
                 <button
                   onClick={ttsPrevSegment}
-                  disabled={!aiTtsEnabled || aiTtsSegments.length === 0 || aiTtsCurrentIndex <= 0}
+                  disabled={neuralActive
+                    ? !neuralManifest || neuralIndex <= 0
+                    : !aiTtsEnabled || aiTtsSegments.length === 0 || aiTtsCurrentIndex <= 0}
                   className={`rounded-full p-2 transition-colors disabled:opacity-30 ${
                     isDark ? "hover:bg-zinc-700 text-zinc-200" : "hover:bg-zinc-100 text-zinc-700"
                   }`}
@@ -3038,7 +3176,9 @@ export default function TextReaderView({
                 {/* 下一句 */}
                 <button
                   onClick={ttsNextSegment}
-                  disabled={!aiTtsEnabled || aiTtsSegments.length === 0 || aiTtsCurrentIndex >= aiTtsSegments.length - 1}
+                  disabled={neuralActive
+                    ? !neuralManifest || neuralIndex >= neuralManifest.segments.length - 1
+                    : !aiTtsEnabled || aiTtsSegments.length === 0 || aiTtsCurrentIndex >= aiTtsSegments.length - 1}
                   className={`rounded-full p-2 transition-colors disabled:opacity-30 ${
                     isDark ? "hover:bg-zinc-700 text-zinc-200" : "hover:bg-zinc-100 text-zinc-700"
                   }`}
@@ -3055,8 +3195,9 @@ export default function TextReaderView({
                   onChange={(e) => {
                     const rate = parseFloat(e.target.value);
                     setTtsRate(rate);
-                    if (ttsPlaying && !ttsPaused) {
-                      window.speechSynthesis.cancel();
+                    // 神经语音直接调整 playbackRate（保持音高），不必重新开始
+                    if (ttsPlaying && !ttsPaused && !neuralActive) {
+                      window.speechSynthesis?.cancel();
                       setTimeout(() => startTTS(), 100);
                     }
                   }}
@@ -3064,11 +3205,11 @@ export default function TextReaderView({
                     isDark ? "bg-zinc-700 text-zinc-300" : "bg-zinc-100 text-zinc-600"
                   }`}
                 >
-                  <option value={0.5}>0.5x</option>
-                  <option value={0.8}>0.8x</option>
-                  <option value={1.0}>1.0x</option>
-                  <option value={1.5}>1.5x</option>
-                  <option value={2.0}>2.0x</option>
+                  {Array.from(new Set([0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, ttsRate]))
+                    .sort((a, b) => a - b)
+                    .map((value) => (
+                      <option key={value} value={value}>{value}x</option>
+                    ))}
                 </select>
 
                 {/* 睡眠定时 */}
@@ -3147,6 +3288,23 @@ export default function TextReaderView({
               </div>
             </div>
 
+            {/* 神经语音：当前句（含角色名） */}
+            {neuralSegment && (
+              <div className={`mt-2 line-clamp-2 text-[11px] leading-relaxed ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
+                {neuralSegment.speaker && neuralSegment.type === "dialogue" && (
+                  <span className="text-accent">{neuralSegment.speaker}：</span>
+                )}
+                {neuralSegment.text}
+              </div>
+            )}
+            {neuralActive && neural.degraded && (
+              <div className={`mt-2 px-2 py-1.5 rounded-lg text-[10px] ${
+                isDark ? "bg-amber-500/10 text-amber-400" : "bg-amber-50 text-amber-600"
+              }`}>
+                服务器语音暂不可用，部分句子改用浏览器朗读
+              </div>
+            )}
+
             {/* 错误提示 */}
             {aiTtsError && !aiTtsPreparing && (
               <div className={`mt-2 px-2 py-1.5 rounded-lg text-[10px] ${
@@ -3172,7 +3330,7 @@ export default function TextReaderView({
               继续听书？
             </div>
             <div className={`text-[10px] ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
-              第 {resumePrompt.chapterIndex + 1} 章 · {resumePrompt.mode === 'ai' ? 'AI 朗读' : '原始朗读'}
+              第 {resumePrompt.chapterIndex + 1} 章 · {resumePrompt.mode === 'neural' ? '神经语音' : resumePrompt.mode === 'ai' ? 'AI 朗读' : '原始朗读'}
             </div>
           </div>
           <button
