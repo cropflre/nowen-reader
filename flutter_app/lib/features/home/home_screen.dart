@@ -16,6 +16,7 @@ import '../../data/models/comic.dart';
 import '../../data/providers/auth_provider.dart';
 import '../../data/providers/comic_provider.dart';
 import '../../data/providers/server_branding_provider.dart';
+import '../../l10n/app_localizations.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/server_logo.dart';
 
@@ -176,13 +177,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         estimatedFiles += c.editionCount > 1 ? c.editionCount : 1;
       }
     }
-    final parts = <String>['共选中 ${selectedItems.length} 项'];
-    if (seriesCount > 0) parts.add('含 $seriesCount 个目录作品');
-    if (multiFormatCount > 0) parts.add('含 $multiFormatCount 部多格式合并作品');
-    final desc = '${parts.join("，")}，预计涉及 $estimatedFiles 个文件/章节。请选择删除方式：';
+    final l10n = AppLocalizations.of(context);
+    final parts = <String>[
+      l10n.format('batch_delete_selected', {'count': selectedItems.length}),
+    ];
+    if (seriesCount > 0) {
+      parts.add(
+        l10n.format('batch_delete_series_part', {'count': seriesCount}),
+      );
+    }
+    if (multiFormatCount > 0) {
+      parts.add(
+        l10n.format(
+          'batch_delete_multi_format_part',
+          {'count': multiFormatCount},
+        ),
+      );
+    }
+    final sep = l10n.isEnglish ? ', ' : '，';
+    final desc = l10n.format('batch_delete_desc', {
+      'parts': parts.join(sep),
+      'files': estimatedFiles,
+    });
     final res = await showDeleteConfirmDialog(
       context,
-      title: '批量删除 (${selectedItems.length})',
+      title: l10n.format('batch_delete_title', {'count': selectedItems.length}),
       description: desc,
       showEditionOption: multiFormatCount > 0,
     );
@@ -197,12 +216,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       await ref.read(comicListProvider.notifier).loadComics();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已删除 ${selectedItems.length} 项')),
+        SnackBar(
+          content: Text(
+            l10n.format('batch_deleted_toast', {'count': selectedItems.length}),
+          ),
+        ),
       );
     } catch (err) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('批量删除失败: ${extractDeleteErrorMessage(err)}')),
+        SnackBar(
+          content: Text(
+            l10n.format('batch_delete_failed_error', {
+              'error': extractDeleteErrorMessage(err, l10n: l10n),
+            }),
+          ),
+        ),
       );
     }
   }
@@ -252,7 +281,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         : null;
 
     final t = NowenTokens.of(context);
-    final timeInfo = nowenTimeGreeting();
+    final l10n = AppLocalizations.of(context);
+    final timeInfo = nowenTimeGreeting(l10n);
     final filterActive =
         state.params.type != null || (state.params.favoritesOnly == true);
 
@@ -295,7 +325,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   BorderRadius.circular(NowenRadius.pill),
                             ),
                             child: Text(
-                              '已选 ${_selectedIds.length} 项',
+                              l10n.format(
+                                'selected_count',
+                                {'count': _selectedIds.length},
+                              ),
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 13,
@@ -376,16 +409,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ? [
                         _ActionIcon(
                           icon: Icons.done_all_rounded,
-                          tooltip: '全选本页',
+                          tooltip: l10n.translate('select_all_page'),
                           onTap: () => _selectAll(state.comics),
                         ),
                         _ActionIcon(
                           icon: Icons.flip_rounded,
-                          tooltip: '反选',
+                          tooltip: l10n.translate('invert_selection'),
                           onTap: () => _invertSelection(state.comics),
                         ),
                         IconButton(
-                          tooltip: '删除选中',
+                          tooltip: l10n.translate('delete_selected'),
                           icon: Icon(Icons.delete_outline_rounded,
                               color: _selectedIds.isNotEmpty ? cs.error : null),
                           onPressed: _selectedIds.isEmpty
@@ -394,7 +427,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ),
                         _ActionIcon(
                           icon: Icons.close_rounded,
-                          tooltip: '退出多选',
+                          tooltip: l10n.translate('exit_batch_mode'),
                           onTap: _exitBatchMode,
                         ),
                         const SizedBox(width: 10),
@@ -403,19 +436,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         if (isAdmin)
                           _ActionIcon(
                             icon: Icons.checklist_rounded,
-                            tooltip: '批量删除管理',
+                            tooltip: l10n.translate('batch_delete_manage'),
                             onTap: () => setState(() => _batchMode = true),
                           ),
                         _ActionIcon(
                           icon: Icons.collections_bookmark_outlined,
-                          tooltip: '合集',
+                          tooltip: l10n.translate('collections'),
                           onTap: () => context.push('/collections'),
                         ),
                         _ActionIcon(
                           icon: viewMode == ViewMode.grid
                               ? Icons.view_agenda_outlined
                               : Icons.grid_view_rounded,
-                          tooltip: viewMode == ViewMode.grid ? '列表视图' : '网格视图',
+                          tooltip: viewMode == ViewMode.grid
+                              ? l10n.translate('view_list')
+                              : l10n.translate('view_grid'),
                           onTap: () {
                             HapticFeedback.lightImpact();
                             ref.read(viewModeProvider.notifier).state =
@@ -425,7 +460,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           },
                         ),
                         PopupMenuButton<String>(
-                          tooltip: '排序',
+                          tooltip: l10n.translate('sort'),
                           position: PopupMenuPosition.under,
                           onSelected: (sort) {
                             final current = state.params;
@@ -437,18 +472,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 );
                           },
                           itemBuilder: (_) => [
-                            _buildSortItem('addedAt', '最近添加',
+                            _buildSortItem('addedAt', l10n.sortAddedAt,
                                 Icons.schedule_rounded, state.params.sort),
-                            _buildSortItem('title', '标题',
+                            _buildSortItem('title', l10n.sortTitle,
                                 Icons.sort_by_alpha_rounded, state.params.sort),
-                            _buildSortItem('lastReadAt', '最近阅读',
+                            _buildSortItem('lastReadAt', l10n.sortLastRead,
                                 Icons.auto_stories_outlined, state.params.sort),
-                            _buildSortItem('rating', '评分',
+                            _buildSortItem('rating', l10n.sortRating,
                                 Icons.star_outline_rounded, state.params.sort),
                             if (!_seriesView)
                               _buildSortItem(
                                   'pageCount',
-                                  '页数',
+                                  l10n.sortPageCount,
                                   Icons.description_outlined,
                                   state.params.sort),
                           ],
@@ -466,7 +501,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                         ),
                         PopupMenuButton<String>(
-                          tooltip: '筛选',
+                          tooltip: l10n.translate('filter'),
                           position: PopupMenuPosition.under,
                           onSelected: (filter) {
                             final current = state.params;
@@ -493,13 +528,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             }
                           },
                           itemBuilder: (_) => [
-                            _buildFilterItem(
-                                'all', '全部', Icons.apps_rounded, state.params),
-                            _buildFilterItem('comic', '漫画',
+                            _buildFilterItem('all', l10n.filterAll,
+                                Icons.apps_rounded, state.params),
+                            _buildFilterItem('comic', l10n.filterComic,
                                 Icons.photo_library_outlined, state.params),
-                            _buildFilterItem('novel', '小说',
+                            _buildFilterItem('novel', l10n.filterNovel,
                                 Icons.menu_book_outlined, state.params),
-                            _buildFilterItem('favorites', '收藏',
+                            _buildFilterItem('favorites', l10n.filterFavorites,
                                 Icons.favorite_rounded, state.params),
                           ],
                           child: Container(
@@ -596,15 +631,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   /// 书架展示模式：采用 NOWEN 弹性滑动胶囊切换「作品 / 文件」
   Widget _buildShelfModeToggle(ColorScheme cs) {
+    final l10n = AppLocalizations.of(context);
     return NowenSegmentedCapsule(
-      items: const [
+      items: [
         NowenSegmentItem(
           icon: Icons.auto_stories_rounded,
-          label: '作品',
+          label: l10n.translate('shelf_mode_series'),
         ),
         NowenSegmentItem(
           icon: Icons.view_module_rounded,
-          label: '文件',
+          label: l10n.translate('shelf_mode_files'),
         ),
       ],
       selectedIndex: _seriesView ? 0 : 1,
@@ -639,6 +675,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     String? selectedLibId,
     ComicListParams params,
   ) {
+    final l10n = AppLocalizations.of(context);
     return SizedBox(
       height: 34,
       child: ListView(
@@ -647,7 +684,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: ChoiceChip(
-              label: const Text('全部书库'),
+              label: Text(l10n.translate('all_libraries')),
               selected: selectedLibId == null || selectedLibId.isEmpty,
               visualDensity: VisualDensity.compact,
               onSelected: (_) {
@@ -764,6 +801,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final cleanServerUrl = serverUrl.endsWith('/')
         ? serverUrl.substring(0, serverUrl.length - 1)
         : serverUrl;
+    final l10n = AppLocalizations.of(context);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
@@ -798,7 +836,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          '目录分类',
+                          l10n.translate('dir_categories'),
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
@@ -829,7 +867,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
-                        '全部作品',
+                        l10n.translate('dir_all_works'),
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -898,7 +936,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         );
                       },
                       icon: const Icon(Icons.arrow_upward_rounded, size: 13),
-                      label: const Text('返回上级', style: TextStyle(fontSize: 11)),
+                      label: Text(
+                        l10n.translate('dir_back_parent'),
+                        style: const TextStyle(fontSize: 11),
+                      ),
                       style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                         padding: const EdgeInsets.symmetric(
@@ -1001,7 +1042,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    '${node.workCount} 部作品',
+                                    l10n.format(
+                                      'dir_work_count',
+                                      {'count': node.workCount},
+                                    ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -1036,7 +1080,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ? null
                         : () => _setDirectoryPage(
                             directoryContext, directoryPage - 1),
-                    child: const Text('上一页'),
+                    child: Text(l10n.translate('prev_page')),
                   ),
                   Text(
                       '$directoryPage / ${dirData == null || dirData.totalPages < directoryPage ? directoryPage : dirData.totalPages}'),
@@ -1047,7 +1091,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ? null
                         : () => _setDirectoryPage(
                             directoryContext, directoryPage + 1),
-                    child: const Text('下一页'),
+                    child: Text(l10n.translate('next_page')),
                   ),
                 ],
               ),
@@ -1329,6 +1373,7 @@ class _EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = NowenTokens.of(context);
+    final l10n = AppLocalizations.of(context);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -1345,7 +1390,7 @@ class _EmptyState extends StatelessWidget {
               ),
               const SizedBox(height: 20),
               Text(
-                '书库空空如也',
+                l10n.translate('shelf_empty_title'),
                 style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w700,
@@ -1354,7 +1399,7 @@ class _EmptyState extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                '添加一些漫画或小说，开始今天的阅读冒险吧 ✨',
+                l10n.translate('shelf_empty_subtitle'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 13,
@@ -1386,6 +1431,7 @@ class _ComicCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = NowenTokens.of(context);
+    final l10n = AppLocalizations.of(context);
     final rawCover = comic.coverImageUrl?.trim() ?? '';
     final cleanServerUrl = serverUrl.endsWith('/')
         ? serverUrl.substring(0, serverUrl.length - 1)
@@ -1528,7 +1574,10 @@ class _ComicCard extends StatelessWidget {
                             ),
                           ),
                           child: Text(
-                            '${comic.seriesItemCount} 项',
+                            l10n.format(
+                              'count_items',
+                              {'count': comic.seriesItemCount},
+                            ),
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 9.5,
@@ -1555,9 +1604,9 @@ class _ComicCard extends StatelessWidget {
                               ),
                             ],
                           ),
-                          child: const Text(
-                            '小说',
-                            style: TextStyle(
+                          child: Text(
+                            l10n.translate('badge_novel'),
+                            style: const TextStyle(
                               color: Colors.white,
                               fontSize: 9.5,
                               fontWeight: FontWeight.w700,

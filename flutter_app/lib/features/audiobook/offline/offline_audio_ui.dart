@@ -9,6 +9,7 @@ import '../../../data/providers/cache_provider.dart';
 import '../../../data/providers/server_route_provider.dart';
 import '../../../data/services/cache_service.dart';
 import '../../../data/services/offline_library_service.dart';
+import '../../../l10n/app_localizations.dart';
 import '../audiobook_preferences.dart';
 import '../engine/server_neural_engine.dart';
 import 'offline_audio_pack.dart';
@@ -64,20 +65,21 @@ class _OfflineDownloadSheetState extends State<_OfflineDownloadSheet> {
   void initState() {
     super.initState();
     _mode = widget.audioOnly ? OfflineAudioPlan.modeNext10 : 'text';
-    unawaited(ServerNeuralEngine.fetchStatus(widget.apiClient.dio).then((status) {
+    unawaited(
+        ServerNeuralEngine.fetchStatus(widget.apiClient.dio).then((status) {
       if (mounted) setState(() => _status = status);
     }));
   }
 
   bool get _audioAvailable => _status?.canUse ?? false;
 
-  String _audioHint() {
+  String _audioHint(AppLocalizations l10n) {
     final status = _status;
-    if (status == null) return '正在检测服务器语音合成…';
-    if (!status.reachable) return '无法连接服务器';
-    if (!status.enabled) return '服务器未开启语音合成，暂不能下载音频';
-    if (!status.canUse) return '当前账号无权使用服务器语音合成';
-    return '音频由服务器神经语音生成，约 3–5 MB/章，可在离线书架单独清理';
+    if (status == null) return l10n.translate('oa_checking');
+    if (!status.reachable) return l10n.translate('oa_unreachable');
+    if (!status.enabled) return l10n.translate('oa_disabled');
+    if (!status.canUse) return l10n.translate('oa_no_permission');
+    return l10n.translate('oa_hint');
   }
 
   int _count(String mode) => switch (mode) {
@@ -106,21 +108,37 @@ class _OfflineDownloadSheetState extends State<_OfflineDownloadSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
     final remaining = (widget.totalChapters - widget.fromChapter)
         .clamp(0, widget.totalChapters);
     final options = <(String, String, String?)>[
-      if (!widget.audioOnly) ('text', '仅文本（默认）', '下载章节文字，离线阅读和系统/端侧语音朗读'),
+      if (!widget.audioOnly)
+        (
+          'text',
+          l10n.translate('oa_text_only'),
+          l10n.translate('oa_text_only_desc')
+        ),
       (
         OfflineAudioPlan.modeNext10,
-        '文本 + 音频：后续 10 章',
-        '从第 ${widget.fromChapter + 1} 章起 ${_count(OfflineAudioPlan.modeNext10).clamp(0, remaining)} 章'
+        l10n.translate('oa_next_10'),
+        l10n.format('oa_from_chapter_count', {
+          'start': widget.fromChapter + 1,
+          'count': _count(OfflineAudioPlan.modeNext10).clamp(0, remaining),
+        }),
       ),
       (
         OfflineAudioPlan.modeNext30,
-        '文本 + 音频：后续 30 章',
-        '从第 ${widget.fromChapter + 1} 章起 ${_count(OfflineAudioPlan.modeNext30).clamp(0, remaining)} 章'
+        l10n.translate('oa_next_30'),
+        l10n.format('oa_from_chapter_count', {
+          'start': widget.fromChapter + 1,
+          'count': _count(OfflineAudioPlan.modeNext30).clamp(0, remaining),
+        }),
       ),
-      (OfflineAudioPlan.modeAll, '文本 + 音频：全书', '共 ${widget.totalChapters} 章，耗时较长'),
+      (
+        OfflineAudioPlan.modeAll,
+        l10n.translate('oa_all_book'),
+        l10n.format('oa_all_book_desc', {'total': widget.totalChapters}),
+      ),
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
@@ -130,7 +148,10 @@ class _OfflineDownloadSheetState extends State<_OfflineDownloadSheet> {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text(widget.audioOnly ? '下载离线音频' : '离线下载',
+            child: Text(
+                widget.audioOnly
+                    ? l10n.translate('oa_download_title')
+                    : l10n.translate('oa_offline_download_title'),
                 style: theme.textTheme.titleMedium),
           ),
           RadioGroup<String>(
@@ -164,7 +185,8 @@ class _OfflineDownloadSheetState extends State<_OfflineDownloadSheet> {
                     ),
                   ),
                 Expanded(
-                  child: Text(_audioHint(), style: theme.textTheme.bodySmall),
+                  child:
+                      Text(_audioHint(l10n), style: theme.textTheme.bodySmall),
                 ),
               ],
             ),
@@ -176,14 +198,14 @@ class _OfflineDownloadSheetState extends State<_OfflineDownloadSheet> {
               children: [
                 TextButton(
                   onPressed: () => Navigator.pop(context),
-                  child: const Text('取消'),
+                  child: Text(l10n.cancel),
                 ),
                 const SizedBox(width: 8),
                 FilledButton(
                   onPressed: _mode != 'text' && !_audioAvailable
                       ? null
                       : () => unawaited(_confirm()),
-                  child: const Text('开始下载'),
+                  child: Text(l10n.translate('oa_start_download')),
                 ),
               ],
             ),
@@ -258,23 +280,36 @@ class OfflineAudioStatusRow extends StatelessWidget {
       listenable: service,
       builder: (context, _) {
         final theme = Theme.of(context);
+        final l10n = AppLocalizations.of(context);
         final job = service.job(entry.comicId);
         final running = job?.state == OfflineAudioJobState.running;
         final hasAudio = entry.audioChapters > 0 || entry.audioBytes > 0;
         final String text;
         if (running) {
           final chapter = job!.currentChapter >= 0
-              ? ' · 第 ${job.currentChapter + 1} 章 ${job.segmentsDone}/${job.segmentsTotal}'
+              ? l10n.format('oa_downloading_chapter_seg', {
+                  'chapter': job.currentChapter + 1,
+                  'done': job.segmentsDone,
+                  'total': job.segmentsTotal,
+                })
               : '';
-          text = '音频下载中 ${job.chaptersDone}/${job.chaptersTotal} 章$chapter';
+          text = l10n.format('oa_downloading_progress', {
+            'done': job.chaptersDone,
+            'total': job.chaptersTotal,
+            'chapter': chapter,
+          });
         } else if (job?.state == OfflineAudioJobState.failed) {
-          text = job!.error ?? '音频下载失败';
+          text = job!.error ?? l10n.translate('oa_download_failed');
         } else if (hasAudio) {
-          text = '离线音频 ${entry.audioChapters} 章 · '
-              '${formatOfflineAudioBytes(entry.audioBytes)}'
-              '${job?.state == OfflineAudioJobState.paused ? ' · 已暂停' : ''}';
+          text = l10n.format('oa_ready_status', {
+            'chapters': entry.audioChapters,
+            'size': formatOfflineAudioBytes(entry.audioBytes),
+            'paused': job?.state == OfflineAudioJobState.paused
+                ? l10n.translate('oa_paused_suffix')
+                : '',
+          });
         } else {
-          text = '无离线音频';
+          text = l10n.translate('oa_none');
         }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -298,7 +333,7 @@ class OfflineAudioStatusRow extends StatelessWidget {
                 ),
                 if (running)
                   IconButton(
-                    tooltip: '暂停音频下载',
+                    tooltip: l10n.translate('oa_pause_tooltip'),
                     visualDensity: VisualDensity.compact,
                     onPressed: () => service.pause(entry.comicId),
                     icon: const Icon(Icons.pause_rounded, size: 20),
@@ -307,20 +342,22 @@ class OfflineAudioStatusRow extends StatelessWidget {
                   if (job?.state == OfflineAudioJobState.paused ||
                       job?.state == OfflineAudioJobState.failed)
                     IconButton(
-                      tooltip: offline ? '联网后继续' : '继续下载音频',
+                      tooltip: offline
+                          ? l10n.translate('oa_resume_online_tooltip')
+                          : l10n.translate('oa_resume_tooltip'),
                       visualDensity: VisualDensity.compact,
                       onPressed: offline ? null : onResume,
                       icon: const Icon(Icons.play_arrow_rounded, size: 20),
                     ),
                   IconButton(
-                    tooltip: '下载离线音频',
+                    tooltip: l10n.translate('oa_download_title'),
                     visualDensity: VisualDensity.compact,
                     onPressed: offline ? null : onDownload,
                     icon: const Icon(Icons.library_music_outlined, size: 20),
                   ),
                   if (hasAudio)
                     IconButton(
-                      tooltip: '仅清理音频',
+                      tooltip: l10n.translate('oa_delete_only_tooltip'),
                       visualDensity: VisualDensity.compact,
                       onPressed: onDeleteAudio,
                       icon: Icon(Icons.music_off_outlined,
@@ -342,20 +379,22 @@ class OfflineAudioStatusRow extends StatelessWidget {
 }
 
 /// 「仅清理音频」确认。
-Future<bool> confirmDeleteOfflineAudio(BuildContext context, String title) async {
+Future<bool> confirmDeleteOfflineAudio(
+    BuildContext context, String title) async {
+  final l10n = AppLocalizations.of(context);
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
-      title: const Text('清理离线音频'),
-      content: Text('只删除《$title》的离线音频，保留文字缓存和阅读进度。'),
+      title: Text(l10n.translate('oa_clear_title')),
+      content: Text(l10n.format('oa_clear_confirm', {'title': title})),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('取消'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('清理'),
+          child: Text(l10n.translate('oa_clear_action')),
         ),
       ],
     ),
@@ -389,13 +428,14 @@ void _showSnack(BuildContext context, String message) {
 
 Future<bool> _canTalkToServer(
     BuildContext context, WidgetRef ref, String comicId) async {
+  final l10n = AppLocalizations.of(context);
   if (ref.read(authProvider).isOffline) {
-    _showSnack(context, '下载音频需要连接服务器');
+    _showSnack(context, l10n.translate('oa_need_server'));
     return false;
   }
   if (!await offlineBookFromCurrentServer(ref, comicId)) {
     if (context.mounted) {
-      _showSnack(context, '这本书缓存自其他服务器，切换到该服务器后再下载音频');
+      _showSnack(context, l10n.translate('oa_other_server'));
     }
     return false;
   }

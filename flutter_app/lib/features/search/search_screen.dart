@@ -9,6 +9,7 @@ import '../../data/api/comic_api.dart';
 import '../../data/models/comic.dart';
 import '../../data/providers/auth_provider.dart';
 import '../../data/providers/comic_provider.dart';
+import '../../l10n/app_localizations.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/authenticated_image.dart';
 import '../../widgets/comic_list_tile.dart';
@@ -110,6 +111,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final t = NowenTokens.of(context);
+    final l10n = AppLocalizations.of(context);
     final serverUrl = ref.watch(authProvider).serverUrl;
     final viewMode = ref.watch(viewModeProvider);
     final hasAnyFilter = _searchCtrl.text.trim().isNotEmpty ||
@@ -134,7 +136,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '发现与搜索',
+                            l10n.translate('search_page_title'),
                             style: TextStyle(
                               fontSize: 22,
                               fontWeight: FontWeight.w800,
@@ -144,7 +146,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '按书名、作者或彩色标签探索书库',
+                            l10n.translate('search_page_subtitle'),
                             style: TextStyle(
                               fontSize: 12,
                               color: t.textSecondary,
@@ -156,14 +158,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     if (hasAnyFilter)
                       NowenIconPillButton(
                         icon: Icons.restart_alt_rounded,
-                        tooltip: '重置条件',
+                        tooltip: l10n.translate('search_reset'),
                         onTap: _clearAllFilters,
                       ),
                     NowenIconPillButton(
                       icon: viewMode == ViewMode.grid
                           ? Icons.view_agenda_outlined
                           : Icons.grid_view_rounded,
-                      tooltip: viewMode == ViewMode.grid ? '列表视图' : '网格视图',
+                      tooltip: viewMode == ViewMode.grid
+                          ? l10n.translate('view_list')
+                          : l10n.translate('view_grid'),
                       onTap: () {
                         HapticFeedback.lightImpact();
                         ref.read(viewModeProvider.notifier).state =
@@ -218,7 +222,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             fontWeight: FontWeight.w500,
                           ),
                           decoration: InputDecoration(
-                            hintText: '搜索漫画、小说、作者…',
+                            hintText: l10n.translate('search_hint'),
                             hintStyle: TextStyle(color: t.textMuted),
                             border: InputBorder.none,
                             enabledBorder: InputBorder.none,
@@ -275,9 +279,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                       color: Colors.white,
                                     ),
                                   )
-                                : const Text(
-                                    '搜索',
-                                    style: TextStyle(
+                                : Text(
+                                    l10n.search,
+                                    style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 13,
                                       fontWeight: FontWeight.w700,
@@ -372,7 +376,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 ),
                                 const SizedBox(height: 18),
                                 Text(
-                                  _hasSearched ? '没有找到相关作品' : '想读点什么？',
+                                  _hasSearched
+                                      ? l10n
+                                          .translate('search_no_results_title')
+                                      : l10n.translate('search_prompt_title'),
                                   style: TextStyle(
                                     color: t.textPrimary,
                                     fontSize: 16,
@@ -382,8 +389,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 const SizedBox(height: 6),
                                 Text(
                                   _hasSearched
-                                      ? '试试换个关键词，或者点上面的彩色标签逛逛'
-                                      : '输入书名、作者，或直接点选上方标签快速筛选 ✨',
+                                      ? l10n.translate('search_no_results_desc')
+                                      : l10n.translate('search_prompt_desc'),
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
                                     color: t.textSecondary,
@@ -401,7 +408,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                           Padding(
                             padding: const EdgeInsets.fromLTRB(18, 2, 18, 10),
                             child: NowenSectionHeader(
-                              title: '搜索结果',
+                              title: l10n.translate('search_results'),
                               icon: Icons.auto_awesome_rounded,
                               badge: '${_results.length}',
                             ),
@@ -482,6 +489,7 @@ class _SearchGridCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = NowenTokens.of(context);
+    final l10n = AppLocalizations.of(context);
     final thumbUrl = getImageUrl(serverUrl, comic.id, thumbnail: true);
 
     return NowenBouncyTap(
@@ -528,9 +536,9 @@ class _SearchGridCard extends StatelessWidget {
                             borderRadius:
                                 BorderRadius.circular(NowenRadius.pill),
                           ),
-                          child: const Text(
-                            '小说',
-                            style: TextStyle(
+                          child: Text(
+                            l10n.translate('badge_novel'),
+                            style: const TextStyle(
                               color: Colors.white,
                               fontSize: 9.5,
                               fontWeight: FontWeight.w700,

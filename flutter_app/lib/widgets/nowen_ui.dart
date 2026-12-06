@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app/nowen_tokens.dart';
+import '../l10n/app_localizations.dart';
 
 /// ─── NOWEN 三层氛围背景（移动端性能友好：静态多层渐变，无耗电超大模糊球） ───
 class NowenBackdrop extends StatelessWidget {
@@ -800,17 +801,32 @@ class NowenIconPillButton extends StatelessWidget {
   }
 }
 
-/// ─── 灵动时间问候小语（首页趣味陪伴感） ───
-({String greeting, IconData icon}) nowenTimeGreeting() {
+/// ─── 灵动时间问候小语（首页趣味陪伴感，支持中英双语） ───
+({String greeting, IconData icon}) nowenTimeGreeting(AppLocalizations l10n) {
   final hour = DateTime.now().hour;
   if (hour >= 5 && hour < 11) {
-    return (greeting: '早安，翻开新的一章 ✨', icon: Icons.wb_sunny_rounded);
+    return (
+      greeting: l10n.translate('greeting_morning'),
+      icon: Icons.wb_sunny_rounded,
+    );
   } else if (hour >= 11 && hour < 14) {
-    return (greeting: '午间小憩，读两页放松一下', icon: Icons.coffee_rounded);
+    return (
+      greeting: l10n.translate('greeting_noon'),
+      icon: Icons.coffee_rounded,
+    );
   } else if (hour >= 14 && hour < 18) {
-    return (greeting: '午后好时光，沉浸书海吧', icon: Icons.auto_stories_rounded);
+    return (
+      greeting: l10n.translate('greeting_afternoon'),
+      icon: Icons.auto_stories_rounded,
+    );
   } else if (hour >= 18 && hour < 23) {
-    return (greeting: '晚风正好，挑一本喜欢的看', icon: Icons.nights_stay_rounded);
+    return (
+      greeting: l10n.translate('greeting_evening'),
+      icon: Icons.nights_stay_rounded,
+    );
   }
-  return (greeting: '深夜静读模式，注意护眼哦', icon: Icons.bedtime_rounded);
+  return (
+    greeting: l10n.translate('greeting_night'),
+    icon: Icons.bedtime_rounded,
+  );
 }

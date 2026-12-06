@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nowen_reader/data/api/api_client.dart';
@@ -132,7 +133,14 @@ void main() {
         }),
       ],
       child: const MaterialApp(
-        localizationsDelegates: [AppLocalizations.delegate],
+        locale: Locale('zh'),
+        supportedLocales: [Locale('zh'), Locale('en')],
+        localizationsDelegates: [
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
         home: ServerSettingsScreen(),
       ),
     ));

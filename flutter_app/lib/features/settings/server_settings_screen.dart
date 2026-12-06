@@ -21,7 +21,7 @@ class ServerSettingsScreen extends ConsumerWidget {
     final activeUrl = ref.watch(serverUrlProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('服务器设置')),
+      appBar: AppBar(title: Text(l10n.translate('srv_settings_title'))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         children: [
@@ -40,8 +40,8 @@ class ServerSettingsScreen extends ConsumerWidget {
               children: [
                 ListTile(
                   leading: Icon(Icons.history_rounded, color: colors.primary),
-                  title: const Text('服务器列表'),
-                  subtitle: const Text('管理之前登录过的服务器'),
+                  title: Text(l10n.translate('srv_list_title')),
+                  subtitle: Text(l10n.translate('srv_list_desc')),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => showModalBottomSheet<void>(
                     context: context,
@@ -54,7 +54,7 @@ class ServerSettingsScreen extends ConsumerWidget {
                   leading:
                       Icon(Icons.swap_horiz_rounded, color: colors.primary),
                   title: Text(l10n.switchServer),
-                  subtitle: const Text('连接其他服务器'),
+                  subtitle: Text(l10n.translate('srv_switch_desc')),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () async {
                     await ref.read(authProvider.notifier).logout();
@@ -125,7 +125,12 @@ class _ServerHistorySheetState extends ConsumerState<_ServerHistorySheet> {
       if (context.mounted) context.go('/login');
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('无法连接到 ${record.url}')),
+        SnackBar(
+          content: Text(
+            AppLocalizations.of(context)
+                .format('srv_cannot_connect_url', {'url': record.url}),
+          ),
+        ),
       );
     }
   }
@@ -138,6 +143,7 @@ class _ServerHistorySheetState extends ConsumerState<_ServerHistorySheet> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context);
     final currentUrl = ref.watch(serverRouteProvider).config.primaryUrl;
 
     return DraggableScrollableSheet(
@@ -154,7 +160,7 @@ class _ServerHistorySheetState extends ConsumerState<_ServerHistorySheet> {
               child: Row(
                 children: [
                   Text(
-                    '服务器列表',
+                    l10n.translate('srv_list_title'),
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w700,
@@ -168,7 +174,7 @@ class _ServerHistorySheetState extends ConsumerState<_ServerHistorySheet> {
                       context.go('/server');
                     },
                     icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('添加'),
+                    label: Text(l10n.translate('srv_add')),
                   ),
                 ],
               ),
@@ -194,7 +200,7 @@ class _ServerHistorySheetState extends ConsumerState<_ServerHistorySheet> {
                                   color: cs.onSurfaceVariant.withOpacity(0.3)),
                               const SizedBox(height: 12),
                               Text(
-                                '暂无服务器记录',
+                                l10n.translate('srv_no_history'),
                                 style: TextStyle(
                                   color: cs.onSurfaceVariant.withOpacity(0.5),
                                   fontSize: 14,
@@ -246,6 +252,7 @@ class _ServerRecordTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cs = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context);
     final branding = ref.watch(cachedServerBrandingProvider(record.url));
 
     return Padding(
@@ -300,7 +307,7 @@ class _ServerRecordTile extends ConsumerWidget {
                           if (record.nickname != null &&
                               record.nickname!.isNotEmpty)
                             record.nickname!,
-                          _formatTime(record.lastUsed),
+                          l10n.formatRelativeTime(record.lastUsed),
                         ].join(' · '),
                         style: TextStyle(
                           fontSize: 11,
@@ -319,7 +326,7 @@ class _ServerRecordTile extends ConsumerWidget {
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Text(
-                      '当前',
+                      l10n.translate('srv_current_badge'),
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -339,15 +346,5 @@ class _ServerRecordTile extends ConsumerWidget {
         ),
       ),
     );
-  }
-
-  String _formatTime(DateTime time) {
-    final now = DateTime.now();
-    final diff = now.difference(time);
-    if (diff.inMinutes < 1) return '刚刚';
-    if (diff.inHours < 1) return '${diff.inMinutes}分钟前';
-    if (diff.inDays < 1) return '${diff.inHours}小时前';
-    if (diff.inDays < 30) return '${diff.inDays}天前';
-    return '${time.month}/${time.day}';
   }
 }

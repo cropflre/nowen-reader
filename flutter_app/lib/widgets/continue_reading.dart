@@ -11,6 +11,7 @@ import '../data/api/comic_api.dart';
 import '../data/models/comic.dart';
 import '../data/providers/auth_provider.dart';
 import '../data/providers/comic_provider.dart';
+import '../l10n/app_localizations.dart';
 import 'authenticated_image.dart';
 import 'nowen_ui.dart';
 
@@ -60,16 +61,9 @@ class _ContinueReadingState extends ConsumerState<ContinueReading> {
 
   Future<void> refresh() => _fetchRecent();
 
-  String _formatTime(String dateStr) {
+  String _formatTime(AppLocalizations l10n, String dateStr) {
     try {
-      final date = DateTime.parse(dateStr);
-      final now = DateTime.now();
-      final diff = now.difference(date);
-      if (diff.inMinutes < 1) return '刚刚';
-      if (diff.inMinutes < 60) return '${diff.inMinutes}分钟前';
-      if (diff.inHours < 24) return '${diff.inHours}小时前';
-      if (diff.inDays < 7) return '${diff.inDays}天前';
-      return '${date.month}/${date.day}';
+      return l10n.formatRelativeTime(DateTime.parse(dateStr));
     } catch (_) {
       return '';
     }
@@ -81,6 +75,7 @@ class _ContinueReadingState extends ConsumerState<ContinueReading> {
     if (_loading || _recentComics.isEmpty) return const SizedBox.shrink();
 
     final t = NowenTokens.of(context);
+    final l10n = AppLocalizations.of(context);
     final serverUrl = ref.watch(authProvider).serverUrl;
 
     return Column(
@@ -89,7 +84,7 @@ class _ContinueReadingState extends ConsumerState<ContinueReading> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: NowenSectionHeader(
-            title: '继续阅读',
+            title: l10n.translate('continue_reading'),
             icon: Icons.auto_stories_rounded,
             badge: '${_recentComics.length}',
             showBreathingDot: true,
@@ -133,7 +128,7 @@ class _ContinueReadingState extends ConsumerState<ContinueReading> {
                   return _ContinueReadingCard(
                     comic: comic,
                     serverUrl: serverUrl,
-                    timeStr: _formatTime(comic.lastReadAt!),
+                    timeStr: _formatTime(l10n, comic.lastReadAt!),
                     onTap: () {
                       HapticFeedback.lightImpact();
                       context.push(comic.readerRoute());

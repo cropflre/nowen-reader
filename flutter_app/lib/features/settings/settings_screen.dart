@@ -8,6 +8,7 @@ import '../../data/api/comic_api.dart';
 import '../../data/providers/app_version_provider.dart';
 import '../../data/providers/auth_provider.dart';
 import '../../data/providers/cache_provider.dart';
+import '../../data/providers/locale_provider.dart';
 import '../../data/providers/server_branding_provider.dart';
 import '../../data/providers/server_route_provider.dart';
 import '../../data/providers/theme_provider.dart';
@@ -33,17 +34,19 @@ class SettingsScreen extends ConsumerWidget {
     final routes = ref.watch(serverRouteProvider);
     final branding = ref.watch(currentServerBrandingProvider);
     final themeSettings = ref.watch(nowenThemeProvider);
+    final languageMode = ref.watch(appLocaleProvider);
 
     final latency = routes.latencies[routes.activeUrl];
-    final routeLabel =
-        routes.activeUrl == routes.config.backupUrl ? '备用线路' : '主线路';
+    final routeLabel = routes.activeUrl == routes.config.backupUrl
+        ? l10n.translate('route_backup')
+        : l10n.translate('route_primary');
     final latencyLabel = routes.measuring
-        ? '测速中…'
+        ? l10n.translate('route_measuring')
         : latency != null
             ? '${latency.ceil().clamp(1, 999999)} ms'
             : routes.latencies.containsKey(routes.activeUrl)
-                ? '不可达'
-                : '未检测';
+                ? l10n.translate('route_unreachable')
+                : l10n.translate('route_unchecked');
     final latencyDotColor = routes.measuring
         ? t.info
         : latency != null
@@ -53,7 +56,7 @@ class SettingsScreen extends ConsumerWidget {
                 : t.textMuted;
 
     final serverSubtitle = routes.activeUrl.isEmpty
-        ? '地址、线路与服务器列表'
+        ? l10n.translate('server_settings_subtitle')
         : '$routeLabel · $latencyLabel';
 
     final palettes =
@@ -230,7 +233,7 @@ class SettingsScreen extends ConsumerWidget {
 
               const SizedBox(height: 18),
 
-              // ─── NOWEN 外观与俏皮色板切换卡 ───
+              // ─── NOWEN 外观、色板与语言切换卡 ───
               SlideAndFade(
                 delay: const Duration(milliseconds: 110),
                 child: NowenGlassCard(
@@ -240,24 +243,24 @@ class SettingsScreen extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       NowenSectionHeader(
-                        title: '外观与主题',
+                        title: l10n.translate('appearance_theme'),
                         icon: Icons.palette_rounded,
-                        badge: activePalette.displayName,
+                        badge: l10n.translate('palette_${activePalette.name}'),
                       ),
                       const SizedBox(height: 14),
                       NowenSegmentedCapsule(
-                        items: const [
+                        items: [
                           NowenSegmentItem(
                             icon: Icons.brightness_auto_rounded,
-                            label: '跟随系统',
+                            label: l10n.translate('theme_mode_system'),
                           ),
                           NowenSegmentItem(
                             icon: Icons.wb_sunny_rounded,
-                            label: '白昼',
+                            label: l10n.translate('theme_mode_light'),
                           ),
                           NowenSegmentItem(
                             icon: Icons.nights_stay_rounded,
-                            label: '深空',
+                            label: l10n.translate('theme_mode_dark'),
                           ),
                         ],
                         selectedIndex: switch (themeSettings.themeMode) {
@@ -283,6 +286,8 @@ class SettingsScreen extends ConsumerWidget {
                           for (final palette in palettes)
                             _PaletteSwatchButton(
                               palette: palette,
+                              label: l10n
+                                  .translate('palette_short_${palette.name}'),
                               selected: palette == activePalette,
                               onTap: () {
                                 HapticFeedback.selectionClick();
@@ -292,6 +297,46 @@ class SettingsScreen extends ConsumerWidget {
                               },
                             ),
                         ],
+                      ),
+                      const SizedBox(height: 16),
+                      Divider(height: 0.8, color: t.borderLight),
+                      const SizedBox(height: 14),
+                      NowenSectionHeader(
+                        title: l10n.translate('language_setting'),
+                        icon: Icons.translate_rounded,
+                        iconColor: t.accent,
+                      ),
+                      const SizedBox(height: 12),
+                      NowenSegmentedCapsule(
+                        items: [
+                          NowenSegmentItem(
+                            icon: Icons.language_rounded,
+                            label: l10n.translate('language_system'),
+                          ),
+                          NowenSegmentItem(
+                            icon: Icons.abc_rounded,
+                            label: l10n.translate('language_zh'),
+                          ),
+                          NowenSegmentItem(
+                            icon: Icons.spellcheck_rounded,
+                            label: l10n.translate('language_en'),
+                          ),
+                        ],
+                        selectedIndex: switch (languageMode) {
+                          AppLanguageMode.system => 0,
+                          AppLanguageMode.zh => 1,
+                          AppLanguageMode.en => 2,
+                        },
+                        onChanged: (idx) {
+                          final next = switch (idx) {
+                            1 => AppLanguageMode.zh,
+                            2 => AppLanguageMode.en,
+                            _ => AppLanguageMode.system,
+                          };
+                          ref
+                              .read(appLocaleProvider.notifier)
+                              .setLanguage(next);
+                        },
                       ),
                     ],
                   ),
@@ -330,14 +375,14 @@ class SettingsScreen extends ConsumerWidget {
                     icon: Icons.favorite_rounded,
                     iconColor: const Color(0xFFFF6B6B),
                     title: l10n.favorites,
-                    subtitle: '查看和管理收藏的书籍',
+                    subtitle: l10n.translate('favorites_desc'),
                     onTap: () => context.push('/favorites'),
                   ),
                   _SettingsTile(
                     icon: Icons.collections_bookmark_rounded,
                     iconColor: t.accent,
-                    title: '合集管理',
-                    subtitle: '管理系列分组与合集',
+                    title: l10n.translate('collections_manage'),
+                    subtitle: l10n.translate('collections_manage_desc'),
                     onTap: () => context.push('/collections'),
                   ),
                   const _OfflineCacheTile(),
@@ -353,7 +398,7 @@ class SettingsScreen extends ConsumerWidget {
                       icon: Icons.label_rounded,
                       iconColor: const Color(0xFFF59E0B),
                       title: l10n.tagManager,
-                      subtitle: '管理标签和分类',
+                      subtitle: l10n.translate('tag_manager_desc'),
                       onTap: () => context.push('/tag-manager'),
                     ),
                 ],
@@ -362,7 +407,7 @@ class SettingsScreen extends ConsumerWidget {
               // ─── 管理员工具 ───
               if (isAdmin) ...[
                 const SizedBox(height: 22),
-                const _SectionHeader(title: '管理工具'),
+                _SectionHeader(title: l10n.translate('admin_tools')),
                 const SizedBox(height: 8),
                 _SettingsGroup(
                   children: [
@@ -382,29 +427,29 @@ class SettingsScreen extends ConsumerWidget {
                     _SettingsTile(
                       icon: Icons.cloud_upload_rounded,
                       iconColor: const Color(0xFF3B82F6),
-                      title: '上传文件',
-                      subtitle: '上传漫画/小说到书库',
+                      title: l10n.translate('upload_files'),
+                      subtitle: l10n.translate('upload_files_desc'),
                       onTap: () => context.push('/upload'),
                     ),
                     _SettingsTile(
                       icon: Icons.auto_awesome_rounded,
                       iconColor: const Color(0xFF8B5CF6),
-                      title: '扫描规则',
-                      subtitle: 'AI 智能识别 + 虚拟归类',
+                      title: l10n.translate('scan_rules'),
+                      subtitle: l10n.translate('scan_rules_desc'),
                       onTap: () => context.push('/scan-rules'),
                     ),
                     _SettingsTile(
                       icon: Icons.account_tree_rounded,
                       iconColor: const Color(0xFF14B8A6),
-                      title: '文件夹统计',
-                      subtitle: '查看文件夹层级结构与统计',
+                      title: l10n.translate('folder_tree_stats'),
+                      subtitle: l10n.translate('folder_tree_stats_desc'),
                       onTap: () => context.push('/folder-tree-stats'),
                     ),
                     _SettingsTile(
                       icon: Icons.settings_applications_rounded,
                       iconColor: const Color(0xFF6366F1),
-                      title: '站点设置',
-                      subtitle: '电子书类型识别策略等',
+                      title: l10n.translate('site_settings'),
+                      subtitle: l10n.translate('site_settings_desc'),
                       onTap: () => context.push('/site-settings'),
                     ),
                   ],
@@ -425,15 +470,16 @@ class SettingsScreen extends ConsumerWidget {
                     subtitle: ref.watch(appVersionProvider).when(
                           data: (version) => version,
                           loading: () => '…',
-                          error: (_, __) => '暂时无法读取版本',
+                          error: (_, __) =>
+                              l10n.translate('version_unavailable'),
                         ),
                     showArrow: false,
                   ),
                   _SettingsTile(
                     icon: Icons.auto_stories_rounded,
                     iconColor: t.primary,
-                    title: 'NowenReader',
-                    subtitle: '漫画/小说阅读器',
+                    title: l10n.appTitle,
+                    subtitle: l10n.translate('app_subtitle'),
                     showArrow: false,
                   ),
                 ],
@@ -514,11 +560,13 @@ class _HeroBadge extends StatelessWidget {
 
 class _PaletteSwatchButton extends StatelessWidget {
   final NowenPaletteId palette;
+  final String label;
   final bool selected;
   final VoidCallback onTap;
 
   const _PaletteSwatchButton({
     required this.palette,
+    required this.label,
     required this.selected,
     required this.onTap,
   });
@@ -533,41 +581,50 @@ class _PaletteSwatchButton extends StatelessWidget {
       scaleDown: 0.88,
       child: Column(
         children: [
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 260),
+          AnimatedScale(
+            duration: const Duration(milliseconds: 280),
             curve: NowenMotion.playful,
-            width: selected ? 44 : 38,
-            height: selected ? 44 : 38,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [pTokens.primary, pTokens.accent],
+            scale: selected ? 1.0 : 0.86,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 240),
+              curve: NowenMotion.standard,
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [pTokens.primary, pTokens.accent],
+                ),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: selected
+                      ? Colors.white
+                      : pTokens.primary.withValues(alpha: 0.25),
+                  width: selected ? 2.5 : 1,
+                ),
+                boxShadow: selected
+                    ? [
+                        BoxShadow(
+                          color: pTokens.primary.withValues(alpha: 0.45),
+                          blurRadius: 12,
+                          offset: const Offset(0, 4),
+                        ),
+                      ]
+                    : const [],
               ),
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: selected
-                    ? Colors.white
-                    : pTokens.primary.withValues(alpha: 0.25),
-                width: selected ? 2.5 : 1,
-              ),
-              boxShadow: selected
-                  ? [
-                      BoxShadow(
-                        color: pTokens.primary.withValues(alpha: 0.45),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ]
+              child: selected
+                  ? const Icon(
+                      Icons.check_rounded,
+                      color: Colors.white,
+                      size: 20,
+                    )
                   : null,
             ),
-            child: selected
-                ? const Icon(Icons.check_rounded, color: Colors.white, size: 20)
-                : null,
           ),
           const SizedBox(height: 6),
           Text(
-            palette.displayName.substring(0, 2),
+            label,
             style: TextStyle(
               fontSize: 11,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
@@ -727,6 +784,7 @@ class _OfflineCacheTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
     final entries = ref.watch(cacheEntriesProvider);
     final cachedCount = entries.where((e) => e.isComplete).length;
     final downloadingCount =
@@ -734,17 +792,23 @@ class _OfflineCacheTile extends ConsumerWidget {
 
     String subtitle;
     if (downloadingCount > 0) {
-      subtitle = '下载中 $downloadingCount 本';
+      subtitle = l10n.format(
+        'offline_cache_downloading',
+        {'count': downloadingCount},
+      );
     } else if (cachedCount > 0) {
-      subtitle = '已缓存 $cachedCount 本 · ${cacheService.totalCacheSizeStr}';
+      subtitle = l10n.format('offline_cache_cached', {
+        'count': cachedCount,
+        'size': cacheService.totalCacheSizeStr,
+      });
     } else {
-      subtitle = '下载书籍到本地，离线也能阅读';
+      subtitle = l10n.translate('offline_cache_desc');
     }
 
     return _SettingsTile(
       icon: Icons.download_rounded,
       iconColor: const Color(0xFF14B8A6),
-      title: '离线缓存',
+      title: l10n.translate('offline_cache'),
       subtitle: subtitle,
       onTap: () => context.push('/cache'),
     );
@@ -769,14 +833,18 @@ class _ScanLibraryTileState extends ConsumerState<_ScanLibraryTile> {
       final api = ref.read(comicApiProvider);
       await api.triggerSync();
       if (mounted) {
+        final l10n = AppLocalizations.of(context);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('扫描文库已触发，后台正在同步...')),
+          SnackBar(content: Text(l10n.translate('scan_library_triggered'))),
         );
       }
     } catch (e) {
       if (mounted) {
+        final l10n = AppLocalizations.of(context);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('扫描失败: $e')),
+          SnackBar(
+            content: Text(l10n.format('scan_library_failed', {'error': e})),
+          ),
         );
       }
     } finally {
@@ -786,11 +854,12 @@ class _ScanLibraryTileState extends ConsumerState<_ScanLibraryTile> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return _SettingsTile(
       icon: _scanning ? Icons.sync_rounded : Icons.refresh_rounded,
       iconColor: const Color(0xFF10B981),
-      title: '扫描文库',
-      subtitle: '重新扫描漫画和电子书目录',
+      title: l10n.translate('scan_library'),
+      subtitle: l10n.translate('scan_library_desc'),
       onTap: _scanning ? null : _triggerScan,
     );
   }

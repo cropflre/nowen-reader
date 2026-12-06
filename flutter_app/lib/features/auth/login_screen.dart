@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../data/providers/auth_provider.dart';
 import '../../data/providers/server_branding_provider.dart';
+import '../../l10n/app_localizations.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/server_logo.dart';
 
@@ -85,87 +86,89 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
 
     return Scaffold(
       body: _bgAnimation == null
-        ? const SizedBox.shrink()
-        : AnimatedBuilder(
-        animation: _bgAnimation!,
-        builder: (context, child) {
-          final animValue = _bgAnimation?.value ?? 0.0;
-          return Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: isDark
-                    ? [
-                        Color.lerp(const Color(0xFF0F0F0F), cs.primary.withOpacity(0.15), animValue)!,
-                        const Color(0xFF0F0F0F),
-                      ]
-                    : [
-                        Color.lerp(const Color(0xFFFAFAF9), cs.primary.withOpacity(0.06), animValue)!,
-                        const Color(0xFFFAFAF9),
+          ? const SizedBox.shrink()
+          : AnimatedBuilder(
+              animation: _bgAnimation!,
+              builder: (context, child) {
+                final animValue = _bgAnimation?.value ?? 0.0;
+                return Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: isDark
+                          ? [
+                              Color.lerp(const Color(0xFF0F0F0F),
+                                  cs.primary.withOpacity(0.15), animValue)!,
+                              const Color(0xFF0F0F0F),
+                            ]
+                          : [
+                              Color.lerp(const Color(0xFFFAFAF9),
+                                  cs.primary.withOpacity(0.06), animValue)!,
+                              const Color(0xFFFAFAF9),
+                            ],
+                      stops: const [0.0, 0.45],
+                    ),
+                  ),
+                  child: child,
+                );
+              },
+              child: SafeArea(
+                child: Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(height: 48),
+
+                        // ═══════════════════════════════════
+                        // ─── Logo + 标题 ───
+                        // ═══════════════════════════════════
+                        _buildLogoSection(cs, authState),
+                        const SizedBox(height: 44),
+
+                        // ═══════════════════════════════════
+                        // ─── 表单卡片 ───
+                        // ═══════════════════════════════════
+                        _buildFormCard(cs, isDark, authState),
+
+                        // ─── 错误提示 ───
+                        if (authState.error != null) ...[
+                          const SizedBox(height: 12),
+                          _buildErrorBanner(cs, authState.error!),
+                        ],
+
+                        const SizedBox(height: 24),
+
+                        // ═══════════════════════════════════
+                        // ─── 提交按钮 ───
+                        // ═══════════════════════════════════
+                        _buildSubmitButton(cs, authState),
+                        const SizedBox(height: 20),
+
+                        // ─── 切换登录/注册 ───
+                        if (!authState.needsSetup) _buildToggleLink(cs),
+
+                        const SizedBox(height: 12),
+
+                        // ─── 切换服务器 ───
+                        _buildServerLink(cs),
+
+                        const SizedBox(height: 48),
                       ],
-                stops: const [0.0, 0.45],
+                    ),
+                  ),
+                ),
               ),
             ),
-            child: child,
-          );
-        },
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(height: 48),
-
-                  // ═══════════════════════════════════
-                  // ─── Logo + 标题 ───
-                  // ═══════════════════════════════════
-                  _buildLogoSection(cs, authState),
-                  const SizedBox(height: 44),
-
-                  // ═══════════════════════════════════
-                  // ─── 表单卡片 ───
-                  // ═══════════════════════════════════
-                  _buildFormCard(cs, isDark, authState),
-
-                  // ─── 错误提示 ───
-                  if (authState.error != null) ...[
-                    const SizedBox(height: 12),
-                    _buildErrorBanner(cs, authState.error!),
-                  ],
-
-                  const SizedBox(height: 24),
-
-                  // ═══════════════════════════════════
-                  // ─── 提交按钮 ───
-                  // ═══════════════════════════════════
-                  _buildSubmitButton(cs, authState),
-                  const SizedBox(height: 20),
-
-                  // ─── 切换登录/注册 ───
-                  if (!authState.needsSetup)
-                    _buildToggleLink(cs),
-
-                  const SizedBox(height: 12),
-
-                  // ─── 切换服务器 ───
-                  _buildServerLink(cs),
-
-                  const SizedBox(height: 48),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 
   // ─── Logo 区域 ───
   Widget _buildLogoSection(ColorScheme cs, AuthState authState) {
     final branding = ref.watch(currentServerBrandingProvider);
+    final l10n = AppLocalizations.of(context);
     return SlideAndFade(
       duration: const Duration(milliseconds: 600),
       child: Column(
@@ -200,7 +203,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             ),
           ),
           const SizedBox(height: 28),
-
           Text(
             branding.name,
             maxLines: 2,
@@ -213,11 +215,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             ),
           ),
           const SizedBox(height: 12),
-
           Text(
             authState.needsSetup
-                ? '创建管理员'
-                : (_isRegister ? '创建账户' : '欢迎回来'),
+                ? l10n.translate('login_create_admin')
+                : (_isRegister
+                    ? l10n.translate('login_create_account')
+                    : l10n.translate('login_welcome_back')),
             style: TextStyle(
               fontSize: 26,
               fontWeight: FontWeight.w800,
@@ -226,11 +229,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             ),
           ),
           const SizedBox(height: 8),
-
           Text(
             authState.needsSetup
-                ? '首次使用，请创建管理员账户'
-                : (_isRegister ? '注册一个新账户开始阅读' : '登录以继续你的阅读之旅'),
+                ? l10n.translate('login_first_setup_desc')
+                : (_isRegister
+                    ? l10n.translate('login_register_desc')
+                    : l10n.translate('login_signin_desc')),
             style: TextStyle(
               fontSize: 14,
               color: cs.onSurfaceVariant.withOpacity(0.55),
@@ -244,6 +248,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
 
   // ─── 表单卡片 ───
   Widget _buildFormCard(ColorScheme cs, bool isDark, AuthState authState) {
+    final l10n = AppLocalizations.of(context);
     return SlideAndFade(
       delay: const Duration(milliseconds: 150),
       duration: const Duration(milliseconds: 500),
@@ -270,8 +275,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             // 用户名
             _LoginTextField(
               controller: _usernameCtrl,
-              label: '用户名',
-              hint: '请输入用户名',
+              label: l10n.translate('username'),
+              hint: l10n.translate('login_username_hint'),
               icon: Icons.person_outline_rounded,
               textInputAction: TextInputAction.next,
             ),
@@ -285,8 +290,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                       padding: const EdgeInsets.only(top: 14),
                       child: _LoginTextField(
                         controller: _nicknameCtrl,
-                        label: '昵称（可选）',
-                        hint: '给自己取个名字',
+                        label: l10n.translate('login_nickname_optional'),
+                        hint: l10n.translate('login_nickname_hint'),
                         icon: Icons.badge_outlined,
                         textInputAction: TextInputAction.next,
                       ),
@@ -299,13 +304,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             // 密码
             _LoginTextField(
               controller: _passwordCtrl,
-              label: '密码',
-              hint: '请输入密码',
+              label: l10n.translate('password'),
+              hint: l10n.translate('login_password_hint'),
               icon: Icons.lock_outline_rounded,
               obscureText: _obscurePassword,
               onSubmitted: (_) => _submit(),
               suffixIcon: GestureDetector(
-                onTap: () => setState(() => _obscurePassword = !_obscurePassword),
+                onTap: () =>
+                    setState(() => _obscurePassword = !_obscurePassword),
                 child: Padding(
                   padding: const EdgeInsets.only(right: 12),
                   child: Icon(
@@ -346,7 +352,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                 color: cs.error.withOpacity(0.1),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: Icon(Icons.warning_amber_rounded, size: 16, color: cs.error),
+              child:
+                  Icon(Icons.warning_amber_rounded, size: 16, color: cs.error),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -407,7 +414,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                       ),
                       const SizedBox(width: 12),
                       Text(
-                        '请稍候…',
+                        AppLocalizations.of(context)
+                            .translate('login_please_wait'),
                         style: TextStyle(
                           color: Colors.white.withOpacity(0.9),
                           fontSize: 16,
@@ -420,13 +428,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        _isRegister ? Icons.person_add_rounded : Icons.login_rounded,
+                        _isRegister
+                            ? Icons.person_add_rounded
+                            : Icons.login_rounded,
                         color: Colors.white,
                         size: 20,
                       ),
                       const SizedBox(width: 10),
                       Text(
-                        _isRegister ? '注册' : '登录',
+                        _isRegister
+                            ? AppLocalizations.of(context).translate('register')
+                            : AppLocalizations.of(context).translate('login'),
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 16,
@@ -444,6 +456,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
 
   // ─── 切换登录/注册 ───
   Widget _buildToggleLink(ColorScheme cs) {
+    final l10n = AppLocalizations.of(context);
     return SlideAndFade(
       delay: const Duration(milliseconds: 400),
       duration: const Duration(milliseconds: 400),
@@ -459,14 +472,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Text.rich(
             TextSpan(
-              text: _isRegister ? '已有账户？ ' : '没有账户？ ',
+              text: _isRegister
+                  ? l10n.translate('login_have_account')
+                  : l10n.translate('login_no_account'),
               style: TextStyle(
                 color: cs.onSurfaceVariant.withOpacity(0.5),
                 fontSize: 14,
               ),
               children: [
                 TextSpan(
-                  text: _isRegister ? '去登录' : '去注册',
+                  text: _isRegister
+                      ? l10n.translate('login_go_signin')
+                      : l10n.translate('login_go_register'),
                   style: TextStyle(
                     color: cs.primary,
                     fontWeight: FontWeight.w600,
@@ -482,6 +499,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
 
   // ─── 切换服务器 ───
   Widget _buildServerLink(ColorScheme cs) {
+    final l10n = AppLocalizations.of(context);
     return SlideAndFade(
       delay: const Duration(milliseconds: 450),
       duration: const Duration(milliseconds: 400),
@@ -499,7 +517,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
               ),
               const SizedBox(width: 6),
               Text(
-                '切换服务器',
+                l10n.translate('login_switch_server'),
                 style: TextStyle(
                   color: cs.onSurfaceVariant.withOpacity(0.4),
                   fontSize: 13,

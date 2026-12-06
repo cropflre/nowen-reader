@@ -7,6 +7,7 @@ import '../../data/api/comic_api.dart';
 import '../../data/models/comic.dart';
 import '../../data/providers/auth_provider.dart';
 import '../../data/providers/comic_provider.dart';
+import '../../l10n/app_localizations.dart';
 import '../../widgets/authenticated_image.dart';
 import '../../widgets/comic_list_tile.dart';
 
@@ -92,7 +93,8 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
       setState(() {
         _state = _FavoritesState(
           isLoading: false,
-          error: '加载失败: $e',
+          error: AppLocalizations.of(context)
+              .format('fav_load_failed', {'error': e}),
         );
       });
     }
@@ -138,7 +140,8 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
           isLoading: false,
           hasMore: _state.hasMore,
           page: _state.page,
-          error: '加载更多失败: $e',
+          error: AppLocalizations.of(context)
+              .format('fav_load_more_failed', {'error': e}),
         );
       });
     }
@@ -158,11 +161,12 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
         );
       });
       if (mounted) {
+        final l10n = AppLocalizations.of(context);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('已取消收藏'),
+          SnackBar(
+            content: Text(l10n.translate('removed_from_favorites')),
             behavior: SnackBarBehavior.floating,
-            duration: Duration(seconds: 2),
+            duration: const Duration(seconds: 2),
           ),
         );
       }
@@ -172,20 +176,25 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context);
     final authState = ref.watch(authProvider);
     final serverUrl = authState.serverUrl;
     final viewMode = ref.watch(viewModeProvider);
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('我的收藏 (${_state.comics.length})'),
+        title: Text(
+          l10n.format('fav_title_count', {'count': _state.comics.length}),
+        ),
         actions: [
           // 视图模式切换按钮
           IconButton(
             icon: Icon(
               viewMode == ViewMode.grid ? Icons.view_list : Icons.grid_view,
             ),
-            tooltip: viewMode == ViewMode.grid ? '切换列表模式' : '切换网格模式',
+            tooltip: viewMode == ViewMode.grid
+                ? l10n.translate('switch_to_list')
+                : l10n.translate('switch_to_grid'),
             onPressed: () {
               ref.read(viewModeProvider.notifier).state =
                   viewMode == ViewMode.grid ? ViewMode.list : ViewMode.grid;
@@ -194,7 +203,7 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
           // 排序
           PopupMenuButton<String>(
             icon: const Icon(Icons.sort),
-            tooltip: '排序',
+            tooltip: l10n.translate('sort'),
             onSelected: (sort) {
               setState(() {
                 _sortBy = sort;
@@ -203,16 +212,16 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
               _loadFavorites();
             },
             itemBuilder: (_) => [
-              _buildSortItem('addedAt', '添加时间'),
-              _buildSortItem('title', '标题'),
-              _buildSortItem('lastReadAt', '最近阅读'),
-              _buildSortItem('rating', '评分'),
+              _buildSortItem('addedAt', l10n.translate('sort_added')),
+              _buildSortItem('title', l10n.translate('sort_title')),
+              _buildSortItem('lastReadAt', l10n.translate('sort_recent')),
+              _buildSortItem('rating', l10n.translate('sort_rating')),
             ],
           ),
           // 筛选
           PopupMenuButton<String?>(
             icon: const Icon(Icons.filter_list),
-            tooltip: '筛选',
+            tooltip: l10n.translate('filter'),
             onSelected: (type) {
               setState(() => _typeFilter = type);
               _loadFavorites();
@@ -224,7 +233,7 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
                   children: [
                     if (_typeFilter == null) const Icon(Icons.check, size: 18),
                     if (_typeFilter == null) const SizedBox(width: 8),
-                    const Text('全部'),
+                    Text(l10n.translate('all')),
                   ],
                 ),
               ),
@@ -232,9 +241,10 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
                 value: 'comic',
                 child: Row(
                   children: [
-                    if (_typeFilter == 'comic') const Icon(Icons.check, size: 18),
+                    if (_typeFilter == 'comic')
+                      const Icon(Icons.check, size: 18),
                     if (_typeFilter == 'comic') const SizedBox(width: 8),
-                    const Text('漫画'),
+                    Text(l10n.translate('comics')),
                   ],
                 ),
               ),
@@ -242,9 +252,10 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
                 value: 'novel',
                 child: Row(
                   children: [
-                    if (_typeFilter == 'novel') const Icon(Icons.check, size: 18),
+                    if (_typeFilter == 'novel')
+                      const Icon(Icons.check, size: 18),
                     if (_typeFilter == 'novel') const SizedBox(width: 8),
-                    const Text('小说'),
+                    Text(l10n.translate('novels')),
                   ],
                 ),
               ),
@@ -264,10 +275,10 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
                         Icon(Icons.favorite_border,
                             size: 64, color: cs.onSurfaceVariant),
                         const SizedBox(height: 16),
-                        Text('暂无收藏',
+                        Text(l10n.translate('no_favorites'),
                             style: Theme.of(context).textTheme.titleMedium),
                         const SizedBox(height: 8),
-                        Text('浏览书架并添加收藏',
+                        Text(l10n.translate('brows_and_add'),
                             style: TextStyle(color: cs.onSurfaceVariant)),
                       ],
                     ),
@@ -446,7 +457,7 @@ class _FavoriteGridCard extends StatelessWidget {
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
-                          '小说',
+                          AppLocalizations.of(context).translate('novel'),
                           style: TextStyle(
                             color: cs.onTertiary,
                             fontSize: 10,
@@ -475,4 +486,3 @@ class _FavoriteGridCard extends StatelessWidget {
     );
   }
 }
-

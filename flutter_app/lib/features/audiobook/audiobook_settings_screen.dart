@@ -63,14 +63,23 @@ class _AudioBookSettingsScreenState
           l10n.translate('listening_engine_system'),
       };
 
-  String _serverSubtitle() {
+  String _serverSubtitle(AppLocalizations l10n) {
     final status = _status;
-    if (status == null) return '正在检测服务器语音…';
-    if (!status.reachable) return '无法连接服务器（离线时自动使用本机语音）';
-    if (!status.enabled) return '服务器未开启神经语音合成';
-    if (!status.canUse) return '当前账号无权使用服务器语音';
-    final provider = status.provider.isEmpty ? '' : '（${status.provider}）';
-    return '服务器神经语音可用$provider';
+    if (status == null) return l10n.translate('audiobook_server_checking');
+    if (!status.reachable) {
+      return l10n.translate('audiobook_server_unreachable');
+    }
+    if (!status.enabled) return l10n.translate('audiobook_server_disabled');
+    if (!status.canUse) {
+      return l10n.translate('audiobook_server_no_permission');
+    }
+    if (status.provider.isEmpty) {
+      return l10n.translate('audiobook_server_ready');
+    }
+    return l10n.format(
+      'audiobook_server_ready_provider',
+      {'provider': status.provider},
+    );
   }
 
   @override
@@ -87,7 +96,7 @@ class _AudioBookSettingsScreenState
                 ListTile(
                   leading: const Icon(Icons.dns_outlined),
                   title: Text(l10n.translate('listening_engine_server')),
-                  subtitle: Text(_serverSubtitle()),
+                  subtitle: Text(_serverSubtitle(l10n)),
                 ),
                 const Divider(),
                 _SectionTitle(l10n.translate('audiobook_engine')),
@@ -144,7 +153,14 @@ class _AudioBookSettingsScreenState
                         title: Text(l10n.translate('audiobook_voice_packs')),
                         subtitle: Text(active == null
                             ? l10n.translate('audiobook_voice_packs_desc')
-                            : '当前：${active.spec.name}'),
+                            : l10n.format(
+                                'audiobook_active_pack',
+                                {
+                                  'name': active.spec.localizedName(
+                                    isEnglish: l10n.isEnglish,
+                                  ),
+                                },
+                              )),
                         trailing: const Icon(Icons.chevron_right_rounded),
                         onTap: () => context.push('/settings/voice-packs'),
                       );

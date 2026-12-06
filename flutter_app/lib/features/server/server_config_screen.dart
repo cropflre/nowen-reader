@@ -7,6 +7,7 @@ import '../../data/api/api_client.dart';
 import '../../data/providers/auth_provider.dart';
 import '../../data/providers/server_route_provider.dart';
 import '../../data/providers/server_branding_provider.dart';
+import '../../l10n/app_localizations.dart';
 import '../../widgets/server_logo.dart';
 
 /// 服务器配置页面 —— 首次启动或切换服务器时显示。
@@ -105,14 +106,16 @@ class _ServerConfigScreenState extends ConsumerState<ServerConfigScreen> {
         }
       } else {
         final error = ref.read(authProvider).error;
+        final l10n = AppLocalizations.of(context);
         setState(() {
-          _errorMsg = error ?? '服务器暂时不可达，地址已保存，可进入离线缓存';
+          _errorMsg = error ?? l10n.translate('srv_unreachable_saved');
         });
       }
     } catch (error) {
       if (!mounted) return;
+      final l10n = AppLocalizations.of(context);
       setState(() {
-        _errorMsg = '连接失败：$error\n服务器地址已保留';
+        _errorMsg = l10n.format('srv_connect_failed_saved', {'error': error});
       });
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -127,17 +130,18 @@ class _ServerConfigScreenState extends ConsumerState<ServerConfigScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context);
     final auth = ref.watch(authProvider);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('服务器设置'),
+        title: Text(l10n.translate('srv_settings_title')),
         actions: [
           if (auth.isOffline)
             TextButton.icon(
               onPressed: () => context.go('/cache'),
               icon: const Icon(Icons.cloud_off_rounded),
-              label: const Text('离线书架'),
+              label: Text(l10n.translate('srv_offline_shelf')),
             ),
         ],
       ),
@@ -162,7 +166,7 @@ class _ServerConfigScreenState extends ConsumerState<ServerConfigScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      '连接到 Nowen Reader',
+                      l10n.translate('srv_connect_heading'),
                       textAlign: TextAlign.center,
                       style: theme.textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.w600,
@@ -170,8 +174,7 @@ class _ServerConfigScreenState extends ConsumerState<ServerConfigScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '填写同一服务器的内网和公网地址，自动使用延迟更低的线路。'
-                      '也可以只填写一个地址。配置会保存在本机。',
+                      l10n.translate('srv_connect_desc'),
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
@@ -186,11 +189,11 @@ class _ServerConfigScreenState extends ConsumerState<ServerConfigScreen> {
                       textInputAction: TextInputAction.go,
                       validator: _validateUrl,
                       onFieldSubmitted: (_) => _connect(),
-                      decoration: const InputDecoration(
-                        labelText: '主线路地址',
+                      decoration: InputDecoration(
+                        labelText: l10n.translate('srv_primary_url'),
                         hintText: 'http://192.168.1.100:3000',
-                        prefixIcon: Icon(Icons.link_rounded),
-                        border: OutlineInputBorder(),
+                        prefixIcon: const Icon(Icons.link_rounded),
+                        border: const OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -208,15 +211,15 @@ class _ServerConfigScreenState extends ConsumerState<ServerConfigScreen> {
                         if ((value ?? '').trim().isNotEmpty &&
                             _normalizeUrl(value!) ==
                                 _normalizeUrl(_urlCtrl.text)) {
-                          return '备用线路不能与主线路相同';
+                          return l10n.translate('srv_backup_same_error');
                         }
                         return null;
                       },
-                      decoration: const InputDecoration(
-                        labelText: '备用线路地址（可选）',
+                      decoration: InputDecoration(
+                        labelText: l10n.translate('srv_backup_url'),
                         hintText: 'https://reader.example.com',
-                        prefixIcon: Icon(Icons.alt_route_rounded),
-                        border: OutlineInputBorder(),
+                        prefixIcon: const Icon(Icons.alt_route_rounded),
+                        border: const OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -224,22 +227,23 @@ class _ServerConfigScreenState extends ConsumerState<ServerConfigScreen> {
                       // Flutter 3.32 does not have initialValue yet.
                       // ignore: deprecated_member_use
                       value: _mode,
-                      decoration: const InputDecoration(
-                          labelText: '线路模式', border: OutlineInputBorder()),
-                      items: const [
+                      decoration: InputDecoration(
+                          labelText: l10n.translate('srv_route_mode'),
+                          border: const OutlineInputBorder()),
+                      items: [
                         DropdownMenuItem(
                             value: ServerRouteMode.automatic,
-                            child: Text('自动 · 低延迟优先')),
+                            child: Text(l10n.translate('srv_mode_auto'))),
                         DropdownMenuItem(
                             value: ServerRouteMode.primary,
-                            child: Text('仅使用主线路')),
+                            child: Text(l10n.translate('srv_mode_primary'))),
                         DropdownMenuItem(
                             value: ServerRouteMode.backup,
-                            child: Text('仅使用备用线路')),
+                            child: Text(l10n.translate('srv_mode_backup'))),
                       ],
                       validator: (mode) => mode == ServerRouteMode.backup &&
                               _backupCtrl.text.trim().isEmpty
-                          ? '请先填写备用线路地址'
+                          ? l10n.translate('srv_backup_required')
                           : null,
                       onChanged: _busy
                           ? null
@@ -248,8 +252,7 @@ class _ServerConfigScreenState extends ConsumerState<ServerConfigScreen> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      '首次验证需要两条线路同时可达并登录。验证成功后保留结果；'
-                      '在外网暂时无法访问内网时，仍可使用公网线路。',
+                      l10n.translate('srv_verify_note'),
                       style: theme.textTheme.bodySmall
                           ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                     ),
@@ -295,7 +298,9 @@ class _ServerConfigScreenState extends ConsumerState<ServerConfigScreen> {
                           : const Icon(Icons.login_rounded),
                       label: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Text(_busy ? '正在连接…' : '连接服务器'),
+                        child: Text(_busy
+                            ? l10n.translate('srv_connecting')
+                            : l10n.translate('srv_connect_button')),
                       ),
                     ),
                     if (auth.isOffline) ...[
@@ -303,16 +308,17 @@ class _ServerConfigScreenState extends ConsumerState<ServerConfigScreen> {
                       OutlinedButton.icon(
                         onPressed: () => context.go('/cache'),
                         icon: const Icon(Icons.menu_book_rounded),
-                        label: const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 12),
-                          child: Text('服务器不可达，进入离线书架'),
+                        label: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child:
+                              Text(l10n.translate('srv_offline_enter_shelf')),
                         ),
                       ),
                     ],
                     if (_history.isNotEmpty) ...[
                       const SizedBox(height: 32),
                       Text(
-                        '最近使用',
+                        l10n.translate('srv_recent'),
                         style: theme.textTheme.titleSmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -334,14 +340,16 @@ class _ServerConfigScreenState extends ConsumerState<ServerConfigScreen> {
                               [
                                 record.url,
                                 if (record.username != null)
-                                  '用户：${record.nickname ?? record.username}',
+                                  l10n.format('srv_user_label', {
+                                    'user': record.nickname ?? record.username,
+                                  }),
                               ].join('\n'),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
                             trailing: IconButton(
                               icon: const Icon(Icons.close_rounded),
-                              tooltip: '从历史中移除',
+                              tooltip: l10n.translate('srv_remove_history'),
                               onPressed: _busy
                                   ? null
                                   : () => _removeHistory(record.url),

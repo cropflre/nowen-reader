@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/nowen_tokens.dart';
 import '../../data/models/comic.dart';
 import '../../data/providers/comic_provider.dart';
+import '../../l10n/app_localizations.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/nowen_ui.dart';
 import '../shell/app_shell.dart';
@@ -16,6 +17,7 @@ class StatsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = NowenTokens.of(context);
+    final l10n = AppLocalizations.of(context);
     final statsAsync = ref.watch(statsProvider);
 
     return Scaffold(
@@ -58,7 +60,7 @@ class StatsScreen extends ConsumerWidget {
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        '统计加载失败',
+                        l10n.translate('stats_load_failed'),
                         style: TextStyle(
                           color: t.textPrimary,
                           fontSize: 15,
@@ -76,9 +78,9 @@ class StatsScreen extends ConsumerWidget {
                             borderRadius:
                                 BorderRadius.circular(NowenRadius.pill),
                           ),
-                          child: const Text(
-                            '重新加载',
-                            style: TextStyle(
+                          child: Text(
+                            l10n.translate('stats_reload'),
+                            style: const TextStyle(
                               color: Colors.white,
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
@@ -109,7 +111,7 @@ class StatsScreen extends ConsumerWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '阅读统计',
+                                l10n.translate('stats_title'),
                                 style: TextStyle(
                                   fontSize: 22,
                                   fontWeight: FontWeight.w800,
@@ -119,7 +121,7 @@ class StatsScreen extends ConsumerWidget {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '记录每一段沉浸在字里行间的时光',
+                                l10n.translate('stats_subtitle'),
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: t.textSecondary,
@@ -145,7 +147,7 @@ class StatsScreen extends ConsumerWidget {
                               NowenBreathingDot(color: t.accent, size: 6),
                               const SizedBox(width: 6),
                               Text(
-                                _readerTitle(stats.totalReadTime),
+                                _readerTitle(l10n, stats.totalReadTime),
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
@@ -160,29 +162,29 @@ class StatsScreen extends ConsumerWidget {
                   ),
 
                   // ─── Bento 总览网格 ───
-                  _buildBentoOverview(context, stats),
+                  _buildBentoOverview(context, l10n, stats),
                   const SizedBox(height: 24),
 
                   // ─── 每日阅读趋势 ───
-                  const NowenSectionHeader(
-                    title: '每日阅读',
+                  NowenSectionHeader(
+                    title: l10n.translate('stats_daily'),
                     icon: Icons.bar_chart_rounded,
                     showBreathingDot: true,
                   ),
                   const SizedBox(height: 12),
-                  _buildDailyChart(context, stats),
+                  _buildDailyChart(context, l10n, stats),
                   const SizedBox(height: 24),
 
                   // ─── 最近阅读记录 ───
                   NowenSectionHeader(
-                    title: '最近阅读',
+                    title: l10n.translate('stats_recent'),
                     icon: Icons.history_rounded,
                     badge: stats.safeRecentSessions.isNotEmpty
                         ? '${stats.safeRecentSessions.take(10).length}'
                         : null,
                   ),
                   const SizedBox(height: 12),
-                  _buildRecentSessions(context, stats),
+                  _buildRecentSessions(context, l10n, stats),
                 ],
               ),
             ),
@@ -192,7 +194,11 @@ class StatsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildBentoOverview(BuildContext context, ReadingStats stats) {
+  Widget _buildBentoOverview(
+    BuildContext context,
+    AppLocalizations l10n,
+    ReadingStats stats,
+  ) {
     final t = NowenTokens.of(context);
 
     return Column(
@@ -264,7 +270,7 @@ class StatsScreen extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '累计沉浸阅读',
+                          l10n.translate('stats_total_time'),
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.85),
                             fontSize: 12.5,
@@ -300,9 +306,9 @@ class StatsScreen extends ConsumerWidget {
               child: _BentoMetricCard(
                 icon: Icons.auto_stories_rounded,
                 accentColor: t.accent,
-                label: '阅读场次',
+                label: l10n.translate('stats_sessions'),
                 value: '${stats.totalSessions}',
-                unit: '次',
+                unit: l10n.translate('stats_unit_times'),
               ),
             ),
             const SizedBox(width: 12),
@@ -310,9 +316,9 @@ class StatsScreen extends ConsumerWidget {
               child: _BentoMetricCard(
                 icon: Icons.menu_book_rounded,
                 accentColor: t.primary,
-                label: '已读作品',
+                label: l10n.translate('stats_comics_read'),
                 value: '${stats.totalComicsRead}',
-                unit: '本',
+                unit: l10n.translate('stats_unit_books'),
               ),
             ),
           ],
@@ -321,13 +327,17 @@ class StatsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildDailyChart(BuildContext context, ReadingStats stats) {
+  Widget _buildDailyChart(
+    BuildContext context,
+    AppLocalizations l10n,
+    ReadingStats stats,
+  ) {
     final t = NowenTokens.of(context);
 
     if (stats.safeDailyStats.isEmpty) {
-      return const _EmptyHint(
+      return _EmptyHint(
         icon: Icons.bar_chart_rounded,
-        text: '还没有每日阅读数据，先读几页吧 ✨',
+        text: l10n.translate('stats_daily_empty'),
       );
     }
 
@@ -352,7 +362,10 @@ class StatsScreen extends ConsumerWidget {
                 final ratio = maxVal > 0 ? currentVal / maxVal : 0.0;
                 final isPeak = maxVal > 0 && currentVal == maxVal;
                 final tooltipMsg = allDurationZero
-                    ? '${d.date}\n${d.sessions} 次阅读'
+                    ? l10n.format('stats_daily_tooltip_sessions', {
+                        'date': d.date,
+                        'count': d.sessions,
+                      })
                     : '${d.date}\n${_formatDuration(d.duration)}';
                 return Expanded(
                   child: Padding(
@@ -431,11 +444,15 @@ class StatsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildRecentSessions(BuildContext context, ReadingStats stats) {
+  Widget _buildRecentSessions(
+    BuildContext context,
+    AppLocalizations l10n,
+    ReadingStats stats,
+  ) {
     if (stats.safeRecentSessions.isEmpty) {
-      return const _EmptyHint(
+      return _EmptyHint(
         icon: Icons.history_rounded,
-        text: '还没有阅读足迹',
+        text: l10n.translate('stats_recent_empty'),
       );
     }
 
@@ -451,12 +468,12 @@ class StatsScreen extends ConsumerWidget {
     );
   }
 
-  static String _readerTitle(int seconds) {
-    if (seconds < 600) return '初翻扉页';
-    if (seconds < 3600) return '书页拾光';
-    if (seconds < 18000) return '沉浸读者';
-    if (seconds < 72000) return '书海漫游者';
-    return '深夜藏书家';
+  static String _readerTitle(AppLocalizations l10n, int seconds) {
+    if (seconds < 600) return l10n.translate('stats_rank_1');
+    if (seconds < 3600) return l10n.translate('stats_rank_2');
+    if (seconds < 18000) return l10n.translate('stats_rank_3');
+    if (seconds < 72000) return l10n.translate('stats_rank_4');
+    return l10n.translate('stats_rank_5');
   }
 
   static String _formatDuration(int seconds) {
@@ -589,23 +606,13 @@ class _RecentSessionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = NowenTokens.of(context);
+    final l10n = AppLocalizations.of(context);
     final style = NowenTagStyle.forLabel(session.comicTitle, isDark: t.isDark);
 
     String timeStr = '';
     try {
       final dt = DateTime.parse(session.startedAt).toLocal();
-      final now = DateTime.now();
-      final diff = now.difference(dt);
-      if (diff.inMinutes < 60) {
-        timeStr = '${diff.inMinutes}分钟前';
-      } else if (diff.inHours < 24) {
-        timeStr = '${diff.inHours}小时前';
-      } else if (diff.inDays < 7) {
-        timeStr = '${diff.inDays}天前';
-      } else {
-        timeStr =
-            '${dt.month}/${dt.day} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
-      }
+      timeStr = l10n.formatRelativeTime(dt);
     } catch (_) {
       timeStr = session.startedAt;
     }
@@ -647,7 +654,11 @@ class _RecentSessionTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '第${session.startPage + 1}-${session.endPage + 1}页 · ${_formatDuration(session.duration)}',
+                  l10n.format('stats_page_range', {
+                    'start': session.startPage + 1,
+                    'end': session.endPage + 1,
+                    'duration': _formatDuration(l10n, session.duration),
+                  }),
                   style: TextStyle(
                     fontSize: 12,
                     color: t.textSecondary,
@@ -676,12 +687,14 @@ class _RecentSessionTile extends StatelessWidget {
     );
   }
 
-  static String _formatDuration(int seconds) {
-    if (seconds <= 0) return '未记录';
-    if (seconds < 60) return '$seconds秒';
-    if (seconds < 3600) return '${seconds ~/ 60}分钟';
+  static String _formatDuration(AppLocalizations l10n, int seconds) {
+    if (seconds <= 0) return l10n.translate('stats_unrecorded');
+    if (seconds < 60) return l10n.format('stats_sec', {'n': seconds});
+    if (seconds < 3600) {
+      return l10n.format('stats_min', {'n': seconds ~/ 60});
+    }
     final h = seconds ~/ 3600;
     final m = (seconds % 3600) ~/ 60;
-    return '$h小时$m分钟';
+    return l10n.format('stats_hour_min', {'h': h, 'm': m});
   }
 }

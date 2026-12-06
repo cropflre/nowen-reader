@@ -13,6 +13,7 @@ import '../../widgets/server_logo.dart';
 import '../../data/providers/cache_provider.dart';
 import '../../data/services/cache_service.dart';
 import '../../data/services/offline_library_service.dart';
+import '../../l10n/app_localizations.dart';
 import '../audiobook/offline/offline_audio_ui.dart';
 
 class CacheScreen extends ConsumerStatefulWidget {
@@ -48,6 +49,7 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final auth = ref.watch(authProvider);
     final branding = ref.watch(currentServerBrandingProvider);
     final entries = ref.watch(cacheEntriesProvider);
@@ -62,18 +64,22 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
         title: Row(children: [
           ServerLogo(branding: branding, size: 30),
           const SizedBox(width: 8),
-          Expanded(child: Text('${branding.name} · 离线书架',
-              maxLines: 1, overflow: TextOverflow.ellipsis)),
+          Expanded(
+              child: Text(
+                  l10n.format(
+                      'cache_title_with_brand', {'brand': branding.name}),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis)),
         ]),
         actions: [
           IconButton(
-            tooltip: '服务器设置',
+            tooltip: l10n.translate('srv_settings_title'),
             onPressed: () => context.go('/server'),
             icon: const Icon(Icons.dns_rounded),
           ),
           if (entries.isNotEmpty)
             IconButton(
-              tooltip: '清空所有缓存',
+              tooltip: l10n.translate('cache_clear_all'),
               onPressed: _confirmClearAll,
               icon: const Icon(Icons.delete_sweep_rounded),
             ),
@@ -141,6 +147,7 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
 
   Widget _buildOfflineBanner(AuthState auth) {
     final colors = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
@@ -154,7 +161,7 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              '当前离线，已缓存小说仍可阅读。'
+              '${l10n.translate('cache_offline_banner')}'
               '${auth.serverUrl.isEmpty ? '' : '\n${auth.serverUrl}'}',
               style: TextStyle(color: colors.onErrorContainer),
             ),
@@ -163,7 +170,9 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
             onPressed: _checkingConnection
                 ? null
                 : () => _retryConnection(silent: false),
-            child: Text(_checkingConnection ? '检测中…' : '重新连接'),
+            child: Text(_checkingConnection
+                ? l10n.translate('cache_checking')
+                : l10n.translate('cache_reconnect')),
           ),
         ],
       ),
@@ -176,6 +185,7 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
     required String totalSize,
   }) {
     final colors = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context);
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 16, 16, 8),
       padding: const EdgeInsets.all(18),
@@ -187,19 +197,19 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
         children: [
           _SummaryItem(
             icon: Icons.download_done_rounded,
-            label: '可离线',
-            value: '$completed 本',
+            label: l10n.translate('cache_summary_ready'),
+            value: l10n.format('cache_books_count', {'count': completed}),
           ),
           const _SummaryDivider(),
           _SummaryItem(
             icon: Icons.downloading_rounded,
-            label: '下载中',
-            value: '$downloading 本',
+            label: l10n.translate('cache_summary_downloading'),
+            value: l10n.format('cache_books_count', {'count': downloading}),
           ),
           const _SummaryDivider(),
           _SummaryItem(
             icon: Icons.storage_rounded,
-            label: '占用空间',
+            label: l10n.translate('cache_summary_storage'),
             value: totalSize,
           ),
         ],
@@ -209,28 +219,27 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
 
   Widget _buildEmptyState(bool offline) {
     final colors = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context);
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       children: [
         SizedBox(height: MediaQuery.of(context).size.height * 0.16),
         Icon(
-          offline
-              ? Icons.cloud_off_rounded
-              : Icons.cloud_download_outlined,
+          offline ? Icons.cloud_off_rounded : Icons.cloud_download_outlined,
           size: 72,
           color: colors.onSurfaceVariant.withOpacity(0.25),
         ),
         const SizedBox(height: 16),
         Text(
-          '暂无离线缓存',
+          l10n.translate('cache_empty_title'),
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.titleMedium,
         ),
         const SizedBox(height: 8),
         Text(
           offline
-              ? '联网后在书籍详情页点击“缓存离线”'
-              : '在书籍详情页点击“缓存离线”即可下载',
+              ? l10n.translate('cache_empty_offline_hint')
+              : l10n.translate('cache_empty_online_hint'),
           textAlign: TextAlign.center,
           style: TextStyle(color: colors.onSurfaceVariant),
         ),
@@ -240,7 +249,7 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
             child: OutlinedButton.icon(
               onPressed: () => context.go('/server'),
               icon: const Icon(Icons.settings_ethernet_rounded),
-              label: const Text('检查服务器地址'),
+              label: Text(l10n.translate('cache_check_server')),
             ),
           ),
         ],
@@ -277,7 +286,10 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
 
     if (!silent) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('服务器仍不可达，继续使用离线模式')),
+        SnackBar(
+          content: Text(
+              AppLocalizations.of(context).translate('cache_still_offline')),
+        ),
       );
     }
   }
@@ -287,12 +299,12 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
     final entries = ref.read(cacheEntriesProvider);
     final routeState = ref.read(serverRouteProvider);
     final routes = routeState.verification == ServerRouteVerification.verified
-        ? routeState.config : ServerRouteConfig(primaryUrl: serverUrl);
+        ? routeState.config
+        : ServerRouteConfig(primaryUrl: serverUrl);
     final normalizedServer = routes.canonicalUrl(serverUrl);
 
     for (final entry in entries.where((item) => item.isNovel)) {
-      final manifest =
-          await offlineLibraryService.getManifest(entry.comicId);
+      final manifest = await offlineLibraryService.getManifest(entry.comicId);
       final manifestServer =
           (manifest?.serverUrl ?? '').replaceAll(RegExp(r'/+$'), '');
       if (manifestServer.isNotEmpty &&
@@ -315,19 +327,20 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
   }
 
   Future<void> _deleteEntry(String comicId) async {
+    final l10n = AppLocalizations.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('删除缓存'),
-        content: const Text('确定删除这本书的离线缓存吗？离线音频会一并删除。'),
+        title: Text(l10n.translate('cache_delete_title')),
+        content: Text(l10n.translate('cache_delete_confirm')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('删除'),
+            child: Text(l10n.delete),
           ),
         ],
       ),
@@ -346,7 +359,10 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
     final auth = ref.read(authProvider);
     if (auth.isOffline) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('恢复下载需要连接服务器')),
+        SnackBar(
+          content: Text(AppLocalizations.of(context)
+              .translate('cache_resume_need_server')),
+        ),
       );
       return;
     }
@@ -358,19 +374,20 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
   }
 
   Future<void> _confirmClearAll() async {
+    final l10n = AppLocalizations.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('清空所有缓存'),
-        content: const Text('此操作会删除所有离线书籍（含离线音频）和本地阅读进度，且不可恢复。'),
+        title: Text(l10n.translate('cache_clear_all')),
+        content: Text(l10n.translate('cache_clear_all_confirm')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('清空'),
+            child: Text(l10n.translate('cache_clear_action')),
           ),
         ],
       ),
@@ -411,13 +428,14 @@ class _CacheSettingsCardState extends State<_CacheSettingsCard> {
   @override
   Widget build(BuildContext context) {
     if (!_loaded) return const SizedBox.shrink();
+    final l10n = AppLocalizations.of(context);
     return Card(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: SwitchListTile(
         value: _wifiOnly,
         secondary: const Icon(Icons.wifi_rounded),
-        title: const Text('仅 Wi-Fi 下载'),
-        subtitle: const Text('开启后仅在 Wi-Fi 环境下自动缓存'),
+        title: Text(l10n.translate('cache_wifi_only')),
+        subtitle: Text(l10n.translate('cache_wifi_only_desc')),
         onChanged: (value) async {
           setState(() => _wifiOnly = value);
           await cacheService.saveSettings(wifiOnly: value);
@@ -505,18 +523,23 @@ class _CacheEntryCard extends StatelessWidget {
                   ),
                   if (downloading)
                     IconButton(
-                      tooltip: '暂停',
+                      tooltip:
+                          AppLocalizations.of(context).translate('cache_pause'),
                       onPressed: onPause,
                       icon: const Icon(Icons.pause_rounded),
                     ),
                   if (paused || failed)
                     IconButton(
-                      tooltip: offline ? '联网后继续' : '继续下载',
+                      tooltip: offline
+                          ? AppLocalizations.of(context)
+                              .translate('oa_resume_online_tooltip')
+                          : AppLocalizations.of(context)
+                              .translate('cache_continue_download'),
                       onPressed: offline ? null : onResume,
                       icon: const Icon(Icons.play_arrow_rounded),
                     ),
                   IconButton(
-                    tooltip: '删除',
+                    tooltip: AppLocalizations.of(context).delete,
                     onPressed: onDelete,
                     icon: Icon(
                       Icons.delete_outline_rounded,
@@ -541,7 +564,11 @@ class _CacheEntryCard extends StatelessWidget {
                     onPressed: onOpen,
                     icon: const Icon(Icons.menu_book_rounded),
                     label: Text(
-                      entry.isComplete ? '离线阅读' : '阅读已缓存章节',
+                      entry.isComplete
+                          ? AppLocalizations.of(context)
+                              .translate('cache_read_offline')
+                          : AppLocalizations.of(context)
+                              .translate('cache_read_cached_chapters'),
                     ),
                   ),
                 ),
@@ -584,12 +611,25 @@ class _StatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final (label, color) = switch (status) {
-      CacheStatus.cached => ('已缓存', Colors.green),
-      CacheStatus.downloading => ('下载中', Colors.blue),
-      CacheStatus.paused => ('已暂停', Colors.orange),
-      CacheStatus.failed => ('失败', Colors.red),
-      CacheStatus.notCached => ('未缓存', Colors.grey),
+      CacheStatus.cached => (
+          l10n.translate('cache_status_cached'),
+          Colors.green
+        ),
+      CacheStatus.downloading => (
+          l10n.translate('cache_status_downloading'),
+          Colors.blue
+        ),
+      CacheStatus.paused => (
+          l10n.translate('cache_status_paused'),
+          Colors.orange
+        ),
+      CacheStatus.failed => (l10n.translate('cache_status_failed'), Colors.red),
+      CacheStatus.notCached => (
+          l10n.translate('cache_status_not_cached'),
+          Colors.grey
+        ),
     };
 
     return Container(
@@ -657,10 +697,7 @@ class _SummaryDivider extends StatelessWidget {
     return Container(
       width: 1,
       height: 44,
-      color: Theme.of(context)
-          .colorScheme
-          .onPrimaryContainer
-          .withOpacity(0.18),
+      color: Theme.of(context).colorScheme.onPrimaryContainer.withOpacity(0.18),
     );
   }
 }

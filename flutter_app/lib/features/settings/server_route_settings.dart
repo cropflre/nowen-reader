@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../data/providers/server_route_provider.dart';
+import '../../l10n/app_localizations.dart';
 
 class ServerRouteSettings extends ConsumerWidget {
   const ServerRouteSettings({super.key});
@@ -12,6 +13,7 @@ class ServerRouteSettings extends ConsumerWidget {
     final routes = ref.watch(serverRouteProvider);
     final config = routes.config;
     final colors = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context);
     return Card(
       margin: const EdgeInsets.only(top: 12),
       child: Padding(
@@ -20,27 +22,30 @@ class ServerRouteSettings extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(children: [
-              const Expanded(
-                  child: Text('线路与延迟',
-                      style: TextStyle(fontWeight: FontWeight.w600))),
+              Expanded(
+                  child: Text(l10n.translate('route_title'),
+                      style: const TextStyle(fontWeight: FontWeight.w600))),
               TextButton(
                   onPressed: () => context.push('/server'),
-                  child: const Text('编辑地址')),
+                  child: Text(l10n.translate('route_edit_urls'))),
             ]),
             DropdownButtonFormField<ServerRouteMode>(
               // Keep compatibility with the minimum Flutter 3.32 SDK.
               // ignore: deprecated_member_use
               value: config.mode,
-              decoration: const InputDecoration(labelText: '线路模式'),
+              decoration:
+                  InputDecoration(labelText: l10n.translate('srv_route_mode')),
               items: [
-                const DropdownMenuItem(
+                DropdownMenuItem(
                     value: ServerRouteMode.automatic,
-                    child: Text('自动 · 低延迟优先')),
-                const DropdownMenuItem(
-                    value: ServerRouteMode.primary, child: Text('仅使用主线路')),
+                    child: Text(l10n.translate('srv_mode_auto'))),
+                DropdownMenuItem(
+                    value: ServerRouteMode.primary,
+                    child: Text(l10n.translate('srv_mode_primary'))),
                 if (config.backupUrl.isNotEmpty)
-                  const DropdownMenuItem(
-                      value: ServerRouteMode.backup, child: Text('仅使用备用线路')),
+                  DropdownMenuItem(
+                      value: ServerRouteMode.backup,
+                      child: Text(l10n.translate('srv_mode_backup'))),
               ],
               onChanged: routes.measuring
                   ? null
@@ -71,13 +76,14 @@ class ServerRouteSettings extends ConsumerWidget {
                                       Brightness.dark
                                   ? Colors.green.shade400
                                   : Colors.green.shade700,
-                              semanticLabel: '当前使用线路'),
+                              semanticLabel:
+                                  l10n.translate('route_active_semantic')),
                           const SizedBox(width: 6),
                         ],
                         Flexible(
                           child: Text(
-                              '${url == config.primaryUrl ? '主线路' : '备用线路'}'
-                              '${url == routes.activeUrl ? ' · 当前使用' : ''}',
+                              '${url == config.primaryUrl ? l10n.translate('route_primary') : l10n.translate('route_backup')}'
+                              '${url == routes.activeUrl ? l10n.translate('route_active_suffix') : ''}',
                               style: TextStyle(
                                   color: url == routes.activeUrl
                                       ? colors.primary
@@ -91,17 +97,17 @@ class ServerRouteSettings extends ConsumerWidget {
                   )),
                   const SizedBox(width: 12),
                   Text(routes.measuring
-                      ? '测速中…'
+                      ? l10n.translate('route_measuring')
                       : !routes.latencies.containsKey(url)
-                          ? '未检测'
+                          ? l10n.translate('route_unchecked')
                           : routes.latencies[url] == null
-                              ? '不可达'
+                              ? l10n.translate('route_unreachable')
                               : '${routes.latencies[url]!.ceil().clamp(1, 999999)} ms'),
                 ]),
               ),
             if (config.backupUrl.isNotEmpty) ...[
               const Divider(),
-              Text(_verificationText(routes.verification),
+              Text(_verificationText(l10n, routes.verification),
                   style: TextStyle(
                       fontSize: 13,
                       color: routes.verification ==
@@ -114,12 +120,15 @@ class ServerRouteSettings extends ConsumerWidget {
                     : () => ref
                         .read(serverRouteProvider.notifier)
                         .refresh(verify: true),
-                child: const Text('重新验证线路'),
+                child: Text(l10n.translate('route_reverify')),
               ),
             ],
             if (routes.measuredAt != null)
               Text(
-                  '最近检测：${TimeOfDay.fromDateTime(routes.measuredAt!).format(context)}',
+                  l10n.format('route_last_measured', {
+                    'time': TimeOfDay.fromDateTime(routes.measuredAt!)
+                        .format(context),
+                  }),
                   style:
                       TextStyle(fontSize: 12, color: colors.onSurfaceVariant)),
             Align(
@@ -134,12 +143,10 @@ class ServerRouteSettings extends ConsumerWidget {
                         height: 16,
                         child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.refresh_rounded),
-                label: const Text('重新测速'),
+                label: Text(l10n.translate('route_retest')),
               ),
             ),
-            Text(
-                '前台每 30 秒检测一次；自动模式优先使用低延迟线路，'
-                '延迟接近时保持当前连接。手动模式只测速。响应延迟不代表下载速度。',
+            Text(l10n.translate('route_footer_note'),
                 style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant)),
           ],
         ),
@@ -147,14 +154,18 @@ class ServerRouteSettings extends ConsumerWidget {
     );
   }
 
-  String _verificationText(ServerRouteVerification verification) =>
+  String _verificationText(
+          AppLocalizations l10n, ServerRouteVerification verification) =>
       switch (verification) {
-        ServerRouteVerification.verified => '已验证：两条线路属于同一服务器',
-        ServerRouteVerification.mismatch => '身份不一致：自动模式仅使用主线路，请检查地址',
-        ServerRouteVerification.authenticationRequired => '请先登录，再验证两条线路',
-        ServerRouteVerification.authenticationFailed => '线路认证失败，请确认地址并重新登录后验证',
-        ServerRouteVerification.deferred => '等待两条线路同时可达后验证，当前可用线路可继续使用',
-        ServerRouteVerification.unavailable => '验证接口暂时不可用，请检查地址路径和服务器版本',
-        _ => '两条线路同时可达且登录后，将自动核对服务器身份',
+        ServerRouteVerification.verified => l10n.translate('route_v_verified'),
+        ServerRouteVerification.mismatch => l10n.translate('route_v_mismatch'),
+        ServerRouteVerification.authenticationRequired =>
+          l10n.translate('route_v_auth_required'),
+        ServerRouteVerification.authenticationFailed =>
+          l10n.translate('route_v_auth_failed'),
+        ServerRouteVerification.deferred => l10n.translate('route_v_deferred'),
+        ServerRouteVerification.unavailable =>
+          l10n.translate('route_v_unavailable'),
+        _ => l10n.translate('route_v_pending'),
       };
 }

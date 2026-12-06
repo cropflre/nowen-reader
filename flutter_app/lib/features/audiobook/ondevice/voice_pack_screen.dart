@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../../../l10n/app_localizations.dart';
 import 'voice_pack_catalog.dart';
 import 'voice_pack_manager.dart';
 
@@ -18,12 +19,12 @@ class VoicePackScreen extends StatefulWidget {
 
 /// 列表筛选：按包内是否有男声 / 女声。
 enum _VoiceFilter {
-  all('全部'),
-  male('男声'),
-  female('女声');
+  all('vp_filter_all'),
+  male('vp_filter_male'),
+  female('vp_filter_female');
 
-  const _VoiceFilter(this.label);
-  final String label;
+  const _VoiceFilter(this.l10nKey);
+  final String l10nKey;
 
   bool matches(VoicePackEntry entry) => switch (this) {
         _VoiceFilter.all => true,
@@ -66,30 +67,38 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
   Future<void> _download(VoicePackEntry entry) async {
     await _manager.download(entry.spec.id);
     if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
     final updated = _manager.entries
         .where((item) => item.spec.id == entry.spec.id)
         .firstOrNull;
     if (updated?.error != null) {
       _toast(updated!.error!);
     } else if (updated?.installed?.isReady ?? false) {
-      _toast('「${entry.spec.name}」已安装，可以离线听书了');
+      _toast(l10n.format('vp_installed_toast', {
+        'name': entry.spec.localizedName(isEnglish: l10n.isEnglish),
+      }));
     }
   }
 
   Future<void> _delete(VoicePackEntry entry) async {
+    final l10n = AppLocalizations.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('删除语音包'),
-        content: Text('确定删除「${entry.spec.name}」？删除后离线时将改用系统语音。'),
+        title: Text(l10n.translate('vp_delete_title')),
+        content: Text(
+          l10n.format('vp_delete_confirm', {
+            'name': entry.spec.localizedName(isEnglish: l10n.isEnglish),
+          }),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('删除'),
+            child: Text(l10n.delete),
           ),
         ],
       ),
@@ -107,7 +116,10 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
       await player.setFilePath(path);
       await player.play();
     } catch (error) {
-      _toast('试听失败：$error');
+      if (mounted) {
+        _toast(AppLocalizations.of(context)
+            .format('vp_preview_failed', {'error': error}));
+      }
     } finally {
       if (mounted) setState(() => _previewing = null);
       if (path != null) {
@@ -119,21 +131,30 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
   Future<void> _chooseSpeaker(VoicePackEntry entry) async {
     final names = entry.spec.speakerNames;
     if (names.isEmpty) return;
+    final l10n = AppLocalizations.of(context);
     final current = _manager.narratorSpeaker(entry.spec.id) ??
         entry.spec.speakers.narrator.first;
-    // 按男声 / 女声分组，方便直接挑一个男声做旁白。
+    final maleLabel = l10n.translate('vp_filter_male');
+    final femaleLabel = l10n.translate('vp_filter_female');
+    final otherLabel = l10n.translate('vp_filter_other');
     final groups = <String, List<MapEntry<int, String>>>{
-      '男声': [],
-      '女声': [],
-      '其他': [],
+      maleLabel: [],
+      femaleLabel: [],
+      otherLabel: [],
     };
     for (final speaker in names.entries) {
       final group = switch (entry.spec.speakerGender(speaker.key)) {
-        'male' => '男声',
-        'female' => '女声',
-        _ => '其他',
+        'male' => maleLabel,
+        'female' => femaleLabel,
+        _ => otherLabel,
       };
-      groups[group]!.add(speaker);
+      groups[group]!.add(MapEntry(
+        speaker.key,
+        entry.spec.localizedSpeakerName(
+          speaker.key,
+          isEnglish: l10n.isEnglish,
+        ),
+      ));
     }
     final chosen = await showModalBottomSheet<int>(
       context: context,
@@ -147,16 +168,16 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
         builder: (_, controller) => ListView(
           controller: controller,
           children: [
-            const ListTile(
-              title: Text('旁白音色'),
-              subtitle: Text('对白的男声/女声由多角色设置自动分配'),
+            ListTile(
+              title: Text(l10n.translate('vp_narrator_voice')),
+              subtitle: Text(l10n.translate('vp_narrator_voice_desc')),
             ),
             for (final group in groups.entries)
               if (group.value.isNotEmpty) ...[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                   child: Text(
-                    '${group.key}（${group.value.length}）',
+                    '${group.key} (${group.value.length})',
                     style: Theme.of(sheetContext)
                         .textTheme
                         .titleSmall
@@ -190,29 +211,34 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
     if (path == null) return;
     try {
       final pack = await _manager.importFile(path);
-      _toast(pack.verified
-          ? '已导入「${pack.spec.name}」（SHA256 校验通过）'
-          : '已导入「${pack.spec.name}」（未校验的自定义语音包）');
+      if (!mounted) return;
+      final l10n = AppLocalizations.of(context);
+      _toast(l10n.format(
+        pack.verified ? 'vp_imported_verified' : 'vp_imported_unverified',
+        {'name': pack.spec.localizedName(isEnglish: l10n.isEnglish)},
+      ));
     } on VoicePackException catch (error) {
       _toast(error.message);
     } catch (error) {
-      _toast('导入失败：$error');
+      if (mounted) {
+        _toast(AppLocalizations.of(context)
+            .format('vp_import_failed', {'error': error}));
+      }
     }
   }
 
   Future<void> _editMirror() async {
+    final l10n = AppLocalizations.of(context);
     final controller = TextEditingController(text: _manager.mirror);
     final value = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('下载加速'),
+        title: Text(l10n.translate('vp_mirror_tooltip')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('可填写 GitHub 下载代理前缀（以 https:// 开头），'
-                '下载地址将拼接在其后；也可用 {url} 表示原地址。'
-                '文件仍会做 SHA256 校验。留空则直连。'),
+            Text(l10n.translate('vp_mirror_desc')),
             const SizedBox(height: 12),
             TextField(
               controller: controller,
@@ -227,11 +253,11 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('取消'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, controller.text),
-            child: const Text('保存'),
+            child: Text(l10n.save),
           ),
         ],
       ),
@@ -247,13 +273,14 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     if (!_manager.supported) {
       return Scaffold(
-        appBar: AppBar(title: const Text('离线语音包')),
-        body: const Center(
+        appBar: AppBar(title: Text(l10n.translate('audiobook_voice_packs'))),
+        body: Center(
           child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Text('当前平台不支持端侧神经语音，请使用 Android / iOS 客户端。'),
+            padding: const EdgeInsets.all(24),
+            child: Text(l10n.translate('vp_unsupported')),
           ),
         ),
       );
@@ -266,10 +293,10 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
         final importing = _manager.isImporting();
         return Scaffold(
           appBar: AppBar(
-            title: const Text('离线语音包'),
+            title: Text(l10n.translate('audiobook_voice_packs')),
             actions: [
               IconButton(
-                tooltip: '导入本地语音包',
+                tooltip: l10n.translate('vp_import_tooltip'),
                 onPressed: importing ? null : _import,
                 icon: importing
                     ? const SizedBox(
@@ -280,7 +307,7 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
                     : const Icon(Icons.file_open_outlined),
               ),
               IconButton(
-                tooltip: '下载加速',
+                tooltip: l10n.translate('vp_mirror_tooltip'),
                 onPressed: _editMirror,
                 icon: const Icon(Icons.speed_outlined),
               ),
@@ -292,9 +319,7 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
                 child: Text(
-                  '语音模型不随安装包分发。下载后保存在本机，飞行模式下也能用神经语音朗读；'
-                  '没有离线音频、也连不上服务器时自动使用这里选中的语音包。'
-                  '支持导入 sherpa-onnx 的 .tar.bz2 / .zip 语音包。',
+                  l10n.translate('vp_intro'),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
@@ -305,7 +330,7 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
                   children: [
                     for (final filter in _VoiceFilter.values)
                       ChoiceChip(
-                        label: Text(filter.label),
+                        label: Text(l10n.translate(filter.l10nKey)),
                         selected: _filter == filter,
                         onSelected: (_) => setState(() => _filter = filter),
                       ),
@@ -313,9 +338,9 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
                 ),
               ),
               if (entries.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Center(child: Text('没有符合条件的语音包')),
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Center(child: Text(l10n.translate('vp_empty'))),
                 ),
               for (final entry in entries)
                 _VoicePackCard(
@@ -366,31 +391,51 @@ class _VoicePackCard extends StatelessWidget {
   final VoidCallback onPreview;
   final VoidCallback? onChooseSpeaker;
 
-  String _status() {
+  String _status(AppLocalizations l10n) {
     final installed = entry.installed;
     switch (entry.phase) {
       case VoicePackPhase.downloading:
         final percent = entry.progress == null
             ? ''
             : ' ${(entry.progress! * 100).toStringAsFixed(0)}%';
-        return '下载中$percent · ${sizeLabel(entry.received)} / ${sizeLabel(entry.total)}';
+        return l10n.format('vp_status_downloading', {
+          'percent': percent,
+          'received': sizeLabel(entry.received),
+          'total': sizeLabel(entry.total),
+        });
       case VoicePackPhase.verifying:
-        return '正在校验 SHA256…';
+        return l10n.translate('vp_status_verifying');
       case VoicePackPhase.extracting:
-        return '正在解包安装…';
+        return l10n.translate('vp_status_extracting');
       case VoicePackPhase.failed:
-        return entry.error ?? '安装失败';
+        return entry.error ?? l10n.translate('vp_status_failed');
       case VoicePackPhase.idle:
         break;
     }
-    if (installed == null) return '未安装 · ${sizeLabel(entry.spec.totalBytes)}';
-    if (!installed.isReady) return '缺少 ${installed.missing.join('、')}，点击补全';
-    final verified = installed.verified ? '已校验' : '未校验';
-    return '已安装 · ${sizeLabel(installed.bytes)} · $verified';
+    if (installed == null) {
+      return l10n.format(
+        'vp_status_not_installed',
+        {'size': sizeLabel(entry.spec.totalBytes)},
+      );
+    }
+    if (!installed.isReady) {
+      return l10n.format(
+        'vp_status_missing',
+        {'files': installed.missing.join(', ')},
+      );
+    }
+    final verified = l10n.translate(
+      installed.verified ? 'vp_verified' : 'vp_unverified',
+    );
+    return l10n.format('vp_status_installed', {
+      'size': sizeLabel(installed.bytes),
+      'verified': verified,
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final cs = Theme.of(context).colorScheme;
     final installed = entry.installed;
     final ready = installed?.isReady ?? false;
@@ -406,36 +451,43 @@ class _VoicePackCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    entry.spec.name,
+                    entry.spec.localizedName(isEnglish: l10n.isEnglish),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
                 if (active && ready)
                   Chip(
-                    label: const Text('当前使用'),
+                    label: Text(l10n.translate('vp_in_use')),
                     visualDensity: VisualDensity.compact,
                     backgroundColor: cs.primaryContainer,
                   ),
               ],
             ),
-            if (entry.spec.tags.isNotEmpty)
+            if (entry.spec.localizedTags(isEnglish: l10n.isEnglish).isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4, bottom: 2),
                 child: Wrap(
                   spacing: 6,
                   runSpacing: 4,
-                  children: [for (final tag in entry.spec.tags) _Tag(tag)],
+                  children: [
+                    for (final tag
+                        in entry.spec.localizedTags(isEnglish: l10n.isEnglish))
+                      _Tag(tag),
+                  ],
                 ),
               ),
-            if (entry.spec.description.isNotEmpty)
+            if (entry.spec
+                .localizedDescription(isEnglish: l10n.isEnglish)
+                .isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
-                child: Text(entry.spec.description,
+                child: Text(
+                    entry.spec.localizedDescription(isEnglish: l10n.isEnglish),
                     style: Theme.of(context).textTheme.bodySmall),
               ),
             const SizedBox(height: 6),
             Text(
-              _status(),
+              _status(l10n),
               style: TextStyle(
                 fontSize: 12,
                 color: failed ? cs.error : cs.onSurfaceVariant,
@@ -457,23 +509,23 @@ class _VoicePackCard extends StatelessWidget {
                   TextButton.icon(
                     onPressed: onCancel,
                     icon: const Icon(Icons.pause_rounded),
-                    label: const Text('暂停'),
+                    label: Text(l10n.translate('vp_pause')),
                   )
                 else if (!entry.busy && entry.builtin && !ready)
                   TextButton.icon(
                     onPressed: onDownload,
                     icon: const Icon(Icons.download_rounded),
                     label: Text(installed != null
-                        ? '补全'
+                        ? l10n.translate('vp_repair')
                         : failed
-                            ? '重试'
-                            : '下载'),
+                            ? l10n.retry
+                            : l10n.translate('vp_download')),
                   ),
                 if (ready && !active)
                   TextButton.icon(
                     onPressed: onActivate,
                     icon: const Icon(Icons.check_circle_outline),
-                    label: const Text('设为当前'),
+                    label: Text(l10n.translate('vp_set_active')),
                   ),
                 if (ready)
                   TextButton.icon(
@@ -485,19 +537,19 @@ class _VoicePackCard extends StatelessWidget {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.play_arrow_rounded),
-                    label: const Text('试听'),
+                    label: Text(l10n.translate('vp_preview')),
                   ),
                 if (ready && onChooseSpeaker != null)
                   TextButton.icon(
                     onPressed: previewing ? null : onChooseSpeaker,
                     icon: const Icon(Icons.record_voice_over_outlined),
-                    label: const Text('旁白音色'),
+                    label: Text(l10n.translate('vp_narrator_voice')),
                   ),
                 if (installed != null && !entry.busy)
                   TextButton.icon(
                     onPressed: onDelete,
                     icon: const Icon(Icons.delete_outline),
-                    label: const Text('删除'),
+                    label: Text(l10n.delete),
                   ),
               ],
             ),

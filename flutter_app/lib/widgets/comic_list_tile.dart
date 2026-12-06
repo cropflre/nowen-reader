@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../app/nowen_tokens.dart';
 import '../data/api/api_client.dart';
 import '../data/models/comic.dart';
+import '../l10n/app_localizations.dart';
 import 'animations.dart';
 import 'authenticated_image.dart';
 import 'nowen_ui.dart';
@@ -26,6 +27,7 @@ class ComicListTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = NowenTokens.of(context);
+    final l10n = AppLocalizations.of(context);
     final rawCover = comic.coverImageUrl?.trim() ?? '';
     final cleanServerUrl = serverUrl.endsWith('/')
         ? serverUrl.substring(0, serverUrl.length - 1)
@@ -115,13 +117,13 @@ class ComicListTile extends StatelessWidget {
                     children: [
                       if (comic.isSeriesShelfItem)
                         _TypeBadge(
-                          label: '作品',
+                          label: l10n.translate('badge_series'),
                           color: t.primary,
                           isDark: t.isDark,
                         )
                       else if (comic.isNovel)
                         _TypeBadge(
-                          label: '小说',
+                          label: l10n.translate('badge_novel'),
                           color: t.accent,
                           isDark: t.isDark,
                         ),
@@ -185,10 +187,13 @@ class ComicListTile extends StatelessWidget {
                       if (comic.pageCount > 0)
                         Text(
                           comic.isSeriesShelfItem
-                              ? '${comic.seriesItemCount} 项'
+                              ? l10n.format('count_items',
+                                  {'count': comic.seriesItemCount})
                               : comic.isNovel
-                                  ? '${comic.pageCount} 章'
-                                  : '${comic.pageCount} 页',
+                                  ? l10n.format('count_chapters',
+                                      {'count': comic.pageCount})
+                                  : l10n.format('count_pages',
+                                      {'count': comic.pageCount}),
                           style: TextStyle(
                             color: t.textMuted,
                             fontSize: 11.5,
