@@ -7,6 +7,7 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  RotateCcw,
   Save,
   Server,
   Square,
@@ -324,6 +325,7 @@ function TtsServerSettings({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [edgeVoices, setEdgeVoices] = useState<TtsVoice[]>([]);
+  const [edgeDefaultCasting, setEdgeDefaultCasting] = useState<TtsCasting | null>(null);
   const [edgeVoiceSource, setEdgeVoiceSource] = useState("");
   const [loadingVoices, setLoadingVoices] = useState(false);
   const [cache, setCache] = useState<TtsCacheStats | null>(null);
@@ -346,6 +348,7 @@ function TtsServerSettings({
     try {
       const list = await fetchTtsVoices({ provider: "edge", refresh, locale: "zh" });
       setEdgeVoices(list.voices ?? []);
+      setEdgeDefaultCasting(list.defaultCasting ?? null);
       setEdgeVoiceSource(list.source + (list.warning ? `（${list.warning}）` : ""));
     } catch {
       setEdgeVoices([]);
@@ -393,6 +396,9 @@ function TtsServerSettings({
   const voiceOptions: TtsVoice[] = isEdge
     ? edgeVoices
     : (draft.openai.voices ?? []).map((id) => ({ id, name: id, locale: "", gender: "" }));
+  // 推荐音色：Edge 为服务端内置默认（含声线变体）；OpenAI 兼容服务为所选预设的默认。
+  const presetCasting = config.presets.find((item) => item.id === draft.openai.preset)?.casting;
+  const recommendedCasting = isEdge ? edgeDefaultCasting : presetCasting?.narrator ? presetCasting : null;
 
   const applyPreset = (presetId: string) => {
     const preset = config.presets.find((item) => item.id === presetId);
@@ -669,7 +675,7 @@ function TtsServerSettings({
           </div>
         )}
 
-        <CastingEditor casting={casting} voices={voiceOptions} onChange={setCasting} />
+        <CastingEditor casting={casting} voices={voiceOptions} recommended={recommendedCasting} onChange={setCasting} />
 
         <div className="flex flex-wrap items-center gap-2 border-t border-border/30 pt-3">
           <button type="button" onClick={() => void handleSave()} className={buttonClass} disabled={saving || !dirty}>
@@ -708,16 +714,28 @@ function TtsServerSettings({
   );
 }
 
-/** 多角色音色：旁白 / 心理活动 / 系统提示为单选，男女角色为音色池（同一角色按名字哈希固定到池中某个音色）。 */
+/**
+ * 多角色音色：旁白 / 心理活动 / 系统提示为单选；男女角色为音色池，每本书按角色首次出场顺序
+ * 依次分配池中的音色（之后固定不变），池里有几个音色，前几个同性别角色就互不撞声。
+ */
 function CastingEditor({
   casting,
   voices,
+  recommended,
   onChange,
 }: {
   casting: TtsCasting;
   voices: TtsVoice[];
+  recommended?: TtsCasting | null;
   onChange: (casting: TtsCasting) => void;
 }) {
+  const sameCasting = (a: TtsCasting, b: TtsCasting) =>
+    (a.narrator ?? "") === (b.narrator ?? "") &&
+    (a.thought ?? "") === (b.thought ?? "") &&
+    (a.system ?? "") === (b.system ?? "") &&
+    (a.male ?? []).join("|") === (b.male ?? []).join("|") &&
+    (a.female ?? []).join("|") === (b.female ?? []).join("|");
+  const canRestore = !!recommended && !sameCasting(casting, recommended);
   const single = (key: "narrator" | "thought" | "system", label: string) => {
     const value = casting[key] ?? "";
     return (
@@ -771,7 +789,23 @@ function CastingEditor({
 
   return (
     <div className="space-y-3 border-t border-border/30 pt-3">
-      <span className="text-xs font-medium text-foreground">多角色配音</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-medium text-foreground">多角色配音</span>
+        {recommended && (
+          <button
+            type="button"
+            onClick={() =>
+              onChange({ ...recommended, male: [...(recommended.male ?? [])], female: [...(recommended.female ?? [])] })
+            }
+            className={buttonClass}
+            disabled={!canRestore}
+            title={`推荐的男声池有 ${recommended.male?.length ?? 0} 个音色、女声池有 ${recommended.female?.length ?? 0} 个音色`}
+          >
+            <RotateCcw className="h-3 w-3" />
+            {canRestore ? "恢复推荐音色池" : "已是推荐音色池"}
+          </button>
+        )}
+      </div>
       <div className="grid gap-3 sm:grid-cols-3">
         {single("narrator", "旁白")}
         {single("thought", "心理活动")}
@@ -779,6 +813,10 @@ function CastingEditor({
       </div>
       {pool("male", "男性角色音色池")}
       {pool("female", "女性角色音色池")}
+      <p className="text-[10px] text-muted">
+        每本书按角色首次出场的顺序依次使用池中的音色，之后固定不变：池里有几个音色，前几个同性别角色就互不撞声。
+        Edge 的「·低沉」「·苍老」「·清亮」「·沉稳」是同一音色调整音高与语速得到的声线变体。
+      </p>
     </div>
   );
 }

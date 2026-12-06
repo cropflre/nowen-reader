@@ -40,6 +40,8 @@ export interface TtsVoiceList {
   source: "builtin" | "remote" | "config" | string;
   voices: TtsVoice[];
   casting?: TtsCasting;
+  /** 推荐的角色音色（设置页「恢复推荐音色池」）；自定义服务没有。 */
+  defaultCasting?: TtsCasting;
   warning?: string;
 }
 
@@ -54,6 +56,11 @@ export interface TtsManifestSegment {
   paragraph: number;
   voiceRole: TtsVoiceRole | string;
   voiceSlot: number;
+  /**
+   * 说话人在本书角色表中的序号（男、女分别从 0 起，按首次出场分配）。只有带名字的男女角色才有；
+   * 浏览器朗读回退时据此在系统音色里轮转，与服务端一样让前几个同性别角色互不撞声。
+   */
+  castIndex?: number;
   voice?: string;
   audioKey?: string;
   /** 相对部署根、不含 BASE_PATH，用 apiPath() 请求，不要自行拼参数。 */
@@ -124,6 +131,8 @@ export interface TtsConfig {
   timeoutSec: number;
   edge: EdgeTtsSettings;
   openai: OpenAITtsSettings;
+  /** 默认音色池版本，由服务端维护（旧版默认男声池加载时自动升级）。 */
+  castingVersion?: number;
 }
 
 export interface TtsConfigResponse extends TtsConfig {
@@ -413,22 +422,56 @@ function voiceGender(voice: SpeechSynthesisVoice): "male" | "female" | "" {
 }
 
 /**
- * 浏览器朗读的多角色选音：旁白用首选中文音色；男女角色在对应性别的音色池里按 speakerHash 取模，
- * 池为空时回落到旁白；心理活动、系统提示沿用旁白（另行调整语速/音高）。
+ * 系统里同性别的音色往往只有一两个：音色轮完一圈后，后面的角色换一个音高，
+ * 第一圈保持原音高。男声在原音高附近上下错开，女声同理。
  */
+const MALE_PITCH_STEPS = [1, 0.82, 1.12, 0.9, 1.05];
+const FEMALE_PITCH_STEPS = [1, 1.12, 0.9, 1.06, 0.95];
+/** 系统没有对应性别的音色时借用旁白音色，靠明显的音高差区分男女角色。 */
+const BORROWED_MALE_PITCH = 0.72;
+const BORROWED_FEMALE_PITCH = 1.2;
+
+export interface BrowserVoiceProfile {
+  voice: SpeechSynthesisVoice | null;
+  /** SpeechSynthesisUtterance.pitch（0–2，1 为原音高）。 */
+  pitch: number;
+}
+
+/**
+ * 浏览器朗读的多角色选音：旁白用首选中文音色；男女角色在对应性别的系统音色里轮转——
+ * 有角色表序号 castIndex 时按序号（与服务端一致，前几个同性别角色互不撞声），
+ * 否则按 speakerHash 取模；音色不够用时再用音高区分。心理活动、系统提示沿用旁白并略降音高。
+ */
+export function pickBrowserVoiceProfile(
+  voices: SpeechSynthesisVoice[],
+  role: TtsVoiceRole,
+  speaker: string,
+  castIndex = -1,
+  lang = "zh",
+): BrowserVoiceProfile {
+  const local = voices.filter((voice) => voice.lang.toLowerCase().startsWith(lang));
+  const pool = local.length > 0 ? local : voices.filter((voice) => voice.lang.toLowerCase().includes("cn"));
+  const narrator = pool.find((voice) => voice.default) ?? pool[0] ?? null;
+  if (role !== "male" && role !== "female") {
+    return { voice: narrator, pitch: role === "thought" ? 0.95 : role === "system" ? 0.9 : 1 };
+  }
+  const slot = Number.isInteger(castIndex) && castIndex >= 0 ? castIndex : speaker.trim() ? speakerHash(speaker) : 0;
+  const steps = role === "male" ? MALE_PITCH_STEPS : FEMALE_PITCH_STEPS;
+  const candidates = pool.filter((voice) => voiceGender(voice) === role);
+  if (candidates.length === 0) {
+    const borrowed = role === "male" ? BORROWED_MALE_PITCH : BORROWED_FEMALE_PITCH;
+    return { voice: narrator, pitch: Math.round(borrowed * steps[slot % steps.length] * 100) / 100 };
+  }
+  const round = Math.floor(slot / candidates.length);
+  return { voice: candidates[slot % candidates.length], pitch: steps[round % steps.length] };
+}
+
+/** 只要音色、不关心音高时的简写（设置页试听用）。 */
 export function pickBrowserVoice(
   voices: SpeechSynthesisVoice[],
   role: TtsVoiceRole,
   speaker: string,
   lang = "zh",
 ): SpeechSynthesisVoice | null {
-  const local = voices.filter((voice) => voice.lang.toLowerCase().startsWith(lang));
-  const pool = local.length > 0 ? local : voices.filter((voice) => voice.lang.toLowerCase().includes("cn"));
-  if (pool.length === 0) return null;
-  const narrator = pool.find((voice) => voice.default) ?? pool[0];
-  if (role !== "male" && role !== "female") return narrator;
-  const candidates = pool.filter((voice) => voiceGender(voice) === role);
-  if (candidates.length === 0) return narrator;
-  if (!speaker.trim()) return candidates[0];
-  return candidates[speakerHash(speaker) % candidates.length];
+  return pickBrowserVoiceProfile(voices, role, speaker, -1, lang).voice;
 }

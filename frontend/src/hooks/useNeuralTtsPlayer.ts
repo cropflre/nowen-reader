@@ -5,7 +5,7 @@ import { apiPath } from "@/lib/base-path";
 import {
   fetchAudiobookManifest,
   inferVoiceRole,
-  pickBrowserVoice,
+  pickBrowserVoiceProfile,
   synthesizeTts,
   type TtsManifest,
 } from "@/lib/tts-api";
@@ -363,9 +363,12 @@ export function useNeuralTtsPlayer({ rate, onChapterEnd, onExternalStop, onPause
     [playUrl],
   );
 
-  /** 浏览器朗读一句（多角色按 speakerHash 选系统音色）。 */
+  /** 浏览器朗读一句（多角色按角色表序号 / speakerHash 选系统音色，音色不够时用音高区分）。 */
   const speakFallback = useCallback(
-    (segment: { text: string; speaker?: string; voiceRole?: string; type?: string; gender?: string }, run: Run): Promise<void> => {
+    (
+      segment: { text: string; speaker?: string; voiceRole?: string; type?: string; gender?: string; castIndex?: number },
+      run: Run,
+    ): Promise<void> => {
       const signal = run.controller.signal;
       if (typeof window === "undefined" || !("speechSynthesis" in window) || !segment.text.trim()) {
         return abortableDelay(300, signal);
@@ -376,10 +379,10 @@ export function useNeuralTtsPlayer({ rate, onChapterEnd, onExternalStop, onPause
         const utterance = new SpeechSynthesisUtterance(segment.text);
         utterance.lang = "zh-CN";
         const role = inferVoiceRole(segment);
-        const voice = pickBrowserVoice(synth.getVoices(), role, segment.speaker ?? "");
+        const { voice, pitch } = pickBrowserVoiceProfile(synth.getVoices(), role, segment.speaker ?? "", segment.castIndex ?? -1);
         if (voice) utterance.voice = voice;
         utterance.rate = Math.min(Math.max(rateRef.current, 0.5), 2);
-        utterance.pitch = role === "thought" ? 0.95 : role === "system" ? 0.9 : 1;
+        utterance.pitch = pitch;
         utterance.volume = role === "thought" ? 0.85 : 1;
         let settled = false;
         const finish = () => {

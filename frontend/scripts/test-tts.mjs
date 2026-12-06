@@ -94,6 +94,34 @@ assert.ok(/Xiao/.test(api.pickBrowserVoice(voices, "female", "苏晴").name), "f
 assert.equal(api.pickBrowserVoice([voices[0], voices[1]], "male", "林舟").name, voices[1].name, "empty pool falls back to narrator");
 assert.equal(api.pickBrowserVoice([voices[0]], "narrator", ""), null, "no Chinese voice → null (browser default)");
 
+// 3b. 角色表序号 castIndex：按出场顺序轮转系统音色，轮完一圈换音高；没有男声时借旁白并压低音高
+{
+  const profile = (role, speaker, castIndex) => api.pickBrowserVoiceProfile(voices, role, speaker, castIndex);
+  const first = profile("male", "张三", 0);
+  const second = profile("male", "李四", 1);
+  const third = profile("male", "王五", 2);
+  assert.equal(first.voice.name, males[0].name, "castIndex 0 → first male voice");
+  assert.equal(second.voice.name, males[1].name, "castIndex 1 → second male voice");
+  assert.equal(first.pitch, 1);
+  assert.equal(second.pitch, 1, "the first round keeps the natural pitch");
+  assert.equal(third.voice.name, males[0].name, "castIndex wraps around the system voices");
+  assert.notEqual(third.pitch, first.pitch, "…but the next round uses a different pitch");
+  const signatures = new Set([0, 1, 2, 3, 4, 5].map((i) => `${profile("male", `角色${i}`, i).voice.name}@${profile("male", "", i).pitch}`));
+  assert.equal(signatures.size, 6, "the first 6 male roles sound different with only 2 male voices");
+  assert.equal(
+    profile("male", "林舟", -1).voice.name,
+    api.pickBrowserVoice(voices, "male", "林舟").name,
+    "without castIndex the speaker hash still picks the voice",
+  );
+  assert.equal(profile("narrator", "", 3).pitch, 1, "narrator ignores castIndex");
+  assert.equal(profile("thought", "", -1).pitch, 0.95);
+  const borrowed = api.pickBrowserVoiceProfile([voices[0], voices[1]], "male", "张三", 0);
+  assert.equal(borrowed.voice.name, voices[1].name, "no male voice → borrow the narrator voice");
+  assert.ok(borrowed.pitch < 0.8, `borrowed male voice is pitched down, got ${borrowed.pitch}`);
+  const borrowedFemale = api.pickBrowserVoiceProfile([voices[0], voices[2]], "female", "苏晴", 0);
+  assert.ok(borrowedFemale.pitch > 1.1, `borrowed female voice is pitched up, got ${borrowedFemale.pitch}`);
+}
+
 // 4. 本地偏好：缺省值、脏数据容错、保存后广播事件
 assert.deepEqual({ ...api.loadWebTtsPreferences() }, { engine: "auto", multiVoice: true, voice: "" });
 {
