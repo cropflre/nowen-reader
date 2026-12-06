@@ -345,8 +345,12 @@ final categoriesProvider = FutureProvider<List<Category>>((ref) async {
 /// 当前用户可访问书库 Provider（随服务器/账号/角色切换自动隔离失效）
 final accessibleLibrariesProvider =
     FutureProvider<List<AccessibleLibrary>>((ref) async {
-  ref.watch(comicListScopeProvider);
+  final scope = ref.watch(comicListScopeProvider);
   ref.watch(readingProgressRevisionProvider);
+  // 启动阶段尚未完成认证前跳过提前请求，避免 /libraries/accessible 在冷启动时重复发两次。
+  if (scope.startsWith(':') || scope.endsWith(':null:null')) {
+    return const [];
+  }
   final api = ref.read(comicApiProvider);
   final list = await api.getAccessibleLibraries();
   return list

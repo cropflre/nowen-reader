@@ -174,8 +174,15 @@ class AuthNotifier extends StateNotifier<AuthState> {
     );
 
     try {
-      if (selectRoute) await _ref.read(serverRouteProvider.notifier).refresh();
-      if (!mounted) return;
+      final routes = _ref.read(serverRouteProvider.notifier);
+      final hasBackupRoute =
+          _ref.read(serverRouteProvider).config.backupUrl.isNotEmpty;
+      // 仅在配置了备用线路时阻塞等待选路；单线路场景直接认证并在后台刷新延迟，
+      // 减少冷启动一次完整 HTTP 往返等待。
+      if (selectRoute && hasBackupRoute) {
+        await routes.refresh();
+        if (!mounted) return;
+      }
       final api = _ref.read(authApiProvider);
       final data = await api.me();
       final needsSetup = data['needsSetup'] == true;
@@ -195,6 +202,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
         clearUser: userData == null,
         clearError: true,
       );
+      if (selectRoute && !hasBackupRoute) {
+        unawaited(routes.refresh());
+      }
     } on DioException catch (e) {
       final statusCode = e.response?.statusCode;
       if (statusCode == 401 || statusCode == 403) {

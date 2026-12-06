@@ -16,11 +16,11 @@ import '../api/api_client.dart';
 // ============================================================
 
 enum CacheStatus {
-  notCached,   // 未缓存
+  notCached, // 未缓存
   downloading, // 下载中
-  cached,      // 已缓存
-  failed,      // 下载失败
-  paused,      // 已暂停
+  cached, // 已缓存
+  failed, // 下载失败
+  paused, // 已暂停
 }
 
 // ============================================================
@@ -32,9 +32,9 @@ class CacheEntry {
   final String comicId;
   final String title;
   final bool isNovel;
-  final int totalPages;       // 漫画总页数 / 小说总章节数
-  final int cachedPages;      // 已缓存页数/章节数
-  final int totalBytes;       // 已占用字节数
+  final int totalPages; // 漫画总页数 / 小说总章节数
+  final int cachedPages; // 已缓存页数/章节数
+  final int totalBytes; // 已占用字节数
   final CacheStatus status;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -170,11 +170,37 @@ class CacheService {
   Future<void> init() async {
     if (_initialized) return;
     _initialized = true;
-    await _loadMeta();
-    await _loadSettings();
-    final dir = await _getCacheDir();
-    _cacheDir = dir;
-    await getPdfCacheBytes();
+    final results = await Future.wait<dynamic>([
+      SharedPreferences.getInstance(),
+      _getCacheDir(),
+    ]);
+    final prefs = results[0] as SharedPreferences;
+    _cacheDir = results[1] as String;
+    _loadMetaFromPrefs(prefs);
+    _loadSettingsFromPrefs(prefs);
+    // 后台异步统计 PDF 临时缓存占用，不阻塞冷启动首帧
+    unawaited(getPdfCacheBytes());
+  }
+
+  void _loadMetaFromPrefs(SharedPreferences prefs) {
+    final raw = prefs.getString(_kCacheMetaKey);
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      for (final kv in map.entries) {
+        _entries[kv.key] =
+            CacheEntry.fromJson(kv.value as Map<String, dynamic>);
+      }
+    } catch (_) {}
+  }
+
+  void _loadSettingsFromPrefs(SharedPreferences prefs) {
+    final raw = prefs.getString(_kCacheSettingsKey);
+    if (raw == null) return;
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      _wifiOnly = map['wifiOnly'] ?? false;
+    } catch (_) {}
   }
 
   Future<String> _getCacheDir() async {
@@ -223,18 +249,6 @@ class CacheService {
 
   // ─── 元数据持久化 ───
 
-  Future<void> _loadMeta() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_kCacheMetaKey);
-    if (raw == null || raw.isEmpty) return;
-    try {
-      final map = jsonDecode(raw) as Map<String, dynamic>;
-      for (final kv in map.entries) {
-        _entries[kv.key] = CacheEntry.fromJson(kv.value as Map<String, dynamic>);
-      }
-    } catch (_) {}
-  }
-
   Future<void> _saveMeta() async {
     final prefs = await SharedPreferences.getInstance();
     final map = <String, dynamic>{};
@@ -244,20 +258,11 @@ class CacheService {
     await prefs.setString(_kCacheMetaKey, jsonEncode(map));
   }
 
-  Future<void> _loadSettings() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_kCacheSettingsKey);
-    if (raw == null) return;
-    try {
-      final map = jsonDecode(raw) as Map<String, dynamic>;
-      _wifiOnly = map['wifiOnly'] ?? false;
-    } catch (_) {}
-  }
-
   Future<void> saveSettings({required bool wifiOnly}) async {
     _wifiOnly = wifiOnly;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kCacheSettingsKey, jsonEncode({'wifiOnly': wifiOnly}));
+    await prefs.setString(
+        _kCacheSettingsKey, jsonEncode({'wifiOnly': wifiOnly}));
   }
 
   // ─── 查询接口 ───
@@ -275,8 +280,7 @@ class CacheService {
 
   /// 总缓存大小（字节，包含离线缓存和 PDF 临时缓存）
   int get totalCacheBytes =>
-      _entries.values
-          .fold(0, (sum, e) => sum + e.totalBytes + e.audioBytes) +
+      _entries.values.fold(0, (sum, e) => sum + e.totalBytes + e.audioBytes) +
       _pdfCacheBytes;
 
   /// 格式化缓存大小
@@ -580,8 +584,8 @@ class CacheService {
         if (!await thumbFile.exists()) {
           try {
             final thumbUrl = '$serverUrl/api/comics/$comicId/thumbnail';
-            final resp = await dio.get<List<int>>(thumbUrl,
-                cancelToken: cancelToken);
+            final resp =
+                await dio.get<List<int>>(thumbUrl, cancelToken: cancelToken);
             final bytes = Uint8List.fromList(resp.data!);
             await thumbFile.writeAsBytes(bytes);
             totalBytes += bytes.length;
@@ -642,7 +646,8 @@ class CacheService {
                     '[Cache] 章节下载失败 (HTTP ${resp.statusCode}) $url -> $lastError');
               }
             } else {
-              final resp = await dio.get<List<int>>(url, cancelToken: cancelToken);
+              final resp =
+                  await dio.get<List<int>>(url, cancelToken: cancelToken);
               if (resp.statusCode == 200 &&
                   resp.data != null &&
                   resp.data!.isNotEmpty) {
@@ -707,9 +712,8 @@ class CacheService {
       }
 
       // 下载完成
-      final finalStatus = cachedCount >= totalPages
-          ? CacheStatus.cached
-          : CacheStatus.paused;
+      final finalStatus =
+          cachedCount >= totalPages ? CacheStatus.cached : CacheStatus.paused;
       _entries[comicId] = _entries[comicId]!.copyWith(
         status: finalStatus,
         cachedPages: cachedCount,

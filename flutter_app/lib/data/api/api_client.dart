@@ -3,11 +3,12 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:cookie_jar/cookie_jar.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'http_client_tuning.dart';
 import '../services/reader_image_loader.dart';
 import '../services/server_route_service.dart';
 
@@ -28,7 +29,9 @@ Dio _createReaderImageDio() {
   final dio = Dio(BaseOptions(
     connectTimeout: const Duration(seconds: 10),
     receiveTimeout: const Duration(seconds: 60),
+    persistentConnection: true,
   ));
+  tuneDioHttpClient(dio);
   if (!kIsWeb) dio.interceptors.add(CookieManager(persistCookieJar));
   return dio;
 }
@@ -59,6 +62,7 @@ class ApiClient {
   late final Dio _dio;
   late final PersistCookieJar _cookieJar;
   String _baseUrl = '';
+
   /// Stable identity for local reading positions across LAN/WAN switches.
   String libraryServerUrl = '';
   OnUnauthorizedCallback? onUnauthorized;
@@ -70,16 +74,20 @@ class ApiClient {
       connectTimeout: const Duration(seconds: 10),
       receiveTimeout: const Duration(seconds: 30),
       sendTimeout: const Duration(seconds: 30),
+      persistentConnection: true,
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
       },
     ));
+    tuneDioHttpClient(_dio);
     // Web 环境下浏览器自动管理 Cookie，不需要 CookieManager
     if (!kIsWeb) {
       _dio.interceptors.add(CookieManager(_cookieJar));
     }
-    _dio.interceptors.add(_LogInterceptor());
+    if (kDebugMode) {
+      _dio.interceptors.add(_LogInterceptor());
+    }
     _dio.interceptors.add(_RouteFailoverInterceptor(this));
     _dio.interceptors.add(_AuthInterceptor(this));
   }
@@ -109,7 +117,8 @@ class ApiClient {
     Map<String, dynamic>? queryParameters,
     Options? options,
   }) {
-    return _dio.get<T>(path, queryParameters: queryParameters, options: options);
+    return _dio.get<T>(path,
+        queryParameters: queryParameters, options: options);
   }
 
   Future<Response<T>> post<T>(
@@ -187,13 +196,16 @@ class _RouteFailoverInterceptor extends Interceptor {
         client.onConnectionFailure != null) {
       try {
         final failed = request.baseUrl.endsWith('/api')
-            ? request.baseUrl.substring(0, request.baseUrl.length - 4) : '';
+            ? request.baseUrl.substring(0, request.baseUrl.length - 4)
+            : '';
         final alternate = await client.onConnectionFailure!(failed);
         if (alternate != null && alternate != failed) {
           final headers = Map<String, dynamic>.from(request.headers)
-            ..remove('Cookie')..remove('cookie');
+            ..remove('Cookie')
+            ..remove('cookie');
           final response = await client.dio.fetch<dynamic>(request.copyWith(
-            baseUrl: '$alternate/api', headers: headers,
+            baseUrl: '$alternate/api',
+            headers: headers,
             extra: {...request.extra, 'routeRetried': true},
           ));
           handler.resolve(response);
@@ -215,7 +227,8 @@ class _LogInterceptor extends Interceptor {
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     final cookie = options.headers['cookie'] ?? options.headers['Cookie'] ?? '';
-    print('[API] ${options.method} ${options.uri} [Cookie: ${cookie.toString().isNotEmpty ? cookie.toString().substring(0, cookie.toString().length.clamp(0, 60)) : "(none)"}]');
+    debugPrint(
+        '[API] ${options.method} ${options.uri} [Cookie: ${cookie.toString().isNotEmpty ? cookie.toString().substring(0, cookie.toString().length.clamp(0, 60)) : "(none)"}]');
     handler.next(options);
   }
 
@@ -223,22 +236,25 @@ class _LogInterceptor extends Interceptor {
   void onResponse(Response response, ResponseInterceptorHandler handler) {
     final path = response.requestOptions.path;
     // 打印响应状态码
-    print('[API] Response $path ${response.statusCode}');
+    debugPrint('[API] Response $path ${response.statusCode}');
     // 打印所有响应头（调试认证问题）
     if (path.contains('/auth/login') || path.contains('/auth/register')) {
-      print('[API] Response headers: ${response.headers.map}');
+      debugPrint('[API] Response headers: ${response.headers.map}');
       final bodyStr = response.data?.toString() ?? '';
-      print('[API] Response body: ${bodyStr.substring(0, bodyStr.length.clamp(0, 200))}');
+      debugPrint(
+          '[API] Response body: ${bodyStr.substring(0, bodyStr.length.clamp(0, 200))}');
     }
     // 打印 Set-Cookie 头
     final setCookie = response.headers['set-cookie'];
     if (setCookie != null && setCookie.isNotEmpty) {
       for (final c in setCookie) {
-        print('[API] Set-Cookie: ${c.substring(0, c.length.clamp(0, 120))}');
+        debugPrint(
+            '[API] Set-Cookie: ${c.substring(0, c.length.clamp(0, 120))}');
       }
     } else {
       if (path.contains('/auth/login') || path.contains('/auth/register')) {
-        print('[API] WARNING: No Set-Cookie header in login/register response!');
+        debugPrint(
+            '[API] WARNING: No Set-Cookie header in login/register response!');
       }
     }
     handler.next(response);
@@ -246,12 +262,14 @@ class _LogInterceptor extends Interceptor {
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
-    print('[API] ERROR ${err.response?.statusCode} ${err.requestOptions.uri}: ${err.message}');
+    debugPrint(
+        '[API] ERROR ${err.response?.statusCode} ${err.requestOptions.uri}: ${err.message}');
     // 打印错误响应的 headers 和 body（调试 401）
     if (err.response?.statusCode == 401) {
-      print('[API] 401 Response headers: ${err.response?.headers.map}');
+      debugPrint('[API] 401 Response headers: ${err.response?.headers.map}');
       final bodyStr = err.response?.data?.toString() ?? '';
-      print('[API] 401 Response body: ${bodyStr.substring(0, bodyStr.length.clamp(0, 200))}');
+      debugPrint(
+          '[API] 401 Response body: ${bodyStr.substring(0, bodyStr.length.clamp(0, 200))}');
     }
     handler.next(err);
   }
@@ -267,7 +285,8 @@ class _AuthInterceptor extends Interceptor {
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
-    if (err.response?.statusCode == 401 && !_isHandling401 &&
+    if (err.response?.statusCode == 401 &&
+        !_isHandling401 &&
         err.requestOptions.baseUrl == '${_client.baseUrl}/api') {
       _isHandling401 = true;
       // 排除登录/注册/健康检查等不需要认证的接口
@@ -374,7 +393,9 @@ Future<bool> testServerConnection(String url) async {
 /// 获取完整的图片 URL
 String getImageUrl(String serverUrl, String comicId,
     {int? page, bool thumbnail = false}) {
-  final cleanUrl = serverUrl.endsWith('/') ? serverUrl.substring(0, serverUrl.length - 1) : serverUrl;
+  final cleanUrl = serverUrl.endsWith('/')
+      ? serverUrl.substring(0, serverUrl.length - 1)
+      : serverUrl;
   if (thumbnail) {
     return '$cleanUrl/api/comics/$comicId/thumbnail';
   }
@@ -421,7 +442,9 @@ Future<List<ServerRecord>> loadServerHistory() async {
   if (raw == null || raw.isEmpty) return [];
   try {
     final list = jsonDecode(raw) as List;
-    return list.map((e) => ServerRecord.fromJson(e as Map<String, dynamic>)).toList();
+    return list
+        .map((e) => ServerRecord.fromJson(e as Map<String, dynamic>))
+        .toList();
   } catch (_) {
     return [];
   }

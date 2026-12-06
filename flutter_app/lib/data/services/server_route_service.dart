@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 
+import '../api/http_client_tuning.dart';
+
 enum ServerRouteMode { automatic, primary, backup }
 
 enum ServerRouteVerification {
@@ -144,55 +146,90 @@ class ServerRouteService {
   final CookieJar cookieJar;
   final Dio probeDio;
   final Dio verificationDio;
+  final bool _ownsProbeDio;
+  final Set<String> _warmedUrls = <String>{};
 
   ServerRouteService(this.cookieJar, {Dio? probeDio, Dio? verificationDio})
-      : probeDio = probeDio ?? Dio(),
-        verificationDio = verificationDio ?? Dio();
+      : _ownsProbeDio = probeDio == null,
+        probeDio = probeDio ?? _createDefaultDio(const Duration(seconds: 2)),
+        verificationDio =
+            verificationDio ?? _createDefaultDio(const Duration(seconds: 6));
+
+  static Dio _createDefaultDio(Duration connectTimeout) {
+    final dio = Dio(BaseOptions(
+      connectTimeout: connectTimeout,
+      persistentConnection: true,
+    ));
+    tuneDioHttpClient(
+      dio,
+      idleTimeout: const Duration(seconds: 60),
+      connectionTimeout: connectTimeout,
+      maxConnectionsPerHost: 4,
+    );
+    return dio;
+  }
 
   Future<double?> measure(String baseUrl) async {
     if (validateServerUrl(baseUrl) != null) return null;
-    final result = Completer<double?>();
-    final cancel = CancelToken();
-    var remaining = 2;
-    Future<void> probe(String path, String method) async {
+    // 优先使用轻量无鉴权的 HEAD /api/health，保留 HTTP Keep-Alive 连接复用，
+    // 避免并发双请求取消时撕毁底层 TCP Socket 导致每次测速都重新握手。
+    Future<({double? latencyMs, bool shouldFallback})> probe(
+      String path,
+      String method,
+    ) async {
       final watch = Stopwatch()..start();
       try {
-        final response = await probeDio.request<dynamic>(
-          '$baseUrl/api$path',
-          cancelToken: cancel,
-          options: Options(
-            method: method,
-            sendTimeout: const Duration(seconds: 2),
-            receiveTimeout: const Duration(seconds: 2),
-            followRedirects: false,
-            validateStatus: (_) => true,
-            headers: {
-              'Accept': 'application/json',
-              'Cache-Control': 'no-cache'
-            },
-          ),
-        );
+        final response = await probeDio
+            .request<dynamic>(
+              '$baseUrl/api$path',
+              options: Options(
+                method: method,
+                sendTimeout: const Duration(seconds: 2),
+                receiveTimeout: const Duration(seconds: 2),
+                followRedirects: false,
+                persistentConnection: true,
+                validateStatus: (_) => true,
+                headers: {
+                  'Accept': 'application/json',
+                  'Cache-Control': 'no-cache',
+                },
+              ),
+            )
+            .timeout(const Duration(seconds: 2));
         final status = response.statusCode ?? 0;
-        if (!result.isCompleted &&
-            ((status >= 200 && status < 300) ||
-                (method == 'GET' && (status == 401 || status == 403)))) {
-          result.complete(watch.elapsedMicroseconds / 1000);
+        if ((status >= 200 && status < 300) ||
+            (method == 'GET' && (status == 401 || status == 403))) {
+          return (
+            latencyMs: watch.elapsedMicroseconds / 1000,
+            shouldFallback: false,
+          );
         }
+        // 老版本服务端可能未暴露 HEAD /api/health，仅在返回 404/405/501 等状态时回退到 /auth/me。
+        return (
+          latencyMs: null,
+          shouldFallback: status == 404 || status == 405 || status == 501
+        );
       } catch (_) {
-        // A timed out or failed probe is never a zero-millisecond success.
-      } finally {
-        if (--remaining == 0 && !result.isCompleted) result.complete(null);
+        // 连接超时或网络不可达直接判定不可达，不再额外等待 2 秒。
+        return (latencyMs: null, shouldFallback: false);
       }
     }
 
-    unawaited(probe('/health', 'HEAD'));
-    unawaited(probe('/auth/me', 'GET'));
-    try {
-      return await result.future
-          .timeout(const Duration(seconds: 2), onTimeout: () => null);
-    } finally {
-      cancel.cancel('Route probe finished');
+    final health = await probe('/health', 'HEAD');
+    if (health.latencyMs != null) {
+      // 首次建连包含冷 TCP/TLS 握手和冷启动抖动；若耗时偏高，在刚建好的 Keep-Alive
+      // 连接上立即采样一次稳态往返延迟，避免刚打开 App 就把一次性握手耗时当成链路延迟。
+      if (_ownsProbeDio &&
+          _warmedUrls.add(baseUrl) &&
+          health.latencyMs! > 100) {
+        final warm = await probe('/health', 'HEAD');
+        if (warm.latencyMs != null) return warm.latencyMs;
+      }
+      return health.latencyMs;
     }
+    if (!health.shouldFallback) return null;
+    final auth = await probe('/auth/me', 'GET');
+    return auth.latencyMs;
   }
 
   Future<ServerRouteVerification> verify(ServerRouteConfig config) async {

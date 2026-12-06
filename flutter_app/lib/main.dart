@@ -31,11 +31,11 @@ void main() async {
     () async {
       WidgetsFlutterBinding.ensureInitialized();
 
-      // 初始化持久化 CookieJar（登录状态保持）
-      await initCookieJar();
-
-      // 初始化离线缓存服务
-      await cacheService.init();
+      // 并行初始化持久化 CookieJar 与离线缓存元数据，缩短冷启动首帧等待
+      await Future.wait([
+        initCookieJar(),
+        cacheService.init(),
+      ]);
 
       // 适配安卓15 edge-to-edge
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);

@@ -232,6 +232,22 @@ void main() {
     expect(requests.every((r) => !r.followRedirects), isTrue);
   });
 
+  test('HTTP probe uses single keep-alive HEAD /health when available',
+      () async {
+    final requests = <RequestOptions>[];
+    final dio = _dio((options) async {
+      requests.add(options);
+      return _json({}, status: 200);
+    });
+    final service = ServerRouteService(CookieJar(), probeDio: dio);
+    addTearDown(service.dispose);
+    expect(await service.measure(primary), isNonNegative);
+    expect(requests.length, 1);
+    expect(requests.single.method, 'HEAD');
+    expect(requests.single.uri.path, '/nowen/api/health');
+    expect(requests.single.persistentConnection, isTrue);
+  });
+
   test('HTTP errors and timeouts are unreachable', () async {
     final dio = _dio((options) async => _json({}, status: 503));
     final service = ServerRouteService(CookieJar(), probeDio: dio);

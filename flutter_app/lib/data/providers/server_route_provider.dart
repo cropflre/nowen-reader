@@ -13,13 +13,17 @@ const _configKey = 'server_route_configs';
 const _identityKey = 'server_route_identities';
 const _activeKey = 'server_route_active';
 
-Future<Map<String, dynamic>> _loadMap(String key) async {
-  final prefs = await SharedPreferences.getInstance();
+Map<String, dynamic> _decodeMap(SharedPreferences prefs, String key) {
   try {
     return jsonDecode(prefs.getString(key) ?? '{}') as Map<String, dynamic>;
   } catch (_) {
     return {};
   }
+}
+
+Future<Map<String, dynamic>> _loadMap(String key) async {
+  final prefs = await SharedPreferences.getInstance();
+  return _decodeMap(prefs, key);
 }
 
 Future<ServerRouteConfig> loadServerRouteConfig(String primaryUrl) async {
@@ -96,9 +100,10 @@ class ServerRouteNotifier extends StateNotifier<ServerRouteState> {
     _pending = null;
     _failoverPending = null;
     _lastSwitch = null;
-    final identities = await _loadMap(_identityKey);
-    final active = await _loadMap(_activeKey);
+    final prefs = await SharedPreferences.getInstance();
     if (!mounted || generation != _generation) return;
+    final identities = _decodeMap(prefs, _identityKey);
+    final active = _decodeMap(prefs, _activeKey);
     final known = identities[_pairKey(config)];
     final verification = config.backupUrl.isEmpty
         ? ServerRouteVerification.notConfigured
@@ -128,11 +133,14 @@ class ServerRouteNotifier extends StateNotifier<ServerRouteState> {
     client.libraryServerUrl = config.primaryUrl;
     client.setBaseUrl(url);
     onActivate(url);
-    final configs = await _loadMap(_configKey);
+    final configs = _decodeMap(prefs, _configKey);
+    final nextJson = config.toJson();
+    final encodedNext = jsonEncode(nextJson);
+    if (jsonEncode(configs[config.primaryUrl]) != encodedNext) {
+      configs[config.primaryUrl] = nextJson;
+      await prefs.setString(_configKey, jsonEncode(configs));
+    }
     if (!mounted || generation != _generation) return;
-    configs[config.primaryUrl] = config.toJson();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_configKey, jsonEncode(configs));
     _startTimer();
   }
 
@@ -242,11 +250,13 @@ class ServerRouteNotifier extends StateNotifier<ServerRouteState> {
       state = state.copyWith(activeUrl: url);
       onActivate(url);
     }
-    final active = await _loadMap(_activeKey);
-    if (!mounted || generation != _generation) return;
-    active[state.config.primaryUrl] = url;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_activeKey, jsonEncode(active));
+    if (!mounted || generation != _generation) return;
+    final active = _decodeMap(prefs, _activeKey);
+    if (active[state.config.primaryUrl] != url) {
+      active[state.config.primaryUrl] = url;
+      await prefs.setString(_activeKey, jsonEncode(active));
+    }
   }
 
   Future<String?> failover(String failedUrl) {
