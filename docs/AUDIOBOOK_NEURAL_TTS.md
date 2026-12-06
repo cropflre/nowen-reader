@@ -166,6 +166,19 @@
 | 修改 `frontend/src/components/reader/TextReaderView.tsx` | 优先使用神经语音，不可用时回退到原有的 AI 分段 + `speechSynthesis` 路径。<br>顺带修复两个既有问题：自动下一章从未生效（计时器被 `[currentPage]` effect 清掉）；「本章结束」定时不会停止播放 |
 | 新增 `frontend/scripts/test-tts.mjs`，修改 `package.json` | `npm run test:tts`，已接入 `npm run lint` |
 
+### 追加：多种男声（2026-12-05）
+
+| 文件 | 改动 |
+| --- | --- |
+| `internal/service/tts_edge.go` | Edge 声线变体 `音色@变体`（`deep` 低沉、`elder` 苍老、`bright` 清亮、`calm` 沉稳），在同一原生音色上叠加固定的音高 / 语速 / 音量偏移；音色列表追加 12 个精选变体 |
+| `internal/service/tts_config.go` | Edge 默认男声池从 3 个扩到 8 个；OpenAI 预设男声池扩到 6 个；`castingVersion` 与旧默认男声池的加载时升级 |
+| 新增 `internal/service/audiobook_cast.go` | 每本书的角色表 `cast.json`：男、女角色按首次出场编号，清单段带 `castIndex` |
+| `internal/service/audiobook_manifest.go`、`tts_provider.go`、`audiobook_store.go` | 清单按 `castIndex` 在池中轮转；修剪剧本缓存时保留 `cast.json` |
+| `internal/service/tts_service.go` | `/api/tts/voices` 返回 `defaultCasting`（推荐音色池） |
+| `flutter_app/.../voice_pack_catalog.dart`、`voice_pack_screen.dart` | 新增 3 个带男声的离线语音包；Kokoro v1.1 男角色池扩到 12 个；卡片显示男 / 女声数量，可按男声 / 女声筛选；旁白音色按男女分组，可选 45 个男声 |
+| `flutter_app/.../audiobook_models.dart`、`audiobook_casting.dart` | 分段增加 `castIndex`，端侧多说话人模型按它轮转 |
+| `frontend/src/lib/tts-api.ts`、`useNeuralTtsPlayer.ts`、`TtsSettingsPanel.tsx` | 浏览器朗读兜底按 `castIndex` 选系统音色，音色不够时用音高区分；管理页「恢复推荐音色池」 |
+
 ## 3. 后端 API 契约
 
 除特别说明外，错误响应统一为 `{"error": "<人类可读>", "code": "<机器可读>"}`。
@@ -212,10 +225,13 @@
     "emotionField": "instructions",
     "casting": {}
   },
+  "castingVersion": 2,
   "hasApiKey": true,
   "presets": [{"id": "openai", "name": "OpenAI", "baseUrl": "...", "model": "...", "voices": ["..."], "emotionField": "instructions", "casting": {}}]
 }
 ```
+
+- `castingVersion` 由服务端维护，保存时总是写入当前版本。加载版本低于 2 的配置文件时，如果 Edge 男声池原样是旧默认值（云希、云健、云扬），就升级为新的 8 音色默认池；管理员自定义过的池不变。升级只发生在内存里，管理员下次保存时落盘。
 
 - GET 中 `openai.apiKey` 一律脱敏：长度大于 8 时为「前 4 位 + `****` + 后 4 位」，否则为 `****`，与 AI 设置一致。
 - PUT 使用**合并语义**：请求体解析到当前配置之上，未出现的字段保持原值。`openai.apiKey` 为空串或包含 `****` 时保留原 Key；显式传 `"clearApiKey": true` 才会清空。
@@ -228,12 +244,26 @@
 {
   "provider": "edge",
   "source": "builtin",
-  "voices": [{"id": "zh-CN-XiaoxiaoNeural", "name": "晓晓", "locale": "zh-CN", "gender": "female", "description": "温暖 · 新闻/小说", "roles": ["narrator", "female"]}],
-  "casting": {}
+  "voices": [
+    {"id": "zh-CN-XiaoxiaoNeural", "name": "晓晓", "locale": "zh-CN", "gender": "female", "description": "温暖 · 新闻/小说", "roles": ["narrator", "female"]},
+    {"id": "zh-CN-YunjianNeural@deep", "name": "云健·低沉", "locale": "zh-CN", "gender": "male", "description": "声音更低、语速稍慢：中年、硬汉、反派", "roles": ["male"]}
+  ],
+  "casting": {},
+  "defaultCasting": {"narrator": "zh-CN-XiaoxiaoNeural", "male": ["zh-CN-YunxiNeural", "…"], "female": ["…"], "thought": "…", "system": "…"}
 }
 ```
 
-`source` 取值：`builtin` 为内置精选表，`remote` 为 Edge 在线全量表（`refresh=1`，内存缓存 24h），`config` 为 OpenAI 兼容配置中的音色列表。
+- `source` 取值：`builtin` 为内置精选表，`remote` 为 Edge 在线全量表（`refresh=1`，内存缓存 24h），`config` 为 OpenAI 兼容配置中的音色列表。
+- Edge 列表末尾追加声线变体，写法为 `音色@变体`，只为列表中已有的音色追加。变体名属于音色字符串的一部分，因而进入缓存 key，不同声线的音频不会混用。所有接受音色的地方（配置、`voice` 参数、试听）都接受变体，未知变体返回 `400`。
+
+  | 变体 | 名称 | 音高 | 语速 | 音量 |
+  | --- | --- | --- | --- | --- |
+  | `deep` | 低沉 | −10 Hz | −4% | — |
+  | `elder` | 苍老 | −15 Hz | −12% | −6% |
+  | `bright` | 清亮 | +10 Hz | +6% | — |
+  | `calm` | 沉稳 | −4 Hz | −12% | — |
+
+- `defaultCasting` 是推荐的角色音色：Edge 为内置默认，OpenAI 兼容服务为当前预设的默认，自定义服务没有这个字段。
 
 ### 3.4 `POST /api/tts/synthesize`（登录 + TTS 访问权限）
 
@@ -296,7 +326,7 @@ GET 返回 `{"entries": 1234, "bytes": 52428800, "maxBytes": 1073741824}`；DELE
     },
     {
       "index": 1, "type": "dialogue", "speaker": "林舟", "gender": "male", "emotion": "angry", "text": "“站住！”", "pauseAfterMs": 600,
-      "paragraph": -1, "voiceRole": "male", "voiceSlot": 1, "voice": "zh-CN-YunjianNeural", "audioKey": "…", "audioUrl": "…", "cached": false
+      "paragraph": -1, "voiceRole": "male", "voiceSlot": 1, "castIndex": 1, "voice": "zh-CN-YunjianNeural", "audioKey": "…", "audioUrl": "…", "cached": false
     }
   ],
   "warning": "",
@@ -306,7 +336,8 @@ GET 返回 `{"entries": 1234, "bytes": 52428800, "maxBytes": 1073741824}`；DELE
 
 - `audioUrl` 与其它接口返回的 URL（`downloadUrl`、章节 `url` 等）约定相同：相对部署根、**不含 `BASE_PATH`**。App 用 `serverUrl + audioUrl`（`serverUrl` 已含子路径），Web 用 `apiPath(audioUrl)`。客户端应把 `audioUrl` 当作不透明字符串原样请求，不要自行拼参数。
 - `paragraph` 是规则分段时该句在纯文本中的非空段落序号，用于句级高亮定位；AI 剧本可能改写文本，此时为 `-1`，客户端改用文本匹配。
-- `voiceRole` 取值 `narrator | male | female | thought | system`，`voiceSlot` 是该角色在服务端音色池中的位置。端侧多说话人模型应按 `voiceRole` 选择说话人组，再对 `speaker` 做 FNV-1a 32 位哈希后对组大小取模，保证同一角色跨章节音色稳定。
+- `voiceRole` 取值 `narrator | male | female | thought | system`，`voiceSlot` 是该角色在服务端音色池中的位置。
+- `castIndex` 是说话人在本书角色表中的序号（男、女分别从 0 起，按首次出场分配，见第 4 节），只有多角色开启、来自 AI 剧本、带名字的男女角色才有；值为 0 时也会输出。端侧多说话人模型按 `voiceRole` 选说话人组后，有 `castIndex` 时取 `组[castIndex % 组大小]`，没有时对 `speaker` 做 FNV-1a 32 位哈希后对组大小取模。旧客户端忽略这个字段即可。
 - TTS 关闭时 `tts.enabled=false`，`voice`、`audioKey`、`audioUrl` 为空，分段与角色信息照常返回，供端侧引擎使用。
 - 只含标点或符号的片段（例如「……」）不会进入清单，其停顿并入上一段。
 - `warning` 只给出第一个问题，取值：`ai_unavailable`（要求 AI 但不可用或生成失败，已回退规则分段）、`ai_not_permitted`（用户没有 AI 权限，已回退规则分段）、`tts_forbidden`（开启了「仅限 AI 用户」且当前用户无权，清单不带音频）、`tts_unavailable`（TTS 配置无效，清单不带音频）、`tts_segment_skipped`（个别段无法合成，这些段的 `audioUrl` 为空，客户端对这些段回落到端侧/系统朗读）。
@@ -349,15 +380,26 @@ GET 返回 `{"entries": 1234, "bytes": 52428800, "maxBytes": 1073741824}`；DELE
 
 ## 4. 多角色音色分配
 
-`ResolveTTSVoice(casting, {voice, role, type, gender, speaker})` 的规则：
+`ResolveTTSVoice(casting, {voice, role, type, gender, speaker, castIndex})` 的规则：
 
 1. 显式 `voice` 优先。
 2. 角色：先取 `role`；没有时，`type=dialogue` 时按 `gender` 映射为 `male` / `female`，性别未知则归为旁白；`thought` 对应 `thought`；`system` 对应 `system`；其余为旁白。
-3. `male` / `female` 是音色池：池中有多个音色且 `speaker` 非空时，用 `FNV-1a32(speaker) % len(池)` 选择，**同一角色在所有章节音色稳定**。池为空时回落到旁白。
+3. `male` / `female` 是音色池：
+   - 有 `castIndex` 时取 `池[castIndex % len(池)]`；
+   - 否则池中有多个音色且 `speaker` 非空时，用 `FNV-1a32(speaker) % len(池)` 选择；
+   - 池为空时回落到旁白。
 4. `thought` 默认与旁白同音色；Edge 下额外放慢 3%、音量降低 12%，模拟内心独白。
-5. 情绪（`happy / sad / angry / fear / surprise / gentle / serious / whisper`）：Edge 免费端点不支持 `mstts:express-as`，因此映射为韵律微调（语速、音高、音量）；OpenAI 兼容 Provider 按 `emotionField` 透传。
+5. 情绪（`happy / sad / angry / fear / surprise / gentle / serious / whisper`）：Edge 免费端点不支持 `mstts:express-as`，因此映射为韵律微调（语速、音高、音量）；OpenAI 兼容 Provider 按 `emotionField` 透传。Edge 的声线变体偏移与情绪、管理员的全局音高 / 音量叠加。
 
-已知取舍：基于哈希分配时，两个主要角色可能落到同一个音色上。M4 可以引入「每本书的角色表」来覆盖，契约不变。
+**每本书的角色表**（`DATA_DIR/audiobook/<comic>/cast.json`）：
+
+- 只按名字哈希时，3 个男声的池里两三个主角就可能撞声。现在生成清单（多角色、AI 剧本）时，按段落顺序给有名字的男、女角色各自编号：已在表中的沿用原编号，新角色追加到末尾。跨章节按清单生成的先后编号，通常就是阅读顺序。名字去空白、转小写后比较。
+- 编号持久保存，同一角色跨章节音色不变；池里有几个音色，前几个同性别角色就一定互不撞声，之后轮转。
+- 逐段音频接口用同一张表重算清单校验 `k`，因此清单与音频始终一致。表被删除或损坏时会重新编号，音色可能变化，旧清单的请求返回 `409 manifest_stale`，客户端重拉即可。
+- 全局互斥锁保护读写，原子写入（临时文件 + rename）；修剪剧本缓存时跳过 `cast.json`；`清空剧本缓存`（`ClearAudiobookScriptStore`）会连同角色表一起删除。
+- 每种性别最多记录 2000 个角色，超出的回落到名字哈希。
+
+**默认音色池**：Edge 免费端点的普通话成年男声只有云希、云健、云扬与台湾国语雲哲（云夏是童声，不进默认池）。默认男声池的顺序就是分配顺序：前 3 个男角色分别用 3 个原生音色，之后依次是声线变体与雲哲。完整顺序为：云希、云健、云扬、云健·低沉、云希·清亮、雲哲、云扬·苍老、云希·沉稳。OpenAI 预设的男声池为 onyx、echo、ash、ballad、verse、fable（ballad、verse 仅 gpt-4o-mini-tts 支持，即该预设的默认模型）。
 
 ## 5. Flutter 契约（M2–M4，已落地）
 
@@ -429,13 +471,32 @@ final class SpeakSegmentAudio extends SegmentAudio { final String text; final St
 
 ### 5.3 端侧语音包目录（2026-12 按官方 checksum 核对）
 
-| id | 模型 | 下载体积 | 采样率 | 说明 |
-| --- | --- | --- | --- | --- |
-| `kokoro-int8-multi-lang-v1_1` | kokoro | 147,052,523 B | 24 kHz | 中英双语，103 个音色。旁白 3；男声池 59/60/61/62/64/66；女声池 4–9；系统 58 |
-| `matcha-icefall-zh-baker` | matcha + `hifigan_v2.onnx` 声码器 | 75,455,267 + 3,749,714 B | 22.05 kHz | 单一女声，体积最小 |
-| `vits-melo-tts-zh_en` | vits | 167,006,755 B | 44.1 kHz | 中英混读，单一音色 |
+| id | 模型 | 下载体积 | 采样率 | 声音 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| `kokoro-int8-multi-lang-v1_1` | kokoro | 147,052,523 B | 24 kHz | 男 45 / 女 55 | 中英双语，103 个音色。旁白 3；男声池 12 个：59/87/63/91/81/95/78/71/67/85/102/66；女声池 4–9；系统 58 |
+| `kokoro-int8-multi-lang-v1_0` | kokoro | 132,353,410 B | 24 kHz | 男 3 / 女 4 | 中英双语，中文音色为 45–52。旁白 47（xiaoxiao）；男声池 50/49/52（yunxi、yunjian、yunyang）；女声池 48/46/45；系统 52。童声 51（yunxia）不进男声池 |
+| `vits-piper-zh_CN-chaowen-medium-int8` | vits（Piper） | 14,011,298 B | 22.05 kHz | 男 1 | 单一男声，中高音、偏年轻；体积最小 |
+| `vits-zh-hf-fanchen-wnj` | vits | 119,159,130 B | 16 kHz | 男 1 | 单一男声，中低音 |
+| `matcha-icefall-zh-baker` | matcha + `hifigan_v2.onnx` 声码器 | 75,455,267 + 3,749,714 B | 22.05 kHz | 女 1 | 单一女声 |
+| `vits-melo-tts-zh_en` | vits | 167,006,755 B | 44.1 kHz | 女 1 | 中英混读，单一女声 |
 
 - 下载地址为 `https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/<文件>`，声码器在 `vocoder-models/` 下。
+- 目录顺序为：多角色包，然后是男声包，最后是女声包。
+- 语音包页面：
+  - 卡片显示「多角色 / 男声 N 个 / 女声 N 个 / 中英」标签；
+  - 顶部可按「全部 / 男声 / 女声」筛选；
+  - 「旁白音色」把说话人分成男声、女声、其他三组，Kokoro v1.1 可选 45 个男声。
+- 男声后标注的音高，是用官方示例音频测得的基频中位数划分的：
+  - 低于 110 Hz 为低音，110–125 Hz 为中低音，125–140 Hz 为中音，140–160 Hz 为中高音，160 Hz 及以上为高音；
+  - Kokoro v1.1 男声池让中音、高音、低音交替出现，前几个男角色的音高差异最大；
+  - 音高最高的 zm_020（约 205 Hz）放在池的最后，留给少年角色。
+- 单一音色的语音包只有一个说话人。开启多角色时，所有角色都用这个声音朗读；要区分男女角色请用 Kokoro。
+- 收录标准：只收录官方文档或示例音频能确认性别的模型。以下模型暂未收录：
+  - AISHELL-3（174 人）：男声编号没有官方标注；
+  - `vits-zh-hf-fanchen-C`（187 人）、`zh-ll`：说话人性别未知；
+  - `vits-zh-hf-fanchen-ZhiHuiLaoZhe`：没有示例音频和文档；
+  - 游戏角色音色克隆模型：有版权风险。
+- sherpa-onnx 2.x 不再使用 espeak-ng，`dataDir`、`lang`、`dictDir` 都会被忽略；VITS 与 Kokoro 的中文靠 lexicon、tokens 和规则 FST 完成。
 - 安装后在 `voice_packs/<id>/pack.json` 保存与目录项同格式的说明。
 - 手动导入时，按压缩包文件名匹配内置目录，以获得说话人映射；声码器 `.onnx` 必须与内置的 SHA256 一致。
 
@@ -478,6 +539,7 @@ final class SpeakSegmentAudio extends SegmentAudio { final String text; final St
     - Edge 音色表（可在线刷新）、音高与音量；
     - OpenAI 兼容预设：baseUrl、apiKey（留空保留原 Key，可勾选清除）、model、format、情绪字段、音色列表；
     - 角色音色编辑；
+    - 「恢复推荐音色池」：Edge 用 `defaultCasting`，OpenAI 兼容用当前预设的默认值；与推荐一致时显示「已是推荐音色池」；
     - 用未保存的配置试听；
     - 隐私说明；
     - 缓存统计与清理。
@@ -502,6 +564,14 @@ final class SpeakSegmentAudio extends SegmentAudio { final String text; final St
   - 锁屏与媒体键：通过 MediaSession 处理 play / pause / previoustrack / nexttrack / stop。
   - 断点：记录 `mode: "neural"` 和 `contentHash`；正文变化时从章首开始。
   - 面板：显示引擎标识（神经语音 / 神经语音·AI / 神经语音·部分回退）、进度 `i/n`、当前句字幕与说话人；倍速档位 0.5–2.5。
+- **浏览器朗读的多角色选音**（降级或单句回退时，见 `pickBrowserVoiceProfile`）
+  - 旁白用首选中文音色；心理活动、系统提示沿用旁白音色，音高分别为 0.95 和 0.9。
+  - 男、女角色在同性别的系统音色中轮转：有 `castIndex` 时按它，否则按 `speakerHash(speaker)`。
+  - 第一轮保持原音高，之后每轮换一档：
+    - 男声：1 → 0.82 → 1.12 → 0.9 → 1.05；
+    - 女声：1 → 1.12 → 0.9 → 1.06 → 0.95。
+    - 例如只有 2 个系统男声时，前 10 个男角色的「音色 + 音高」组合互不相同。
+  - 系统里没有该性别的音色时，借用旁白音色：男声音高乘 0.72，女声乘 1.2。
 
 ## 7. 飞行模式手工验收清单（定稿）
 
@@ -549,9 +619,10 @@ final class SpeakSegmentAudio extends SegmentAudio { final String text; final St
       - 重新进入后，从上次的章节和句子继续，高亮落在同一句；
       - 长按后从该段开始播放。
 11. **多角色**
-    - 操作：开启「AI 多角色剧本」，在线播放一章并下载为离线音频。
+    - 操作：开启「AI 多角色剧本」，选一章有 3 个以上男角色的章节，在线播放并下载为离线音频。
     - 预期：
       - 男、女角色与旁白的音色明显不同，同一角色跨章节音色一致；
+      - 使用 Edge 默认音色池时，最先出场的 3 个男角色音色互不相同，之后的男角色使用声线变体；
       - 飞行模式下离线音频保持同样的音色分配。
 12. **权限**
     - 预期：Android 13+ 首次播放时申请通知权限；拒绝后仍能播放，只是不显示通知。Android 14 上前台服务类型为 `mediaPlayback`，不会崩溃。
@@ -565,6 +636,16 @@ final class SpeakSegmentAudio extends SegmentAudio { final String text; final St
     - 预期：
       - 输出为空，APK 不含任何模型文件；
       - 系统备份（`adb shell bmgr backupnow`）不包含 `voice_packs`。
+15. **离线男声语音包**
+    - 操作：
+      1. 在离线语音包页点「男声」筛选；
+      2. 下载「Piper 中文男声·超文」（约 13 MB），点「设为当前」，再点「试听」；
+      3. 开启飞行模式，听一本只缓存了文本的书；
+      4. 下载 Kokoro v1.1 后点「旁白音色」。
+    - 预期：
+      - 筛选后只显示带男声的语音包，卡片上有「男声」或「男声 N 个」标签；
+      - 试听和飞行模式下的旁白都是男声；
+      - Kokoro 的旁白音色分为男声、女声两组，男声组有 45 个，名字后标注音高。
 
 ## 8. 测试矩阵（实际运行结果见各里程碑汇报）
 
@@ -604,6 +685,33 @@ final class SpeakSegmentAudio extends SegmentAudio { final String text; final St
     - 导入无法识别的 `.onnx` 或不支持的格式时报错。
   - `test/novel_listening_test.dart`：控制器在各引擎之间的分段、续听和兜底。
 - **Web（M5）**：`tsc -b`、`npm run lint`（其中 `test:tts` 测试跨端哈希向量、多角色选音、偏好容错、清单 URL 与 `BASE_PATH`、409 错误码透传、离线状态）、`npm run build`。
+- **多种男声（2026-12-05）**
+  - Go（`tts_voice_variety_test.go`、`audiobook_cast_test.go`）：
+    - Edge 声线变体：
+      - 解析变体，偏移在 ±20 Hz、±15% 以内；
+      - 音色列表包含变体，且不修改内置表；
+      - 在伪服务器上检查 SSML：变体与情绪、全局音高叠加，`@` 不会发给 Edge，未知变体在连接前报错。
+    - 默认音色池：
+      - 男声池至少 8 个、互不重复，前 3 个是不同的原生音色，不含童声；
+      - OpenAI 预设男声池至少 6 个。
+    - 旧默认男声池升级：没有版本号或版本 1 时升级；自定义的池、管理员用新版本保存过的旧池都保持不变。
+    - `castIndex` 轮转与推荐音色池。
+    - 角色表：
+      - 按首次出场编号，`castIndex: 0` 也照常输出；
+      - 重建清单时编号不变，后续章节的新角色追加在后，名字不区分大小写；
+      - 单音色清单与普通清单不带编号；
+      - 修剪剧本缓存时保留 `cast.json`；
+      - 16 个协程并发时编号一致；
+      - 损坏的文件会重建，未知性别被忽略，不安全的 id 不会越出目录。
+  - Flutter：
+    - `castIndex` 的解析、往返与端侧轮转；
+    - Kokoro v1.1 男声池：12 个，取自 58–102 号，前 3 个音高各不相同；
+    - 4 个带男声的语音包，其中有 20 MB 以下的单一男声包；标签与排序；
+    - 所有多说话人包的男女池互不重叠。
+  - Web：
+    - `castIndex` 轮转，每轮换音高；
+    - 只有 2 个男声时，前 6 个男角色互不相同；
+    - 没有男声时借用旁白音色并压低音高。
 
 ## 9. 风险与取舍
 
@@ -615,5 +723,8 @@ final class SpeakSegmentAudio extends SegmentAudio { final String text; final St
   - 但 `sherpa_onnx` 自带原生库，每个 ABI 约 27 MB（`libonnxruntime.so` 约 22 MB，`libsherpa-onnx-c-api.so` 约 5 MB）。插件总是打包全部 ABI，`--target-platform` 也不会裁剪。
   - 发布时请使用 `flutter build apk --release --split-per-abi` 或 AAB，让每台设备只下载自己的 ABI。
 - **离线音频包与正文**：离线音频包播放的是下载时的文本。如果之后服务端正文有改动，在重新下载音频之前听到的仍是旧文本；断点会按 `contentHash` 与 `textHint` 校正位置。
-- **哈希分配音色**：两个主要角色可能落到同一个音色上。可以后续引入「每本书的角色表」来覆盖，契约不变。
+- **男声数量**：
+  - Edge 免费端点只有 4 个普通话成年男声。第 5 个男角色起靠声线变体，即在同一说话人上叠加音高和语速偏移，区分度不如换说话人。需要更多真实音色时，可以用 OpenAI 兼容服务或端侧 Kokoro v1.1。
+  - 单一音色的语音包（Piper 超文、VITS wnj、Matcha、Melo）不区分角色。
+  - 角色表只保存在服务端。清空剧本缓存会重新编号，之后生成的音频音色可能变化；已下载的离线音频不受影响。
 - **Web 端**：Web 没有端侧模型。服务端不可用时，回退到浏览器自带的 `speechSynthesis`，音质取决于浏览器与系统音色。
