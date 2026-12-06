@@ -16,10 +16,27 @@ class VoicePackScreen extends StatefulWidget {
   State<VoicePackScreen> createState() => _VoicePackScreenState();
 }
 
+/// 列表筛选：按包内是否有男声 / 女声。
+enum _VoiceFilter {
+  all('全部'),
+  male('男声'),
+  female('女声');
+
+  const _VoiceFilter(this.label);
+  final String label;
+
+  bool matches(VoicePackEntry entry) => switch (this) {
+        _VoiceFilter.all => true,
+        _VoiceFilter.male => entry.spec.maleVoices > 0,
+        _VoiceFilter.female => entry.spec.femaleVoices > 0,
+      };
+}
+
 class _VoicePackScreenState extends State<VoicePackScreen> {
   final _manager = VoicePackManager.instance;
   AudioPlayer? _player;
   String? _previewing;
+  _VoiceFilter _filter = _VoiceFilter.all;
 
   @override
   void initState() {
@@ -104,26 +121,62 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
     if (names.isEmpty) return;
     final current = _manager.narratorSpeaker(entry.spec.id) ??
         entry.spec.speakers.narrator.first;
+    // 按男声 / 女声分组，方便直接挑一个男声做旁白。
+    final groups = <String, List<MapEntry<int, String>>>{
+      '男声': [],
+      '女声': [],
+      '其他': [],
+    };
+    for (final speaker in names.entries) {
+      final group = switch (entry.spec.speakerGender(speaker.key)) {
+        'male' => '男声',
+        'female' => '女声',
+        _ => '其他',
+      };
+      groups[group]!.add(speaker);
+    }
     final chosen = await showModalBottomSheet<int>(
       context: context,
       showDragHandle: true,
       useSafeArea: true,
-      builder: (sheetContext) => ListView(
-        children: [
-          const ListTile(
-            title: Text('旁白音色'),
-            subtitle: Text('对白的男声/女声由多角色设置自动分配'),
-          ),
-          for (final speaker in names.entries)
-            ListTile(
-              selected: speaker.key == current,
-              leading: Icon(speaker.key == current
-                  ? Icons.radio_button_checked
-                  : Icons.radio_button_unchecked),
-              title: Text(speaker.value),
-              onTap: () => Navigator.pop(sheetContext, speaker.key),
+      isScrollControlled: true,
+      builder: (sheetContext) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        maxChildSize: 0.95,
+        builder: (_, controller) => ListView(
+          controller: controller,
+          children: [
+            const ListTile(
+              title: Text('旁白音色'),
+              subtitle: Text('对白的男声/女声由多角色设置自动分配'),
             ),
-        ],
+            for (final group in groups.entries)
+              if (group.value.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: Text(
+                    '${group.key}（${group.value.length}）',
+                    style: Theme.of(sheetContext)
+                        .textTheme
+                        .titleSmall
+                        ?.copyWith(
+                            color: Theme.of(sheetContext).colorScheme.primary),
+                  ),
+                ),
+                for (final speaker in group.value)
+                  ListTile(
+                    dense: true,
+                    selected: speaker.key == current,
+                    leading: Icon(speaker.key == current
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked),
+                    title: Text(speaker.value),
+                    onTap: () => Navigator.pop(sheetContext, speaker.key),
+                  ),
+              ],
+          ],
+        ),
       ),
     );
     if (chosen == null) return;
@@ -208,7 +261,7 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
     return ListenableBuilder(
       listenable: _manager,
       builder: (context, _) {
-        final entries = _manager.entries;
+        final entries = _manager.entries.where(_filter.matches).toList();
         final active = _manager.activePack;
         final importing = _manager.isImporting();
         return Scaffold(
@@ -245,6 +298,25 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                child: Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final filter in _VoiceFilter.values)
+                      ChoiceChip(
+                        label: Text(filter.label),
+                        selected: _filter == filter,
+                        onSelected: (_) => setState(() => _filter = filter),
+                      ),
+                  ],
+                ),
+              ),
+              if (entries.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: Text('没有符合条件的语音包')),
+                ),
               for (final entry in entries)
                 _VoicePackCard(
                   entry: entry,
@@ -346,6 +418,15 @@ class _VoicePackCard extends StatelessWidget {
                   ),
               ],
             ),
+            if (entry.spec.tags.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 2),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [for (final tag in entry.spec.tags) _Tag(tag)],
+                ),
+              ),
             if (entry.spec.description.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
@@ -421,6 +502,30 @@ class _VoicePackCard extends StatelessWidget {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Tag extends StatelessWidget {
+  const _Tag(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: cs.secondaryContainer,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Text(
+          label,
+          style: TextStyle(fontSize: 11, color: cs.onSecondaryContainer),
         ),
       ),
     );

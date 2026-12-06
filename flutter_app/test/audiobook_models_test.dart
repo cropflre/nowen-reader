@@ -28,7 +28,7 @@ const _serverManifest = '''
      "audioKey": "9f86d081884c7d659a2feaa0c55ad015",
      "audioUrl": "/api/comics/abc/chapter/3/audiobook/audio/0?k=9f86d081884c7d659a2feaa0c55ad015&source=ai", "cached": true},
     {"index": 1, "type": "dialogue", "speaker": "林舟", "gender": "male", "emotion": "angry", "text": "“站住！”", "pauseAfterMs": 600,
-     "paragraph": -1, "voiceRole": "male", "voiceSlot": 1, "voice": "zh-CN-YunjianNeural", "audioKey": "k1", "audioUrl": "/api/x/1", "cached": false},
+     "paragraph": -1, "voiceRole": "male", "voiceSlot": 1, "castIndex": 1, "voice": "zh-CN-YunjianNeural", "audioKey": "k1", "audioUrl": "/api/x/1", "cached": false},
     {"index": 2, "type": "thought", "speaker": "", "text": "他会回来吗？", "pauseAfterMs": "300",
      "paragraph": "-1", "voiceRole": "MYSTERY", "voiceSlot": "0", "cached": "true", "futureField": {"nested": 1}}
   ],
@@ -67,6 +67,8 @@ void main() {
       expect(dialogue.emotion, 'angry');
       expect(dialogue.voiceRole, AudioBookVoiceRole.male);
       expect(dialogue.voiceSlot, 1);
+      expect(dialogue.castIndex, 1);
+      expect(first.castIndex, -1, reason: '旁白没有角色表序号');
     });
 
     test('容错：数字可为字符串、未知角色归旁白、未知字段忽略、缺音频的段保留', () {
@@ -331,6 +333,59 @@ void main() {
       expect(audioBookVoiceSlot('林舟', 3), 0xfaf276eb % 3);
       expect(audioBookVoiceSlot('林舟', 1), 0);
       expect(audioBookVoiceSlot('', 3), 0);
+    });
+
+    test('角色表序号 castIndex：解析与往返，端侧按序号轮转、前几个男角色互不撞声', () {
+      final segment = AudioBookSegment.fromJson({
+        'index': 4,
+        'type': 'dialogue',
+        'speaker': '张三',
+        'gender': 'male',
+        'text': '“我先说。”',
+        'voiceRole': 'male',
+        'castIndex': 0,
+      });
+      expect(segment.castIndex, 0);
+      expect(segment.toJson()['castIndex'], 0, reason: '0 是有效序号，必须写出');
+      expect(segment.copyWith(cached: true).castIndex, 0);
+      expect(AudioBookSegment.fromJson(segment.toJson()).castIndex, 0);
+
+      // 旧清单没有 castIndex：取 -1，序列化时也不新增字段。
+      final legacy = AudioBookSegment.fromJson({'index': 0, 'text': '旁白。'});
+      expect(legacy.castIndex, -1);
+      expect(legacy.toJson().containsKey('castIndex'), isFalse);
+      expect(
+          AudioBookSegment.fromJson({'text': 'x', 'castIndex': '-7'}).castIndex,
+          -1);
+      expect(
+          AudioBookSegment.fromJson({'text': 'x', 'castIndex': '3'}).castIndex,
+          3);
+
+      // 选位：有序号按序号轮转（与 Go ResolveTTSVoice 一致），没有则退回名字哈希。
+      expect(audioBookVoiceSlot('林舟', 3, castIndex: 4), 1);
+      expect(audioBookVoiceSlot('林舟', 3, castIndex: -1), 0xfaf276eb % 3);
+      expect(audioBookVoiceSlot('林舟', 1, castIndex: 5), 0);
+
+      const map = OnDeviceSpeakerMap(
+          narrator: [3], male: [59, 87, 63, 91], female: [4, 5]);
+      AudioBookSegment male(String name, int castIndex) => AudioBookSegment(
+            index: 0,
+            text: '“……”',
+            type: 'dialogue',
+            speaker: name,
+            gender: 'male',
+            voiceRole: AudioBookVoiceRole.male,
+            castIndex: castIndex,
+          );
+      expect([for (var i = 0; i < 4; i++) map.speakerFor(male('角色$i', i))],
+          [59, 87, 63, 91]);
+      expect(map.speakerFor(male('角色4', 4)), 59, reason: '超过池大小后轮转');
+      expect(map.speakerFor(male('林舟', -1)), [59, 87, 63, 91][0xfaf276eb % 4]);
+      expect(
+          map.speakerFor(
+              const AudioBookSegment(index: 0, text: '夜。', castIndex: 2)),
+          3,
+          reason: '旁白不受 castIndex 影响');
     });
 
     test('断点续听：按章节 + 分段恢复，正文变化时回到章首或按文本找回', () {

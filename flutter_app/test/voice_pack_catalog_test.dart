@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nowen_reader/features/audiobook/ondevice/voice_pack_catalog.dart';
@@ -53,17 +54,95 @@ void main() {
       expect(spec.type, VoicePackModelType.vits);
       expect(spec.downloads, isEmpty);
       expect(spec.speakerNames, {3: '晓晓'});
+      expect(spec.maleVoices, 0, reason: '自定义包的性别未知');
+      expect(spec.tags, isEmpty);
+      expect(VoicePackSpec.fromJson({'maleVoices': '2'}).maleVoices, 2);
     });
 
-    test('多说话人模型的男女音色池互不重叠，旁白有说话人', () {
+    test('多说话人模型：男女音色池互不重叠、无重复，标注与性别一致', () {
+      final multi =
+          builtinVoicePacks.where((pack) => pack.isMultiSpeaker).toList();
+      expect(multi.length, greaterThanOrEqualTo(2));
+      for (final pack in multi) {
+        final male = pack.speakers.male;
+        final female = pack.speakers.female;
+        expect(pack.speakers.narrator, isNotEmpty, reason: pack.id);
+        expect(male.toSet().length, male.length, reason: '${pack.id} 男声池有重复');
+        expect(female.toSet().length, female.length, reason: pack.id);
+        expect(male.toSet().intersection(female.toSet()), isEmpty,
+            reason: pack.id);
+        for (final id in male) {
+          expect(pack.speakerNames[id], startsWith('男声'),
+              reason: '${pack.id} #$id');
+          expect(pack.speakerGender(id), 'male');
+        }
+        for (final id in female) {
+          expect(pack.speakerNames[id], startsWith('女声'),
+              reason: '${pack.id} #$id');
+          expect(pack.speakerGender(id), 'female');
+        }
+        expect(pack.maleVoices, greaterThanOrEqualTo(male.length),
+            reason: pack.id);
+        expect(pack.femaleVoices, greaterThanOrEqualTo(female.length),
+            reason: pack.id);
+        expect(pack.tags, contains('多角色'));
+      }
+    });
+
+    test('Kokoro v1.1：12 个男角色音色取自 58~102 号男声，前三个高低音各不相同', () {
       final kokoro = builtinVoicePack('kokoro-int8-multi-lang-v1_1')!;
-      expect(kokoro.isMultiSpeaker, isTrue);
-      expect(kokoro.speakers.narrator, isNotEmpty);
+      final male = kokoro.speakers.male;
+      expect(male.length, 12);
+      expect(male.every((id) => id >= 58 && id <= 102), isTrue);
+      expect(male, isNot(contains(kokoro.speakers.system.first)),
+          reason: '系统提示音不与角色撞声');
+      String pitch(int id) => kokoro.speakerNames[id]!.split(' · ').last;
+      expect({pitch(male[0]), pitch(male[1]), pitch(male[2])}.length, 3);
+      // 45 个中文男声都可选作旁白。
+      for (var id = 58; id <= 102; id++) {
+        expect(kokoro.speakerNames[id], startsWith('男声 zm_'), reason: '#$id');
+      }
+      expect(kokoro.maleVoices, 45);
+      expect(kokoro.femaleVoices, 55);
+      expect(kokoro.tags, ['多角色', '男声 45 个', '女声 55 个', '中英']);
+    });
+
+    test('提供多个带男声的离线语音包，其中有小体积的单一男声', () {
+      final withMale =
+          builtinVoicePacks.where((pack) => pack.maleVoices > 0).toList();
       expect(
-          kokoro.speakers.male
-              .toSet()
-              .intersection(kokoro.speakers.female.toSet()),
-          isEmpty);
+          withMale.map((pack) => pack.id),
+          containsAll([
+            'kokoro-int8-multi-lang-v1_1',
+            'kokoro-int8-multi-lang-v1_0',
+            'vits-piper-zh_CN-chaowen-medium-int8',
+            'vits-zh-hf-fanchen-wnj',
+          ]));
+      final singleMale =
+          withMale.where((pack) => !pack.isMultiSpeaker).toList();
+      expect(singleMale.length, greaterThanOrEqualTo(2));
+      for (final pack in singleMale) {
+        expect(pack.femaleVoices, 0, reason: pack.id);
+        expect(pack.tags, contains('男声'), reason: pack.id);
+        expect(pack.speakers.narrator, [0], reason: pack.id);
+      }
+      expect(singleMale.map((pack) => pack.totalBytes).reduce(math.min),
+          lessThan(20 * 1024 * 1024),
+          reason: '至少有一个 20 MB 以内的男声包');
+      for (final pack in builtinVoicePacks.where((p) => !p.isMultiSpeaker)) {
+        expect(pack.maleVoices + pack.femaleVoices, 1,
+            reason: '${pack.id} 必须标明是男声还是女声');
+      }
+      // 多角色包排在最前，其后单一男声，最后单一女声。
+      final order = [
+        for (final pack in builtinVoicePacks)
+          pack.isMultiSpeaker
+              ? 0
+              : pack.maleVoices > 0
+                  ? 1
+                  : 2
+      ];
+      expect(order, [...order]..sort());
     });
 
     test('手动导入时按压缩包文件名匹配内置目录', () {
@@ -79,6 +158,11 @@ void main() {
       expect(builtinVoicePackForArchive('kokoro-int8-multi-lang-v1_1.zip'),
           isNull);
       expect(builtinVoicePackForArchive('random.tar.bz2'), isNull);
+      expect(
+          builtinVoicePackForArchive(
+                  'vits-piper-zh_CN-chaowen-medium-int8.tar.bz2')
+              ?.id,
+          'vits-piper-zh_CN-chaowen-medium-int8');
     });
   });
 

@@ -4,6 +4,8 @@ import '../audiobook_casting.dart';
 // 端侧语音包目录。模型权重只在用户点击下载后存放到
 // <应用支持目录>/voice_packs/<id>/，绝不进入 Git 或 APK assets。
 // URL / SHA256 / 体积来自 sherpa-onnx 官方发布页的 checksum.txt（2026-12 核对）。
+// 男声标注的「低音 / 中音 / 高音」按官方示例音频测得的基频中位数划分：
+// <110Hz 低音，110–125 中低音，125–140 中音，140–160 中高音，≥160 高音。
 // ============================================================
 
 enum VoicePackModelType { kokoro, vits, matcha }
@@ -112,6 +114,8 @@ class VoicePackSpec {
     required this.sampleRate,
     required this.speakers,
     this.speakerNames = const {},
+    this.maleVoices = 0,
+    this.femaleVoices = 0,
   });
 
   final String id;
@@ -130,11 +134,37 @@ class VoicePackSpec {
   /// 试听列表中展示的说话人名称（编号 → 名称）。
   final Map<int, String> speakerNames;
 
+  /// 包内可用的中文男声 / 女声数量（单一音色的包为 1 / 0 或 0 / 1），
+  /// 用于列表标签与按性别筛选；导入的自定义包未知，均为 0。
+  final int maleVoices;
+  final int femaleVoices;
+
   int get totalBytes =>
       downloads.fold(0, (sum, download) => sum + download.sizeBytes);
 
   bool get isMultiSpeaker =>
       speakers.male.isNotEmpty || speakers.female.isNotEmpty;
+
+  /// 列表卡片上的标签：多角色、男声 / 女声数量、语种。
+  List<String> get tags => [
+        if (isMultiSpeaker) '多角色',
+        if (maleVoices == 1) '男声' else if (maleVoices > 1) '男声 $maleVoices 个',
+        if (femaleVoices == 1)
+          '女声'
+        else if (femaleVoices > 1)
+          '女声 $femaleVoices 个',
+        if (languages.contains('en')) '中英',
+      ];
+
+  /// 说话人的性别：在男 / 女角色池中，或名称以「男声」/「女声」开头；未知为空串。
+  String speakerGender(int id) {
+    if (speakers.male.contains(id)) return 'male';
+    if (speakers.female.contains(id)) return 'female';
+    final name = speakerNames[id] ?? '';
+    if (name.startsWith('男声')) return 'male';
+    if (name.startsWith('女声')) return 'female';
+    return '';
+  }
 
   factory VoicePackSpec.fromJson(Map<String, dynamic> json) {
     Map<String, dynamic> map(Object? value) => value is Map
@@ -163,6 +193,8 @@ class VoicePackSpec {
       sampleRate: _jsonInt(json['sampleRate']),
       speakers: OnDeviceSpeakerMap.fromJson(map(json['speakers'])),
       speakerNames: names,
+      maleVoices: _jsonInt(json['maleVoices']),
+      femaleVoices: _jsonInt(json['femaleVoices']),
     );
   }
 
@@ -180,18 +212,22 @@ class VoicePackSpec {
         'speakerNames': {
           for (final entry in speakerNames.entries) '${entry.key}': entry.value
         },
+        'maleVoices': maleVoices,
+        'femaleVoices': femaleVoices,
       };
 }
 
 const _release =
     'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models';
 
-/// 内置目录。Kokoro v1.1：3~57 为中文女声，58~102 为中文男声。
+/// 内置目录，按「多角色 → 单一男声 → 单一女声」排列。
+/// Kokoro v1.1：3~57 为中文女声，58~102 为中文男声。
 const builtinVoicePacks = <VoicePackSpec>[
   VoicePackSpec(
     id: 'kokoro-int8-multi-lang-v1_1',
     name: 'Kokoro 多语种 v1.1（int8）',
-    description: '中英双语，103 个音色，支持男女角色区分，音质最好；约 140 MB',
+    description: '中英双语，103 个音色（中文男声 45 个、女声 55 个），'
+        '支持男女角色区分，音质最好；约 140 MB',
     type: VoicePackModelType.kokoro,
     downloads: [
       VoicePackDownload(
@@ -211,7 +247,9 @@ const builtinVoicePacks = <VoicePackSpec>[
     sampleRate: 24000,
     speakers: OnDeviceSpeakerMap(
       narrator: [3],
-      male: [59, 60, 61, 62, 64, 66],
+      // 男角色按出场顺序轮转：中音、高音、低音交替，前几位男角色音高差异最大；
+      // zm_020 音高最高（约 205Hz），放在最后留给少年角色。
+      male: [59, 87, 63, 91, 81, 95, 78, 71, 67, 85, 102, 66],
       female: [4, 5, 6, 7, 8, 9],
       thought: [3],
       system: [58],
@@ -224,14 +262,145 @@ const builtinVoicePacks = <VoicePackSpec>[
       7: '女声 zf_005',
       8: '女声 zf_006',
       9: '女声 zf_007',
-      58: '男声 zm_009',
-      59: '男声 zm_010',
-      60: '男声 zm_011',
-      61: '男声 zm_012',
-      62: '男声 zm_013',
-      64: '男声 zm_015',
-      66: '男声 zm_020',
+      58: '男声 zm_009 · 中低音',
+      59: '男声 zm_010 · 中音',
+      60: '男声 zm_011 · 中低音',
+      61: '男声 zm_012 · 中音',
+      62: '男声 zm_013 · 中低音',
+      63: '男声 zm_014 · 低音',
+      64: '男声 zm_015 · 中低音',
+      65: '男声 zm_016 · 中高音',
+      66: '男声 zm_020 · 高音',
+      67: '男声 zm_025 · 中低音',
+      68: '男声 zm_029 · 低音',
+      69: '男声 zm_030 · 中低音',
+      70: '男声 zm_031 · 中低音',
+      71: '男声 zm_033 · 低音',
+      72: '男声 zm_034 · 低音',
+      73: '男声 zm_035 · 中音',
+      74: '男声 zm_037 · 低音',
+      75: '男声 zm_041 · 高音',
+      76: '男声 zm_045 · 中高音',
+      77: '男声 zm_050 · 中高音',
+      78: '男声 zm_052 · 中高音',
+      79: '男声 zm_053 · 中音',
+      80: '男声 zm_054 · 中高音',
+      81: '男声 zm_055 · 中低音',
+      82: '男声 zm_056 · 中高音',
+      83: '男声 zm_057 · 中音',
+      84: '男声 zm_058 · 中低音',
+      85: '男声 zm_061 · 高音',
+      86: '男声 zm_062 · 中高音',
+      87: '男声 zm_063 · 高音',
+      88: '男声 zm_064 · 低音',
+      89: '男声 zm_065 · 高音',
+      90: '男声 zm_066 · 中音',
+      91: '男声 zm_068 · 中高音',
+      92: '男声 zm_069 · 中高音',
+      93: '男声 zm_080 · 中低音',
+      94: '男声 zm_081 · 中音',
+      95: '男声 zm_082 · 中音',
+      96: '男声 zm_089 · 中高音',
+      97: '男声 zm_091 · 中高音',
+      98: '男声 zm_095 · 高音',
+      99: '男声 zm_096 · 中高音',
+      100: '男声 zm_097 · 中低音',
+      101: '男声 zm_098 · 低音',
+      102: '男声 zm_100 · 中音',
     },
+    maleVoices: 45,
+    femaleVoices: 55,
+  ),
+  VoicePackSpec(
+    id: 'kokoro-int8-multi-lang-v1_0',
+    name: 'Kokoro 多语种 v1.0（int8）',
+    description: '中英双语；中文男声 yunjian、yunyang（中低音）、yunxi（高音）'
+        '与童声 yunxia，另有 4 个女声，支持男女角色区分；约 126 MB',
+    type: VoicePackModelType.kokoro,
+    downloads: [
+      VoicePackDownload(
+        url: '$_release/kokoro-int8-multi-lang-v1_0.tar.bz2',
+        sha256:
+            '72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653',
+        sizeBytes: 132353410,
+      ),
+    ],
+    rootDir: 'kokoro-int8-multi-lang-v1_0',
+    files: VoicePackFiles(
+      voices: 'voices.bin',
+      lexicon: ['lexicon-us-en.txt', 'lexicon-zh.txt'],
+      ruleFsts: ['phone-zh.fst', 'date-zh.fst', 'number-zh.fst'],
+    ),
+    languages: ['zh', 'en'],
+    sampleRate: 24000,
+    // 45~52 为中文音色；童声 yunxia 不进成年男角色池。
+    speakers: OnDeviceSpeakerMap(
+      narrator: [47],
+      male: [50, 49, 52],
+      female: [48, 46, 45],
+      thought: [47],
+      system: [52],
+    ),
+    speakerNames: {
+      45: '女声 zf_xiaobei',
+      46: '女声 zf_xiaoni',
+      47: '女声 zf_xiaoxiao（旁白）',
+      48: '女声 zf_xiaoyi',
+      49: '男声 zm_yunjian · 中低音',
+      50: '男声 zm_yunxi · 高音',
+      51: '童声 zm_yunxia',
+      52: '男声 zm_yunyang · 中低音',
+    },
+    maleVoices: 3,
+    femaleVoices: 4,
+  ),
+  VoicePackSpec(
+    id: 'vits-piper-zh_CN-chaowen-medium-int8',
+    name: 'Piper 中文男声·超文（int8）',
+    description: '单一男声（中高音，偏年轻），体积最小、速度快；约 13 MB',
+    type: VoicePackModelType.vits,
+    downloads: [
+      VoicePackDownload(
+        url: '$_release/vits-piper-zh_CN-chaowen-medium-int8.tar.bz2',
+        sha256:
+            'f5f7c8628427fbb259ea4b7ec1a9a822a0c04e3f267071f0abfa0610371d9e0c',
+        sizeBytes: 14011298,
+      ),
+    ],
+    rootDir: 'vits-piper-zh_CN-chaowen-medium-int8',
+    files: VoicePackFiles(
+      model: 'zh_CN-chaowen-medium.onnx',
+      lexicon: ['lexicon.txt'],
+      ruleFsts: ['phone.fst', 'date.fst', 'number.fst'],
+    ),
+    languages: ['zh'],
+    sampleRate: 22050,
+    speakers: OnDeviceSpeakerMap(narrator: [0]),
+    maleVoices: 1,
+  ),
+  VoicePackSpec(
+    id: 'vits-zh-hf-fanchen-wnj',
+    name: 'VITS 中文男声（wnj）',
+    description: '单一男声（中低音），16 kHz；约 114 MB',
+    type: VoicePackModelType.vits,
+    downloads: [
+      VoicePackDownload(
+        url: '$_release/vits-zh-hf-fanchen-wnj.tar.bz2',
+        sha256:
+            '4035c68899e951ccc6e863e6088ba0898fba0ccd5a88df7f2b784a9b0da88503',
+        sizeBytes: 119159130,
+      ),
+    ],
+    rootDir: 'vits-zh-hf-fanchen-wnj',
+    files: VoicePackFiles(
+      model: 'vits-zh-hf-fanchen-wnj.onnx',
+      lexicon: ['lexicon.txt'],
+      ruleFsts: ['phone.fst', 'date.fst', 'number.fst'],
+    ),
+    languages: ['zh'],
+    sampleRate: 16000,
+    speakers: OnDeviceSpeakerMap(narrator: [0]),
+    maleVoices: 1,
   ),
   VoicePackSpec(
     id: 'matcha-icefall-zh-baker',
@@ -264,6 +433,7 @@ const builtinVoicePacks = <VoicePackSpec>[
     languages: ['zh'],
     sampleRate: 22050,
     speakers: OnDeviceSpeakerMap(narrator: [0]),
+    femaleVoices: 1,
   ),
   VoicePackSpec(
     id: 'vits-melo-tts-zh_en',
@@ -286,6 +456,7 @@ const builtinVoicePacks = <VoicePackSpec>[
     languages: ['zh', 'en'],
     sampleRate: 44100,
     speakers: OnDeviceSpeakerMap(narrator: [0]),
+    femaleVoices: 1,
   ),
 ];
 

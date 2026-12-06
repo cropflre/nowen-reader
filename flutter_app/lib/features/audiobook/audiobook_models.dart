@@ -1,6 +1,8 @@
 // 听书数据模型：服务端章节清单、本地离线包清单、本地规则剧本共用同一套结构。
 // fromJson 一律容错（缺字段取默认值、数字可为字符串），以兼容旧版本与未来扩展。
 
+import 'dart:math' as math;
+
 int _int(Object? value, [int fallback = 0]) {
   if (value is int) return value;
   if (value is num) return value.toInt();
@@ -57,6 +59,7 @@ class AudioBookSegment {
     this.paragraph = -1,
     this.voiceRole = AudioBookVoiceRole.narrator,
     this.voiceSlot = 0,
+    this.castIndex = -1,
     this.voice = '',
     this.audioKey = '',
     this.audioUrl = '',
@@ -77,6 +80,11 @@ class AudioBookSegment {
   final int paragraph;
   final String voiceRole;
   final int voiceSlot;
+
+  /// 说话人在本书角色表中的序号（服务端按首次出场分配，男女分别从 0 起）；
+  /// -1 表示没有（旁白、无名角色、旧版清单）。端侧模型据此在自己的音色池中轮转，
+  /// 与服务端一样让前几个男角色互不撞声。
+  final int castIndex;
   final String voice;
   final String audioKey;
 
@@ -101,6 +109,7 @@ class AudioBookSegment {
       paragraph: _int(json['paragraph'], -1),
       voiceRole: AudioBookVoiceRole.normalize(_string(json['voiceRole'])),
       voiceSlot: _int(json['voiceSlot']),
+      castIndex: math.max(-1, _int(json['castIndex'], -1)),
       voice: _string(json['voice']),
       audioKey: _string(json['audioKey']),
       audioUrl: _string(json['audioUrl']),
@@ -121,6 +130,7 @@ class AudioBookSegment {
         'paragraph': paragraph,
         'voiceRole': voiceRole,
         'voiceSlot': voiceSlot,
+        if (castIndex >= 0) 'castIndex': castIndex,
         if (voice.isNotEmpty) 'voice': voice,
         if (audioKey.isNotEmpty) 'audioKey': audioKey,
         if (audioUrl.isNotEmpty) 'audioUrl': audioUrl,
@@ -148,6 +158,7 @@ class AudioBookSegment {
         paragraph: paragraph,
         voiceRole: voiceRole,
         voiceSlot: voiceSlot,
+        castIndex: castIndex,
         voice: voice,
         audioKey: audioKey,
         audioUrl: audioUrl ?? this.audioUrl,
@@ -305,7 +316,8 @@ class AudioBookChapterScript {
       chapterIndex: _int(json['chapterIndex']),
       title: _string(json['title']),
       contentHash: _string(json['contentHash']),
-      source: _string(json['source']).isEmpty ? 'local' : _string(json['source']),
+      source:
+          _string(json['source']).isEmpty ? 'local' : _string(json['source']),
       model: _string(json['model']),
       recap: _string(json['recap']),
       tts: AudioBookTtsInfo.fromJson(_map(json['tts'])),

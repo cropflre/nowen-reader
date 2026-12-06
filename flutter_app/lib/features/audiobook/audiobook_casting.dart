@@ -58,9 +58,12 @@ String audioBookVoiceRoleFor(String type, String gender) {
   return AudioBookVoiceRole.narrator;
 }
 
-/// 在音色池中为说话人选位：池中多于一个音色且说话人非空时按哈希取模，否则取第一个。
-int audioBookVoiceSlot(String speaker, int poolSize) {
+/// 在音色池中为说话人选位，与 Go 端 ResolveTTSVoice 一致：
+/// 有角色表序号 [castIndex]（≥0）时按序号轮转，前 poolSize 个同性别角色互不撞声；
+/// 否则池中多于一个音色且说话人非空时按哈希取模，再否则取第一个。
+int audioBookVoiceSlot(String speaker, int poolSize, {int castIndex = -1}) {
   if (poolSize <= 1) return 0;
+  if (castIndex >= 0) return castIndex % poolSize;
   final name = speaker.trim();
   if (name.isEmpty) return 0;
   return audioBookSpeakerHash(name) % poolSize;
@@ -119,7 +122,8 @@ class OnDeviceSpeakerMap {
       case AudioBookVoiceRole.female:
         final pool = role == AudioBookVoiceRole.male ? male : female;
         if (pool.isEmpty) return narratorId;
-        return pool[audioBookVoiceSlot(segment.speaker, pool.length)];
+        return pool[audioBookVoiceSlot(segment.speaker, pool.length,
+            castIndex: segment.castIndex)];
       case AudioBookVoiceRole.thought:
         return thought.isEmpty ? narratorId : thought.first;
       case AudioBookVoiceRole.system:
