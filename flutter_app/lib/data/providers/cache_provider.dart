@@ -56,10 +56,19 @@ class CacheEntriesNotifier extends StateNotifier<List<CacheEntry>> {
 
   CacheEntriesNotifier(this._service, this._ref) : super([]) {
     _refresh();
+    // 离线音频在后台下载，占用变化时同步刷新列表与总大小。
+    _service.addAudioStatsListener(_refresh);
   }
 
   void _refresh() {
+    if (!mounted) return;
     state = _service.allEntries;
+  }
+
+  @override
+  void dispose() {
+    _service.removeAudioStatsListener(_refresh);
+    super.dispose();
   }
 
   void refresh() => _refresh();
@@ -71,6 +80,7 @@ class CacheEntriesNotifier extends StateNotifier<List<CacheEntry>> {
     required int totalPages,
     required String serverUrl,
     Map<int, String> chapterTitles = const {},
+    OfflineAudioPlan? audioPlan,
   }) async {
     final previous = await offlineLibraryService.getManifest(comicId);
     final routeState = _ref.read(serverRouteProvider);
@@ -99,6 +109,8 @@ class CacheEntriesNotifier extends StateNotifier<List<CacheEntry>> {
         totalChapters: totalPages,
         chapterTitles: chapterTitles,
         cachedAt: DateTime.now(),
+        // 「文本 + 音频」的音频计划；仅文本时保留同一服务器上已有的计划。
+        audio: audioPlan ?? (sameServer ? previous.audio : null),
       ),
     );
 

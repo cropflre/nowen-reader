@@ -82,3 +82,7 @@ coverage.out
 *.log
 git-tmp*.txt
 run-log.txt
+
+# 听书神经语音模型权重（端侧语音包）不入库
+*.onnx
+*.onnx.data

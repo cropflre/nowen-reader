@@ -1,42 +1,41 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
-import 'tts_web.dart' if (dart.library.io) 'tts_stub.dart' as platform_tts;
+import 'tts_native.dart' if (dart.library.html) 'tts_web.dart' as platform;
 
-/// 跨平台 TTS 服务
-/// Web: 使用浏览器 speechSynthesis API
-/// 非 Web: 空实现（不支持 TTS）
+class TtsVoice {
+  final String id;
+  final String language;
+  final String label;
+
+  const TtsVoice(this.id, this.language, this.label);
+}
+
 class TtsService {
-  final platform_tts.PlatformTts _impl = platform_tts.PlatformTts();
+  final _platform = platform.PlatformTts();
 
-  bool get isSupported => kIsWeb;
+  bool get isSupported => _platform.isSupported;
+  bool get supportsVoiceSelection => _platform.supportsVoiceSelection;
 
-  /// 朗读文本
-  Future<void> speak(String text) => _impl.speak(text);
+  /// Returns true after all the audio plays, or false if it is interrupted.
+  Future<bool> speak(String text,
+          {required double rate, required String language, String? voice}) =>
+      _platform.speak(text, rate: rate, language: language, voice: voice);
 
-  /// 暂停
-  Future<void> pause() => _impl.pause();
+  Future<void> stop() => _platform.stop();
 
-  /// 继续
-  Future<void> resume() => _impl.resume();
+  /// Whether [synthesizeToFile] can export speech for the unified player.
+  bool get supportsFileExport => _platform.supportsFileExport;
 
-  /// 停止
-  Future<void> stop() => _impl.stop();
+  /// Synthesizes [text] at normal speed into a local audio file and returns
+  /// its path, or null when the platform cannot export speech. Playback speed
+  /// is applied by the player, which keeps the pitch unchanged.
+  Future<String?> synthesizeToFile(String text,
+          {required String language, String? voice}) =>
+      _platform.synthesizeToFile(text, language: language, voice: voice);
 
-  /// 设置语言
-  Future<void> setLanguage(String lang) => _impl.setLanguage(lang);
+  /// Abandons pending [synthesizeToFile] requests.
+  Future<void> cancelExports() => _platform.cancelExports();
 
-  /// 设置语速 (0.1 ~ 10.0, 默认 1.0)
-  Future<void> setSpeechRate(double rate) => _impl.setSpeechRate(rate);
-
-  /// 设置音调 (0 ~ 2.0, 默认 1.0)
-  Future<void> setPitch(double pitch) => _impl.setPitch(pitch);
-
-  /// 设置朗读完成回调
-  void setCompletionHandler(void Function() handler) {
-    _impl.setCompletionHandler(handler);
-  }
-
-  /// 设置错误回调
-  void setErrorHandler(void Function() handler) {
-    _impl.setErrorHandler(handler);
-  }
+  Future<List<TtsVoice>> getVoices() async => [
+        for (final voice in await _platform.getVoices())
+          TtsVoice(voice['id']!, voice['language']!, voice['label']!),
+      ];
 }

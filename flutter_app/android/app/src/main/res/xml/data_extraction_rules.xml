@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+：端侧语音模型（百兆级）不进入云备份与换机迁移，需要时在 App 内重新下载。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="voice_packs" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="voice_packs" />
+    </device-transfer>
+</data-extraction-rules>

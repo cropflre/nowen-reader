@@ -1,0 +1,302 @@
+import '../audiobook_casting.dart';
+
+// ============================================================
+// 端侧语音包目录。模型权重只在用户点击下载后存放到
+// <应用支持目录>/voice_packs/<id>/，绝不进入 Git 或 APK assets。
+// URL / SHA256 / 体积来自 sherpa-onnx 官方发布页的 checksum.txt（2026-12 核对）。
+// ============================================================
+
+enum VoicePackModelType { kokoro, vits, matcha }
+
+// pack.json 可能来自手动导入或被截断：类型不对的字段取默认值，不抛错。
+int _jsonInt(Object? value) => switch (value) {
+      final num number => number.toInt(),
+      final String text => int.tryParse(text.trim()) ?? 0,
+      _ => 0,
+    };
+
+List<Object?> _jsonList(Object? value) => value is List ? value : const [];
+
+/// 语音包需要下载的一个文件（压缩包或单个模型文件）。
+class VoicePackDownload {
+  const VoicePackDownload({
+    required this.url,
+    required this.sha256,
+    required this.sizeBytes,
+    this.fileName,
+  });
+
+  final String url;
+
+  /// 小写十六进制；下载后在后台 Isolate 中逐块校验。
+  final String sha256;
+  final int sizeBytes;
+
+  /// 单文件下载时保存为该名字（例如 vocoder）。
+  final String? fileName;
+
+  bool get isArchive => url.endsWith('.tar.bz2') || url.endsWith('.zip');
+
+  String get archiveName => Uri.parse(url).pathSegments.last;
+
+  factory VoicePackDownload.fromJson(Map<String, dynamic> json) =>
+      VoicePackDownload(
+        url: '${json['url'] ?? ''}',
+        sha256: '${json['sha256'] ?? ''}'.toLowerCase(),
+        sizeBytes: _jsonInt(json['sizeBytes']),
+        fileName: switch (json['fileName']) {
+          final String name when name.isNotEmpty => name,
+          _ => null,
+        },
+      );
+
+  Map<String, dynamic> toJson() => {
+        'url': url,
+        'sha256': sha256,
+        'sizeBytes': sizeBytes,
+        if (fileName != null) 'fileName': fileName,
+      };
+}
+
+/// 模型文件布局（相对于解包后的根目录）。缺省值按 sherpa-onnx 的发布包约定自动探测。
+class VoicePackFiles {
+  const VoicePackFiles({
+    this.model = '',
+    this.voices = '',
+    this.tokens = 'tokens.txt',
+    this.lexicon = const [],
+    this.ruleFsts = const [],
+    this.vocoder = '',
+  });
+
+  final String model;
+  final String voices;
+  final String tokens;
+  final List<String> lexicon;
+  final List<String> ruleFsts;
+  final String vocoder;
+
+  factory VoicePackFiles.fromJson(Map<String, dynamic> json) {
+    List<String> list(Object? value) =>
+        value is List ? [for (final item in value) '$item'] : const [];
+    return VoicePackFiles(
+      model: '${json['model'] ?? ''}',
+      voices: '${json['voices'] ?? ''}',
+      tokens: '${json['tokens'] ?? 'tokens.txt'}',
+      lexicon: list(json['lexicon']),
+      ruleFsts: list(json['ruleFsts']),
+      vocoder: '${json['vocoder'] ?? ''}',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'model': model,
+        'voices': voices,
+        'tokens': tokens,
+        'lexicon': lexicon,
+        'ruleFsts': ruleFsts,
+        'vocoder': vocoder,
+      };
+}
+
+class VoicePackSpec {
+  const VoicePackSpec({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.type,
+    required this.downloads,
+    required this.rootDir,
+    required this.files,
+    required this.languages,
+    required this.sampleRate,
+    required this.speakers,
+    this.speakerNames = const {},
+  });
+
+  final String id;
+  final String name;
+  final String description;
+  final VoicePackModelType type;
+  final List<VoicePackDownload> downloads;
+
+  /// 压缩包解开后的顶层目录名。
+  final String rootDir;
+  final VoicePackFiles files;
+  final List<String> languages;
+  final int sampleRate;
+  final OnDeviceSpeakerMap speakers;
+
+  /// 试听列表中展示的说话人名称（编号 → 名称）。
+  final Map<int, String> speakerNames;
+
+  int get totalBytes =>
+      downloads.fold(0, (sum, download) => sum + download.sizeBytes);
+
+  bool get isMultiSpeaker =>
+      speakers.male.isNotEmpty || speakers.female.isNotEmpty;
+
+  factory VoicePackSpec.fromJson(Map<String, dynamic> json) {
+    Map<String, dynamic> map(Object? value) => value is Map
+        ? value.map((key, value) => MapEntry('$key', value))
+        : <String, dynamic>{};
+    final names = <int, String>{};
+    for (final entry in map(json['speakerNames']).entries) {
+      final id = int.tryParse(entry.key);
+      if (id != null) names[id] = '${entry.value}';
+    }
+    return VoicePackSpec(
+      id: '${json['id'] ?? ''}',
+      name: '${json['name'] ?? ''}',
+      description: '${json['description'] ?? ''}',
+      type: VoicePackModelType.values
+              .where((type) => type.name == json['type'])
+              .firstOrNull ??
+          VoicePackModelType.vits,
+      downloads: [
+        for (final item in _jsonList(json['downloads']))
+          if (item is Map) VoicePackDownload.fromJson(map(item)),
+      ],
+      rootDir: '${json['rootDir'] ?? ''}',
+      files: VoicePackFiles.fromJson(map(json['files'])),
+      languages: [for (final item in _jsonList(json['languages'])) '$item'],
+      sampleRate: _jsonInt(json['sampleRate']),
+      speakers: OnDeviceSpeakerMap.fromJson(map(json['speakers'])),
+      speakerNames: names,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'description': description,
+        'type': type.name,
+        'downloads': [for (final item in downloads) item.toJson()],
+        'rootDir': rootDir,
+        'files': files.toJson(),
+        'languages': languages,
+        'sampleRate': sampleRate,
+        'speakers': speakers.toJson(),
+        'speakerNames': {
+          for (final entry in speakerNames.entries) '${entry.key}': entry.value
+        },
+      };
+}
+
+const _release =
+    'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models';
+
+/// 内置目录。Kokoro v1.1：3~57 为中文女声，58~102 为中文男声。
+const builtinVoicePacks = <VoicePackSpec>[
+  VoicePackSpec(
+    id: 'kokoro-int8-multi-lang-v1_1',
+    name: 'Kokoro 多语种 v1.1（int8）',
+    description: '中英双语，103 个音色，支持男女角色区分，音质最好；约 140 MB',
+    type: VoicePackModelType.kokoro,
+    downloads: [
+      VoicePackDownload(
+        url: '$_release/kokoro-int8-multi-lang-v1_1.tar.bz2',
+        sha256:
+            '259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c',
+        sizeBytes: 147052523,
+      ),
+    ],
+    rootDir: 'kokoro-int8-multi-lang-v1_1',
+    files: VoicePackFiles(
+      voices: 'voices.bin',
+      lexicon: ['lexicon-us-en.txt', 'lexicon-zh.txt'],
+      ruleFsts: ['phone-zh.fst', 'date-zh.fst', 'number-zh.fst'],
+    ),
+    languages: ['zh', 'en'],
+    sampleRate: 24000,
+    speakers: OnDeviceSpeakerMap(
+      narrator: [3],
+      male: [59, 60, 61, 62, 64, 66],
+      female: [4, 5, 6, 7, 8, 9],
+      thought: [3],
+      system: [58],
+    ),
+    speakerNames: {
+      3: '女声 zf_001（旁白）',
+      4: '女声 zf_002',
+      5: '女声 zf_003',
+      6: '女声 zf_004',
+      7: '女声 zf_005',
+      8: '女声 zf_006',
+      9: '女声 zf_007',
+      58: '男声 zm_009',
+      59: '男声 zm_010',
+      60: '男声 zm_011',
+      61: '男声 zm_012',
+      62: '男声 zm_013',
+      64: '男声 zm_015',
+      66: '男声 zm_020',
+    },
+  ),
+  VoicePackSpec(
+    id: 'matcha-icefall-zh-baker',
+    name: 'Matcha 中文女声（标贝）',
+    description: '单一女声，体积小、速度快；需同时下载 HiFiGAN 声码器；约 76 MB',
+    type: VoicePackModelType.matcha,
+    downloads: [
+      VoicePackDownload(
+        url: '$_release/matcha-icefall-zh-baker.tar.bz2',
+        sha256:
+            'ae70096b19c6e283ea351a26b8a718ce6427c8bde8c1da22eb46a5478d39a69b',
+        sizeBytes: 75455267,
+      ),
+      VoicePackDownload(
+        url:
+            'https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/hifigan_v2.onnx',
+        sha256:
+            'a41d404cce7924493540238da5b30a4bc14b6ddaf1a37f3c79fa4f59548c19f0',
+        sizeBytes: 3749714,
+        fileName: 'hifigan_v2.onnx',
+      ),
+    ],
+    rootDir: 'matcha-icefall-zh-baker',
+    files: VoicePackFiles(
+      model: 'model-steps-3.onnx',
+      lexicon: ['lexicon.txt'],
+      ruleFsts: ['phone.fst', 'date.fst', 'number.fst'],
+      vocoder: 'hifigan_v2.onnx',
+    ),
+    languages: ['zh'],
+    sampleRate: 22050,
+    speakers: OnDeviceSpeakerMap(narrator: [0]),
+  ),
+  VoicePackSpec(
+    id: 'vits-melo-tts-zh_en',
+    name: 'MeloTTS 中英混读',
+    description: '单一女声，中英混读自然；约 167 MB',
+    type: VoicePackModelType.vits,
+    downloads: [
+      VoicePackDownload(
+        url: '$_release/vits-melo-tts-zh_en.tar.bz2',
+        sha256:
+            'e58351ed7149f290a54534538badd4077cdbe6fddc964b24d0bee870415d1514',
+        sizeBytes: 167006755,
+      ),
+    ],
+    rootDir: 'vits-melo-tts-zh_en',
+    files: VoicePackFiles(
+      lexicon: ['lexicon.txt'],
+      ruleFsts: ['date.fst', 'phone.fst', 'number.fst', 'new_heteronym.fst'],
+    ),
+    languages: ['zh', 'en'],
+    sampleRate: 44100,
+    speakers: OnDeviceSpeakerMap(narrator: [0]),
+  ),
+];
+
+VoicePackSpec? builtinVoicePack(String id) =>
+    builtinVoicePacks.where((pack) => pack.id == id).firstOrNull;
+
+/// 手动导入时按压缩包文件名匹配内置目录（匹配上才能用 SHA256 校验）。
+VoicePackSpec? builtinVoicePackForArchive(String fileName) {
+  final name = fileName.split(RegExp(r'[\\/]')).last;
+  return builtinVoicePacks
+      .where((pack) =>
+          pack.downloads.any((download) => download.archiveName == name))
+      .firstOrNull;
+}

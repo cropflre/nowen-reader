@@ -37,6 +37,11 @@ dependencies:
   # 文件选择（上传功能）
   file_picker: ^8.0.0
   package_info_plus: ^9.0.1
+  just_audio: ^0.10.6
+  audio_service: ^0.18.19
+  audio_session: ^0.2.4
+  sherpa_onnx: ^2.0.3
+  archive: ^4.7.1
 
 dev_dependencies:
   flutter_test:

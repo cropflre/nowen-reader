@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import '../../l10n/app_localizations.dart';
+import 'novel_listening.dart';
 import 'novel_settings.dart';
 import 'novel_content.dart';
 
@@ -1093,118 +1095,405 @@ class _SearchPanelState extends State<SearchPanel> {
 // TTS 听书控制面板
 // ============================================================
 
-class TTSControlPanel extends StatelessWidget {
+class TTSControlPanel extends StatefulWidget {
   final NovelSettings settings;
-  final bool isPaused;
-  final double rate;
-  final VoidCallback onTogglePause;
-  final VoidCallback onStop;
+  final String chapterTitle;
+  final NovelListeningController listening;
+  final List<double> rates;
   final ValueChanged<double> onRateChanged;
+  final VoidCallback? onChooseVoice;
   final VoidCallback onClose;
+
+  /// 当前引擎名称（为空时不显示）。
+  final String engineLabel;
 
   const TTSControlPanel({
     super.key,
     required this.settings,
-    required this.isPaused,
-    required this.rate,
-    required this.onTogglePause,
-    required this.onStop,
+    required this.chapterTitle,
+    required this.listening,
+    required this.rates,
     required this.onRateChanged,
+    this.onChooseVoice,
     required this.onClose,
+    this.engineLabel = '',
   });
 
   @override
-  Widget build(BuildContext context) {
-    final isDark = settings.isDark;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: isDark
-            ? const Color(0xFF27272A).withAlpha(240)
-            : Colors.white.withAlpha(240),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: isDark ? Colors.white10 : Colors.black12,
-        ),
-        boxShadow: const [
-          BoxShadow(
-              color: Colors.black26, blurRadius: 12, offset: Offset(0, 4)),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // 播放/暂停
-          _circleBtn(
-            isPaused ? Icons.play_arrow : Icons.pause,
-            isDark ? Colors.white : Colors.black87,
-            isDark,
-            onTogglePause,
-          ),
-          const SizedBox(width: 4),
-          // 停止
-          _circleBtn(Icons.stop, Colors.red, isDark, onStop),
-          Container(
-            width: 1,
-            height: 24,
-            margin: const EdgeInsets.symmetric(horizontal: 8),
-            color: isDark ? Colors.white12 : Colors.black12,
-          ),
-          // 语速
-          Text('语速',
-              style: TextStyle(
-                  fontSize: 10,
-                  color: isDark ? Colors.white38 : Colors.black38)),
-          const SizedBox(width: 4),
-          ...[0.5, 0.8, 1.0, 1.5, 2.0].map((r) {
-            final isActive = rate == r;
-            return GestureDetector(
-              onTap: () => onRateChanged(r),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                margin: const EdgeInsets.only(right: 2),
-                decoration: BoxDecoration(
-                  color: isActive
-                      ? Theme.of(context).colorScheme.primary.withAlpha(30)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  '${r}x',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
-                    color: isActive
-                        ? Theme.of(context).colorScheme.primary
-                        : (isDark ? Colors.white54 : Colors.black54),
+  State<TTSControlPanel> createState() => _TTSControlPanelState();
+}
+
+class _TTSControlPanelState extends State<TTSControlPanel> {
+  double? _dragSegment;
+
+  static String _speedLabel(double rate) =>
+      '${rate % 1 == 0 ? rate.toInt() : rate}×';
+
+  void _onSleepSelected(int minutes) {
+    final timer = widget.listening.sleepTimer;
+    if (minutes > 0) {
+      timer.start(Duration(minutes: minutes));
+    } else if (minutes < 0) {
+      timer.untilChapterEnd();
+    } else {
+      timer.cancel();
+    }
+  }
+
+  Future<void> _showSegments() async {
+    final listening = widget.listening;
+    final script = listening.script;
+    if (script == null || script.isEmpty) return;
+    final l10n = AppLocalizations.of(context);
+    final controller = ScrollController(
+      initialScrollOffset: (listening.segment - 2).clamp(0, script.length) * 64.0,
+    );
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => SizedBox(
+        height: MediaQuery.sizeOf(sheetContext).height * 0.6,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      l10n.translate('listening_segments'),
+                      style: Theme.of(sheetContext).textTheme.titleMedium,
+                    ),
                   ),
+                  Text('${listening.segment + 1} / ${script.length}'),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView.builder(
+                controller: controller,
+                itemExtent: 64,
+                itemCount: script.length,
+                itemBuilder: (context, index) {
+                  final segment = script.segments[index];
+                  final selected = index == listening.segment;
+                  return ListTile(
+                    dense: true,
+                    selected: selected,
+                    leading: SizedBox(
+                      width: 36,
+                      child: Text('${index + 1}',
+                          textAlign: TextAlign.end,
+                          style: const TextStyle(
+                              fontFeatures: [FontFeature.tabularFigures()])),
+                    ),
+                    title: Text(segment.text,
+                        maxLines: 2, overflow: TextOverflow.ellipsis),
+                    trailing: segment.speaker.isEmpty
+                        ? null
+                        : Text(segment.speaker,
+                            style: Theme.of(context).textTheme.labelSmall),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      listening.seek(index);
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final listening = widget.listening;
+    final isDark = widget.settings.isDark;
+    final waiting = listening.isWaitingForChapter;
+    final loading = listening.isLoading;
+    final count = listening.segmentCount;
+    // 载入剧本期间还没有分段：不能用 clamp(0, -1)。
+    final segment = count == 0
+        ? 0
+        : (_dragSegment?.round() ?? listening.segment).clamp(0, count - 1);
+    final busy = waiting || loading || count == 0;
+    final textColor = isDark ? Colors.white : Colors.black87;
+    final secondary = isDark ? Colors.white60 : Colors.black54;
+    final surface = isDark ? const Color(0xFF27272A) : Colors.white;
+    final sleepTimer = listening.sleepTimer;
+    final status = waiting
+        ? l10n.translate('listening_loading_next')
+        : loading
+            ? l10n.translate('listening_preparing')
+            : listening.currentText;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Material(
+          color: surface,
+          borderRadius: BorderRadius.circular(18),
+          elevation: 6,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 10, 6),
+            child: IconTheme.merge(
+              data: IconThemeData(color: textColor),
+              child: DefaultTextStyle.merge(
+                style: TextStyle(color: textColor),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            widget.chapterTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        if (!busy) Text('${segment + 1} / $count'),
+                        IconButton(
+                          tooltip: l10n.translate('listening_minimize'),
+                          onPressed: widget.onClose,
+                          icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                        ),
+                      ],
+                    ),
+                    if (widget.engineLabel.isNotEmpty ||
+                        sleepTimer.mode != AudioBookSleepMode.off)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            if (widget.engineLabel.isNotEmpty)
+                              _PanelBadge(
+                                icon: Icons.graphic_eq_rounded,
+                                label: widget.engineLabel,
+                                color: secondary,
+                              ),
+                            if (sleepTimer.mode != AudioBookSleepMode.off)
+                              _SleepCountdown(
+                                timer: sleepTimer,
+                                color: secondary,
+                              ),
+                          ],
+                        ),
+                      ),
+                    Row(
+                      children: [
+                        if (busy) ...[
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: secondary),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Expanded(
+                          child: Text(
+                            status,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (count > 1 && !busy)
+                      Slider(
+                        value: (_dragSegment ?? segment.toDouble())
+                            .clamp(0, count - 1)
+                            .toDouble(),
+                        max: (count - 1).toDouble(),
+                        semanticFormatterCallback: (value) =>
+                            '${value.round() + 1} / $count',
+                        onChanged: (value) =>
+                            setState(() => _dragSegment = value),
+                        onChangeEnd: (value) {
+                          setState(() => _dragSegment = null);
+                          listening.seek(value.round());
+                        },
+                      ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        IconButton(
+                          tooltip: l10n.translate('listening_previous'),
+                          onPressed: busy || listening.segment == 0
+                              ? null
+                              : () => listening.seek(listening.segment - 1),
+                          icon: const Icon(Icons.skip_previous_rounded),
+                        ),
+                        IconButton(
+                          tooltip: l10n.translate(listening.isPaused
+                              ? 'listening_resume'
+                              : 'listening_pause'),
+                          iconSize: 34,
+                          onPressed: busy ? null : listening.togglePause,
+                          icon: Icon(listening.isPaused
+                              ? Icons.play_circle_fill_rounded
+                              : Icons.pause_circle_filled_rounded),
+                        ),
+                        IconButton(
+                          tooltip: l10n.translate('listening_next'),
+                          onPressed: busy || listening.segment + 1 == count
+                              ? null
+                              : () => listening.seek(listening.segment + 1),
+                          icon: const Icon(Icons.skip_next_rounded),
+                        ),
+                        IconButton(
+                          tooltip: l10n.translate('listening_stop'),
+                          icon: const Icon(Icons.stop_rounded),
+                          onPressed: listening.stop,
+                        ),
+                      ],
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        PopupMenuButton<double>(
+                          tooltip: l10n.translate('listening_rate'),
+                          initialValue: listening.rate,
+                          onSelected: widget.onRateChanged,
+                          itemBuilder: (context) => [
+                            for (final rate in widget.rates)
+                              PopupMenuItem(
+                                  value: rate, child: Text(_speedLabel(rate))),
+                          ],
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                vertical: 12, horizontal: 8),
+                            child: Text(_speedLabel(listening.rate),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600)),
+                          ),
+                        ),
+                        PopupMenuButton<int>(
+                          tooltip: l10n.translate('listening_sleep_timer'),
+                          onSelected: _onSleepSelected,
+                          itemBuilder: (context) => [
+                            for (final minutes in const [15, 30, 60])
+                              PopupMenuItem(
+                                value: minutes,
+                                child: Text(l10n
+                                    .translate('listening_sleep_minutes')
+                                    .replaceAll('{minutes}', '$minutes')),
+                              ),
+                            PopupMenuItem(
+                              value: -1,
+                              child: Text(
+                                  l10n.translate('listening_sleep_chapter_end')),
+                            ),
+                            if (sleepTimer.mode != AudioBookSleepMode.off)
+                              PopupMenuItem(
+                                value: 0,
+                                child:
+                                    Text(l10n.translate('listening_sleep_off')),
+                              ),
+                          ],
+                          icon: Icon(sleepTimer.mode == AudioBookSleepMode.off
+                              ? Icons.bedtime_outlined
+                              : Icons.bedtime_rounded),
+                        ),
+                        IconButton(
+                          tooltip: l10n.translate('listening_segments'),
+                          onPressed: busy ? null : _showSegments,
+                          icon: const Icon(Icons.format_list_bulleted_rounded),
+                        ),
+                        if (widget.onChooseVoice != null)
+                          IconButton(
+                            tooltip: l10n.translate('listening_voice'),
+                            onPressed: widget.onChooseVoice,
+                            icon: const Icon(Icons.record_voice_over_outlined),
+                          ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-            );
-          }),
-          const SizedBox(width: 4),
-          GestureDetector(
-            onTap: onClose,
-            child: Icon(Icons.close,
-                size: 16, color: isDark ? Colors.white38 : Colors.black38),
+            ),
           ),
-        ],
+        ),
       ),
     );
   }
+}
 
-  Widget _circleBtn(
-      IconData icon, Color color, bool isDark, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: isDark ? Colors.white10 : Colors.black.withAlpha(8),
-        ),
-        child: Icon(icon, size: 18, color: color),
-      ),
+class _PanelBadge extends StatelessWidget {
+  const _PanelBadge(
+      {required this.icon, required this.label, required this.color});
+
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13, color: color),
+        const SizedBox(width: 3),
+        Text(label, style: TextStyle(fontSize: 11, color: color)),
+      ],
     );
+  }
+}
+
+/// 定时关闭倒计时：只在面板可见时每秒刷新自身，不重建整个阅读页。
+class _SleepCountdown extends StatefulWidget {
+  const _SleepCountdown({required this.timer, required this.color});
+
+  final AudioBookSleepTimer timer;
+  final Color color;
+
+  @override
+  State<_SleepCountdown> createState() => _SleepCountdownState();
+}
+
+class _SleepCountdownState extends State<_SleepCountdown> {
+  Timer? _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final remaining = widget.timer.remaining;
+    final String label;
+    if (widget.timer.mode == AudioBookSleepMode.endOfChapter ||
+        remaining == null) {
+      label = l10n.translate('listening_sleep_at_chapter_end');
+    } else {
+      final minutes = remaining.inMinutes;
+      final seconds = remaining.inSeconds % 60;
+      label = l10n.translate('listening_sleep_remaining').replaceAll(
+          '{time}', '$minutes:${seconds.toString().padLeft(2, '0')}');
+    }
+    return _PanelBadge(
+        icon: Icons.bedtime_rounded, label: label, color: widget.color);
   }
 }

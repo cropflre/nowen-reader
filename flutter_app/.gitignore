@@ -47,3 +47,12 @@ macos/Flutter/GeneratedPluginRegistrant.swift
 ios/Flutter/Generated.xcconfig
 ios/Runner/GeneratedPluginRegistrant.h
 ios/Runner/GeneratedPluginRegistrant.m
+
+# 听书端侧语音模型：只能在 App 内下载或手动导入，绝不提交到 Git、绝不打包进 APK
+*.onnx
+*.onnx.data
+voice_packs/
+kokoro-*/
+matcha-icefall-*/
+vits-melo-tts-*/
+*.tar.bz2

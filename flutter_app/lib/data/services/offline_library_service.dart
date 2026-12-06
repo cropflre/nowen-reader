@@ -2,6 +2,86 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 离线听书音频的下载计划（随书籍清单保存，旧版本清单中没有该字段）。
+class OfflineAudioPlan {
+  const OfflineAudioPlan({
+    required this.mode,
+    required this.fromChapter,
+    required this.toChapter,
+    required this.requestedAt,
+    this.multiVoice = true,
+  });
+
+  static const modeNext10 = 'next10';
+  static const modeNext30 = 'next30';
+  static const modeAll = 'all';
+  static const modes = [modeNext10, modeNext30, modeAll];
+
+  /// next10 | next30 | all
+  final String mode;
+  final int fromChapter;
+
+  /// 不包含。
+  final int toChapter;
+  final DateTime requestedAt;
+  final bool multiVoice;
+
+  int get chapterCount => toChapter > fromChapter ? toChapter - fromChapter : 0;
+
+  bool covers(int chapterIndex) =>
+      chapterIndex >= fromChapter && chapterIndex < toChapter;
+
+  factory OfflineAudioPlan.forMode(
+    String mode, {
+    required int fromChapter,
+    required int totalChapters,
+    bool multiVoice = true,
+  }) {
+    final start = fromChapter.clamp(0, totalChapters > 0 ? totalChapters - 1 : 0);
+    final count = switch (mode) {
+      modeNext10 => 10,
+      modeNext30 => 30,
+      _ => totalChapters,
+    };
+    return OfflineAudioPlan(
+      mode: modes.contains(mode) ? mode : modeAll,
+      fromChapter: mode == modeAll ? 0 : start,
+      toChapter: mode == modeAll
+          ? totalChapters
+          : (start + count).clamp(0, totalChapters),
+      requestedAt: DateTime.now(),
+      multiVoice: multiVoice,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'mode': mode,
+        'fromChapter': fromChapter,
+        'toChapter': toChapter,
+        'requestedAt': requestedAt.toIso8601String(),
+        'multiVoice': multiVoice,
+      };
+
+  /// 容错解析：字段缺失或类型不对时返回 null（视为没有音频计划）。
+  static OfflineAudioPlan? tryParse(Object? json) {
+    if (json is! Map) return null;
+    int? number(Object? value) =>
+        value is num ? value.toInt() : int.tryParse('${value ?? ''}');
+    final from = number(json['fromChapter']);
+    final to = number(json['toChapter']);
+    if (from == null || to == null || to <= from || from < 0) return null;
+    final mode = '${json['mode'] ?? ''}';
+    return OfflineAudioPlan(
+      mode: modes.contains(mode) ? mode : modeAll,
+      fromChapter: from,
+      toChapter: to,
+      requestedAt: DateTime.tryParse('${json['requestedAt'] ?? ''}') ??
+          DateTime.fromMillisecondsSinceEpoch(0),
+      multiVoice: json['multiVoice'] != false,
+    );
+  }
+}
+
 class OfflineBookManifest {
   final String comicId;
   final String serverUrl;
@@ -11,6 +91,9 @@ class OfflineBookManifest {
   final Map<int, String> chapterTitles;
   final DateTime cachedAt;
 
+  /// 「文本 + 音频」时的音频下载计划；仅文本时为 null。
+  final OfflineAudioPlan? audio;
+
   const OfflineBookManifest({
     required this.comicId,
     required this.serverUrl,
@@ -19,6 +102,7 @@ class OfflineBookManifest {
     required this.totalChapters,
     this.chapterTitles = const {},
     required this.cachedAt,
+    this.audio,
   });
 
   Map<String, dynamic> toJson() => {
@@ -31,6 +115,7 @@ class OfflineBookManifest {
           (key, value) => MapEntry(key.toString(), value),
         ),
         'cachedAt': cachedAt.toIso8601String(),
+        if (audio != null) 'audio': audio!.toJson(),
       };
 
   factory OfflineBookManifest.fromJson(Map<String, dynamic> json) {
@@ -55,6 +140,7 @@ class OfflineBookManifest {
       cachedAt:
           DateTime.tryParse(json['cachedAt']?.toString() ?? '') ??
               DateTime.now(),
+      audio: OfflineAudioPlan.tryParse(json['audio']),
     );
   }
 
@@ -63,6 +149,8 @@ class OfflineBookManifest {
     int? totalChapters,
     Map<int, String>? chapterTitles,
     DateTime? cachedAt,
+    OfflineAudioPlan? audio,
+    bool clearAudio = false,
   }) {
     return OfflineBookManifest(
       comicId: comicId,
@@ -72,6 +160,7 @@ class OfflineBookManifest {
       totalChapters: totalChapters ?? this.totalChapters,
       chapterTitles: chapterTitles ?? this.chapterTitles,
       cachedAt: cachedAt ?? this.cachedAt,
+      audio: clearAudio ? null : (audio ?? this.audio),
     );
   }
 }
@@ -135,6 +224,15 @@ class OfflineLibraryService {
     titles[chapterIndex] = title;
 
     await saveManifest(manifest.copyWith(chapterTitles: titles));
+  }
+
+  /// 设置或清除离线音频计划（不影响文本缓存与阅读进度）。
+  Future<void> setAudioPlan(String comicId, OfflineAudioPlan? plan) async {
+    final manifest = await getManifest(comicId);
+    if (manifest == null) return;
+    await saveManifest(plan == null
+        ? manifest.copyWith(clearAudio: true)
+        : manifest.copyWith(audio: plan));
   }
 
   Future<void> deleteManifest(String comicId) async {

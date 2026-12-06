@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/providers/auth_provider.dart';
+import '../features/audiobook/audiobook_settings_screen.dart';
+import '../features/audiobook/ondevice/voice_pack_screen.dart';
 import '../features/auth/login_screen.dart';
 import '../features/cache/cache_screen.dart';
 import '../features/collections/collections_screen.dart';
@@ -229,6 +231,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/cache',
         builder: (_, __) => const CacheScreen(),
+      ),
+      GoRoute(
+        path: '/settings/audiobook',
+        builder: (_, __) => const AudioBookSettingsScreen(),
+      ),
+      GoRoute(
+        path: '/settings/voice-packs',
+        builder: (_, __) => const VoicePackScreen(),
       ),
     ],
   );

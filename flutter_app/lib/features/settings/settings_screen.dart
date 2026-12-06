@@ -173,6 +173,13 @@ class SettingsScreen extends ConsumerWidget {
                   onTap: () => context.push('/collections'),
                 ),
                 const _OfflineCacheTile(),
+                _SettingsTile(
+                  icon: Icons.headphones_rounded,
+                  iconColor: Colors.deepOrange,
+                  title: l10n.translate('audiobook_settings'),
+                  subtitle: l10n.translate('audiobook_settings_desc'),
+                  onTap: () => context.push('/settings/audiobook'),
+                ),
                 if (isAdmin)
                   _SettingsTile(
                     icon: Icons.label_outlined,

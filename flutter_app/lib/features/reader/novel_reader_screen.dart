@@ -1,12 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../utils/tts_service.dart';
+import '../audiobook/audiobook_listening_session.dart';
+import '../audiobook/engine/audiobook_engine.dart';
 
 import '../../data/api/comic_api.dart';
 import '../../data/api/api_client.dart';
@@ -19,6 +24,7 @@ import '../../data/services/reading_activity_tracker.dart';
 import '../../data/services/reader_chapter_loader.dart';
 import '../../l10n/app_localizations.dart';
 import 'novel_chapter_recap.dart';
+import 'novel_listening.dart';
 import 'novel_settings.dart';
 import 'novel_panels.dart';
 import 'novel_tap_zone_settings.dart';
@@ -121,12 +127,30 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   // 书签
   List<NovelBookmark> _bookmarks = [];
 
-  // TTS 听书
+  // TTS 听书（引擎路由：离线音频 > 在线神经语音 > 端侧神经语音 > 系统 TTS）
   final TtsService _tts = TtsService();
-  bool _ttsPlaying = false;
-  bool _ttsPaused = false;
-  double _ttsRate = 1.0;
+  late final AudioBookListeningSession _listeningSession;
+  late final NovelListeningController _listening;
   bool _showTtsPanel = false;
+  bool _loadingVoices = false;
+  final Set<String> _announcedFallbacks = {};
+
+  // 听书跟随：当前朗读段落自动滚动到可见区域（用户手动滚动后暂停跟随几秒）。
+  final GlobalKey _listeningParagraphKey = GlobalKey();
+  String _followedSegment = '';
+  DateTime _lastUserScroll = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 当前高亮句在显示文本（含首行缩进）中的范围，翻页模式据此翻到所在页。
+  ({int start, int end})? _highlightTextRange;
+  NovelHtmlPageMetrics? _swipeMetrics;
+
+  static const _listeningRates = audioBookPlaybackRates;
+
+  String get _listeningPositionKey => 'novel_listening_position_${jsonEncode([
+            _positionStore.serverUrl.replaceFirst(RegExp(r'/+$'), ''),
+            _userId,
+            widget.comicId,
+          ])}';
 
   // 自动滚动
   bool _autoScrolling = false;
@@ -183,7 +207,22 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     });
     _activity = ReadingActivityTracker(api: _api, comicId: widget.comicId);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    _initTTS();
+    final apiClient = ref.read(apiClientProvider);
+    _listeningSession = AudioBookListeningSession(
+      tts: _tts,
+      comicId: widget.comicId,
+      serverUrl: _positionStore.serverUrl,
+      userId: _userId,
+      dio: apiClient.dio,
+      apiServerUrl: apiClient.baseUrl,
+      legacyPositionKey: _listeningPositionKey,
+      onChapterFinished: () => unawaited(_continueListening()),
+      onError: _showListeningError,
+      onVoicePackHint: _showVoicePackHint,
+      onEngineFallback: _onListeningFallback,
+    );
+    _listening = _listeningSession.controller..addListener(_onListeningChanged);
+    if (_listeningSession.available) unawaited(_loadListeningPreferences());
     _initializeReader();
     _loadBookmarks();
     _startTimeTimer();
@@ -204,7 +243,8 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     _recapCancelToken?.cancel();
     _autoScrollTimer?.cancel();
     _timeTimer?.cancel();
-    _tts.stop();
+    _listening.removeListener(_onListeningChanged);
+    _listeningSession.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _activity.dispose();
     _scrollController.dispose();
@@ -367,91 +407,293 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   }
 
   // ============================================================
-  // TTS 初始化
+  // TTS 听书
   // ============================================================
 
-  Future<void> _initTTS() async {
-    if (!_tts.isSupported) return;
-    try {
-      await _tts.setLanguage('zh-CN');
-      await _tts.setSpeechRate(_ttsRate);
-      await _tts.setPitch(1.0);
-      _tts.setCompletionHandler(() {
-        // 当前章朗读完毕，自动播放下一章
-        if (_ttsPlaying && _currentChapter < _totalChapters - 1) {
-          _loadChapter(_currentChapter + 1).then((_) {
-            Future.delayed(const Duration(milliseconds: 500), () {
-              if (mounted && _ttsPlaying) _startTTS();
-            });
-          });
-        } else {
-          if (mounted) {
-            setState(() {
-              _ttsPlaying = false;
-              _ttsPaused = false;
-            });
-          }
-        }
-      });
-      _tts.setErrorHandler(() {
-        if (mounted) {
-          setState(() {
-            _ttsPlaying = false;
-            _ttsPaused = false;
-          });
-        }
-      });
-    } catch (_) {}
+  Future<void> _loadListeningPreferences() async {
+    _listeningSession.engineLabeler = _engineLabel;
+    await _listeningSession.loadPreferences();
   }
 
-  void _startTTS() {
-    if (!_tts.isSupported) return;
-    final cached = _chapterCache[_currentChapter];
-    final text = cached ?? _stripHtml(_chapterContent, _chapterMimeType);
-    if (text.trim().isEmpty) return;
-    if (cached == null) {
-      _chapterCache.put(_currentChapter, text);
+  String _engineLabel(AudioBookEngineKind kind) {
+    final l10n = AppLocalizations.of(context);
+    return l10n.translate(switch (kind) {
+      AudioBookEngineKind.offlinePack => 'listening_engine_offline_pack',
+      AudioBookEngineKind.serverNeural => 'listening_engine_server',
+      AudioBookEngineKind.onDeviceNeural => 'listening_engine_on_device',
+      AudioBookEngineKind.system => 'listening_engine_system',
+    });
+  }
+
+  void _onListeningChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _startListening({int? paragraph}) async {
+    if (!_listeningSession.available || _chapterLoading || _loadError != null) {
+      return;
     }
-    _tts.setSpeechRate(_ttsRate);
-    _tts.speak(text);
+    if (_listening.isActive && paragraph == null) {
+      setState(() => _showTtsPanel = true);
+      return;
+    }
+    final chapter = _currentChapter;
+    if (!await _playListeningChapter(restore: true, paragraph: paragraph)) {
+      if (mounted && chapter == _currentChapter) {
+        _showListeningMessage('listening_empty_chapter');
+      }
+      return;
+    }
+    if (!mounted) return;
+    _autoScrollTimer?.cancel();
+    _followedSegment = '';
+    _lastUserScroll = DateTime.fromMillisecondsSinceEpoch(0);
     setState(() {
-      _ttsPlaying = true;
-      _ttsPaused = false;
+      _autoScrolling = false;
       _showTtsPanel = true;
     });
   }
 
-  void _stopTTS() {
-    _tts.stop();
-    setState(() {
-      _ttsPlaying = false;
-      _ttsPaused = false;
-      _showTtsPanel = false;
+  /// 开始听当前章。没有可朗读文字且没有离线音频时返回 false。
+  Future<bool> _playListeningChapter({bool restore = false, int? paragraph}) async {
+    final chapter = _currentChapter;
+    final text = _chapterCache[chapter] ??
+        _stripHtml(_chapterContent, _chapterMimeType);
+    final speakable = hasSpeakableText(text);
+    if (speakable) {
+      _chapterCache.put(chapter, text);
+    } else if (!await _listeningSession.hasOfflineAudio(chapter)) {
+      return false;
+    }
+    if (!mounted || chapter != _currentChapter) return false;
+    _listeningSession
+      ..bookTitle = _title
+      ..artUri = Uri.tryParse(ref.read(apiClientProvider).thumbnailUrl(widget.comicId));
+    unawaited(_listeningSession.start(
+      chapterIndex: chapter,
+      chapterTitle: _chapterTitle,
+      text: speakable ? text : '',
+      restore: restore,
+      paragraph: paragraph,
+      paragraphs: _isHtml ? const [] : _cachedParagraphs,
+    ));
+    return true;
+  }
+
+  Future<void> _continueListening() async {
+    for (var next = _currentChapter + 1; next < _totalChapters; next++) {
+      final load = _loadChapter(next, fromListening: true);
+      final generation = _chapterLoadGeneration;
+      await load;
+      if (!mounted ||
+          !_listening.isWaitingForChapter ||
+          generation != _chapterLoadGeneration) {
+        return;
+      }
+      if (_loadError != null) {
+        _listening.stop();
+        return;
+      }
+      _followedSegment = '';
+      if (await _playListeningChapter()) return;
+    }
+    unawaited(_listeningSession.clearResume());
+    _listening.stop();
+  }
+
+  void _setListeningRate(double rate) => _listeningSession.setRate(rate);
+
+  Future<void> _chooseListeningVoice() async {
+    if (_loadingVoices) return;
+    _loadingVoices = true;
+    final List<TtsVoice> voices;
+    try {
+      voices = await _tts.getVoices();
+    } catch (error) {
+      _showListeningError(error);
+      return;
+    } finally {
+      _loadingVoices = false;
+    }
+    if (!mounted || !_listening.isActive) return;
+    if (voices.isEmpty) {
+      _showListeningMessage('listening_voice_unavailable');
+      return;
+    }
+    final l10n = AppLocalizations.of(context);
+    final language = _listening.language.split('-').first;
+    final orderedVoices = [
+      ...voices.where((voice) => voice.language == language),
+      ...voices.where((voice) => voice.language != language),
+    ];
+    final selection = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (sheetContext) => ListView(
+        children: [
+          ListTile(
+            title: Text(l10n.translate('listening_voice_auto')),
+            selected: _listening.voice == null,
+            onTap: () => Navigator.pop(sheetContext, ''),
+          ),
+          for (final voice in orderedVoices)
+            ListTile(
+              title: Text(voice.label),
+              selected: _listening.voice == voice.id,
+              onTap: () => Navigator.pop(sheetContext, voice.id),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || selection == null || !_listening.isActive) return;
+    _listeningSession.setVoice(selection.isEmpty ? null : selection);
+  }
+
+  void _showVoicePackHint() {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      content: Text(l10n.translate('listening_voice_pack_hint')),
+      duration: const Duration(seconds: 6),
+      action: SnackBarAction(
+        label: l10n.translate('listening_voice_pack_download'),
+        onPressed: () => context.push('/settings/voice-packs'),
+      ),
+    ));
+  }
+
+  void _onListeningFallback(
+      AudioBookEngineKind from, AudioBookEngineKind to, Object error) {
+    // 同一种切换只提示一次，避免断网时每章都弹出。
+    if (!mounted || !_announcedFallbacks.add('${from.name}>${to.name}')) return;
+    final text = AppLocalizations.of(context)
+        .translate('listening_switched_engine')
+        .replaceAll('{engine}', _engineLabel(to));
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// 「从这里听」：长按（翻页模式）弹出的菜单。
+  Future<void> _showListenFromHere(int paragraph) async {
+    if (!_listeningSession.available || _isHtml) return;
+    final l10n = AppLocalizations.of(context);
+    final chosen = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (sheetContext) => ListTile(
+        leading: const Icon(Icons.headphones_rounded),
+        title: Text(l10n.translate('listening_from_here')),
+        onTap: () => Navigator.pop(sheetContext, true),
+      ),
+    );
+    if (chosen == true && mounted) unawaited(_startListening(paragraph: paragraph));
+  }
+
+  /// 翻页模式：当前朗读句不在本页时翻到它所在的页。
+  void _followSwipeHighlight() {
+    final metrics = _swipeMetrics;
+    final range = _highlightTextRange;
+    final context = _listeningParagraphKey.currentContext;
+    if (!mounted ||
+        _settings.pageMode != NovelPageMode.swipe ||
+        metrics == null ||
+        metrics.pages.isEmpty ||
+        range == null ||
+        context == null) {
+      return;
+    }
+    final root = context.findRenderObject();
+    if (root == null || !root.attached) return;
+    RenderParagraph? paragraph;
+    void visit(RenderObject node) {
+      if (paragraph != null) return;
+      if (node is RenderParagraph) {
+        paragraph = node;
+        return;
+      }
+      node.visitChildren(visit);
+    }
+
+    visit(root);
+    RenderObject? pages = root.parent;
+    while (pages != null && pages is! RenderNovelHtmlPages) {
+      pages = pages.parent;
+    }
+    final column = (pages as RenderNovelHtmlPages?)?.child;
+    final text = paragraph;
+    if (text == null || column == null) return;
+    final length = text.text.toPlainText().length;
+    final boxes = text.getBoxesForSelection(TextSelection(
+      baseOffset: range.start.clamp(0, length),
+      extentOffset: range.end.clamp(0, length),
+    ));
+    final top = boxes.isEmpty ? 0.0 : boxes.first.top;
+    final y = MatrixUtils.transformPoint(
+            text.getTransformTo(column), Offset(0, top + 1))
+        .dy;
+    final page = metrics.pages.indexWhere((slice) => y < slice.end);
+    if (page >= 0 && page != _swipePage) _goToSwipePage(page);
+  }
+
+  /// 滚动模式：当前朗读段落离开可见区域时平滑滚过去。
+  void _followListeningParagraph(int paragraph, int paragraphCount) {
+    if (!mounted ||
+        _settings.pageMode != NovelPageMode.scroll ||
+        !_scrollController.hasClients) {
+      return;
+    }
+    final context = _listeningParagraphKey.currentContext;
+    if (context != null) {
+      final box = context.findRenderObject() as RenderBox?;
+      if (box != null && box.attached) {
+        final top = box.localToGlobal(Offset.zero).dy;
+        final bottom = top + box.size.height;
+        final height = MediaQuery.sizeOf(context).height;
+        // 面板占据底部约 260 像素。
+        if (top >= 72 && bottom <= height - 260) return;
+      }
+      unawaited(Scrollable.ensureVisible(
+        context,
+        alignment: 0.2,
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeInOut,
+      ));
+      return;
+    }
+    // 段落尚未构建（离视口太远）：先按比例跳过去，再精确对齐。
+    final position = _scrollController.position;
+    final ratio = paragraphCount <= 1 ? 0.0 : paragraph / paragraphCount;
+    _scrollController.jumpTo(
+        (ratio * position.maxScrollExtent).clamp(0.0, position.maxScrollExtent));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _listeningParagraphKey.currentContext;
+      if (mounted && target != null) {
+        unawaited(Scrollable.ensureVisible(target, alignment: 0.2));
+      }
     });
   }
 
-  void _toggleTTSPause() {
-    if (!_ttsPlaying) return;
-    if (_ttsPaused) {
-      _tts.resume();
-      setState(() => _ttsPaused = false);
-    } else {
-      _tts.pause();
-      setState(() => _ttsPaused = true);
-    }
+  void _showListeningError(Object error) {
+    final code = switch (error) {
+      PlatformException(:final code) => code,
+      AudioBookEngineException(:final code) => code,
+      _ => '',
+    };
+    _showListeningMessage(switch (code) {
+      'engine_unavailable' => 'listening_engine_unavailable',
+      'voice_unavailable' => 'listening_voice_unavailable',
+      'audio_focus_unavailable' => 'listening_audio_unavailable',
+      _ => 'listening_failed',
+    });
   }
 
-  void _setTTSRate(double rate) {
-    _ttsRate = rate;
-    _tts.setSpeechRate(rate);
-    setState(() {});
-    // 如果正在播放，重新开始以应用新语速
-    if (_ttsPlaying && !_ttsPaused) {
-      _tts.stop();
-      Future.delayed(const Duration(milliseconds: 100), () {
-        if (mounted) _startTTS();
-      });
-    }
+  void _showListeningMessage(String key) {
+    if (!mounted) return;
+    final text = AppLocalizations.of(context).translate(key);
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(text)));
   }
 
   // ============================================================
@@ -459,6 +701,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   // ============================================================
 
   void _toggleAutoScroll() {
+    if (!_autoScrolling) _listening.stop();
     setState(() => _autoScrolling = !_autoScrolling);
     if (_autoScrolling) {
       _startAutoScrollTimer();
@@ -797,8 +1040,13 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     }
   }
 
-  Future<void> _loadChapter(int index, {NovelReadingPosition? position}) async {
+  Future<void> _loadChapter(
+    int index, {
+    NovelReadingPosition? position,
+    bool fromListening = false,
+  }) async {
     if (index < 0 || index >= _totalChapters) return;
+    if (!fromListening) _listening.stop();
     _positionSaveTimer?.cancel();
     _recapCancelToken?.cancel();
     _recapCancelToken = null;
@@ -885,6 +1133,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
 
   void _swipePrevPage() {
     if (_chapterLoading) return;
+    _lastUserScroll = DateTime.now();
     if (_swipePage > 0) {
       _goToSwipePage(_swipePage - 1);
     } else if (_currentChapter > 0) {
@@ -904,6 +1153,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
 
   void _swipeNextPage() {
     if (_chapterLoading) return;
+    _lastUserScroll = DateTime.now();
     if (_swipePage < _swipeTotalPages - 1) {
       _goToSwipePage(_swipePage + 1);
     } else if (_currentChapter < _totalChapters - 1) {
@@ -932,6 +1182,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
 
   // 保留同一排版的精确页码；图片加载、旋转等改变页数时按章内比例定位。
   void _onHtmlPageMetrics(NovelHtmlPageMetrics metrics) {
+    _swipeMetrics = metrics;
     if (!mounted ||
         _chapterLoading ||
         _htmlPreparing ||
@@ -1116,7 +1367,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   Future<void> _onWillPop() async {
     if (_exiting) return;
     _exiting = true;
-    _stopTTS();
+    _listening.stop();
     _autoScrollTimer?.cancel();
     _positionSaveTimer?.cancel();
     await _savePosition();
@@ -1147,8 +1398,6 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
       _showTapSettings = false;
       _showOverlay = false;
     });
-    // 章节切换时停止 TTS
-    if (_ttsPlaying) _stopTTS();
     _loadChapter(index);
   }
 
@@ -1160,7 +1409,6 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
       _showTapSettings = false;
       _showOverlay = false;
     });
-    if (_ttsPlaying) _stopTTS();
     await _loadChapter(bookmark.chapterIndex);
     _restoreBookmarkPosition(bookmark.positionRatio);
   }
@@ -1530,7 +1778,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
             ],
 
             // TTS 控制面板
-            if (_showTtsPanel && _ttsPlaying)
+            if (_showTtsPanel && _listening.isActive)
               Positioned(
                 bottom: 60,
                 left: 0,
@@ -1538,18 +1786,26 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
                 child: Center(
                   child: TTSControlPanel(
                     settings: _settings,
-                    isPaused: _ttsPaused,
-                    rate: _ttsRate,
-                    onTogglePause: _toggleTTSPause,
-                    onStop: _stopTTS,
-                    onRateChanged: _setTTSRate,
+                    chapterTitle: _listening.chapter?.title.isNotEmpty == true
+                        ? _listening.chapter!.title
+                        : _chapterTitle,
+                    listening: _listening,
+                    rates: _listeningRates,
+                    onRateChanged: _setListeningRate,
+                    engineLabel: _listening.engineKind == null
+                        ? ''
+                        : _engineLabel(_listening.engineKind!),
+                    // 系统音色只对系统 TTS 生效。
+                    onChooseVoice: _listeningSession.canChooseSystemVoice
+                        ? _chooseListeningVoice
+                        : null,
                     onClose: () => setState(() => _showTtsPanel = false),
                   ),
                 ),
               ),
 
             // TTS 播放中迷你指示器
-            if (_ttsPlaying && !_showTtsPanel)
+            if (_listening.isActive && !_showTtsPanel)
               Positioned(
                 bottom: 60,
                 right: 12,
@@ -1573,7 +1829,10 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
                             size: 14, color: Colors.white),
                         const SizedBox(width: 4),
                         Text(
-                          _ttsPaused ? '已暂停' : '朗读中...',
+                          AppLocalizations.of(context).translate(
+                              _listening.isPaused
+                                  ? 'listening_paused'
+                                  : 'listening_playing'),
                           style: const TextStyle(
                               fontSize: 11, color: Colors.white),
                         ),
@@ -1680,6 +1939,27 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
             ),
           ),
           const SizedBox(width: 4),
+          if (_listeningSession.available) ...[
+            Semantics(
+              button: true,
+              child: Tooltip(
+                message: AppLocalizations.of(context).translate('listening'),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _startListening,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Icon(
+                      _listening.isActive ? Icons.volume_up : Icons.headphones,
+                      size: 16,
+                      color: _settings.secondaryTextColor,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+          ],
           // 搜索按钮
           GestureDetector(
             onTap: () => setState(() {
@@ -1805,6 +2085,31 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
 
     final paragraphs = _cachedParagraphs;
 
+    // 听书高亮：只在纯文本章节、正在听本章时定位当前句。
+    final highlight = !_isHtml &&
+            _listening.isActive &&
+            !_listening.isLoading &&
+            _listening.chapter?.chapterIndex == _currentChapter
+        ? _listeningSession.locateCurrent(paragraphs)
+        : null;
+    if (highlight == null) _highlightTextRange = null;
+    final followKey = '$_currentChapter:${_listening.segment}';
+    if (highlight != null &&
+        followKey != _followedSegment &&
+        _listening.isPlaying &&
+        DateTime.now().difference(_lastUserScroll) >
+            const Duration(seconds: 5)) {
+      _followedSegment = followKey;
+      final count = paragraphs.length;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_settings.pageMode == NovelPageMode.swipe) {
+          _followSwipeHighlight();
+        } else {
+          _followListeningParagraph(highlight.paragraph, count);
+        }
+      });
+    }
+
     final showChapterRecap = aiConfigured && _currentChapter > 0;
 
     List<Widget> contentWidgets({double? maxImageHeight}) => <Widget>[
@@ -1840,28 +2145,8 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
           if (_isHtml)
             _buildHtmlContent(maxImageHeight: maxImageHeight)
           else
-            ...paragraphs.map((p) => Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: _settings.pageMode == NovelPageMode.swipe
-                      ? Text(
-                          '　　$p',
-                          style: TextStyle(
-                            color: _settings.textColor,
-                            fontSize: _settings.fontSize,
-                            height: _settings.lineHeight,
-                            fontFamily: _settings.fontFamily,
-                          ),
-                        )
-                      : SelectableText(
-                          '　　$p',
-                          style: TextStyle(
-                            color: _settings.textColor,
-                            fontSize: _settings.fontSize,
-                            height: _settings.lineHeight,
-                            fontFamily: _settings.fontFamily,
-                          ),
-                        ),
-                )),
+            for (var i = 0; i < paragraphs.length; i++)
+              _buildTextParagraph(i, paragraphs[i], highlight),
           // 上/下一章按钮
           const SizedBox(height: 20),
           Divider(color: _settings.secondaryTextColor.withAlpha(40)),
@@ -1963,15 +2248,100 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
       });
     }
     // ====== 上下滚动模式 ======
-    return ListView(
-      controller: _scrollController,
-      padding: EdgeInsets.fromLTRB(
-        _settings.horizontalPadding,
-        16,
-        _settings.horizontalPadding,
-        80,
+    return NotificationListener<ScrollStartNotification>(
+      onNotification: (notification) {
+        // 用户手动滚动时暂停听书跟随。
+        if (notification.dragDetails != null) _lastUserScroll = DateTime.now();
+        return false;
+      },
+      child: ListView(
+        controller: _scrollController,
+        padding: EdgeInsets.fromLTRB(
+          _settings.horizontalPadding,
+          16,
+          _settings.horizontalPadding,
+          80,
+        ),
+        children: contentWidgets(),
       ),
-      children: contentWidgets(),
+    );
+  }
+
+  /// 纯文本段落：听书时高亮当前句；滚动模式在选择菜单中提供「从这里听」，
+  /// 翻页模式长按段落弹出「从这里听」。
+  Widget _buildTextParagraph(
+    int index,
+    String text,
+    ({int paragraph, int start, int end})? highlight,
+  ) {
+    const indent = '　　';
+    final style = TextStyle(
+      color: _settings.textColor,
+      fontSize: _settings.fontSize,
+      height: _settings.lineHeight,
+      fontFamily: _settings.fontFamily,
+    );
+    final active = highlight != null && highlight.paragraph == index;
+    final TextSpan span;
+    if (active) {
+      final sentence = _listening.currentText.trim();
+      var start = sentence.isEmpty ? -1 : text.indexOf(sentence);
+      var end = start >= 0 ? start + sentence.length : -1;
+      if (start < 0) {
+        start = highlight.start.clamp(0, text.length);
+        end = highlight.end.clamp(start, text.length);
+      }
+      final color = Theme.of(context)
+          .colorScheme
+          .primary
+          .withAlpha(_settings.isDark ? 70 : 40);
+      _highlightTextRange =
+          (start: start + indent.length, end: end + indent.length);
+      span = TextSpan(style: style, children: [
+        TextSpan(text: '$indent${text.substring(0, start)}'),
+        TextSpan(
+          text: text.substring(start, end),
+          style: TextStyle(backgroundColor: color),
+        ),
+        TextSpan(text: text.substring(end)),
+      ]);
+    } else {
+      span = TextSpan(text: '$indent$text', style: style);
+    }
+    final canListen = _listeningSession.available;
+    final Widget child;
+    if (_settings.pageMode == NovelPageMode.swipe) {
+      child = GestureDetector(
+        onLongPress: canListen ? () => _showListenFromHere(index) : null,
+        child: Text.rich(span),
+      );
+    } else {
+      child = SelectableText.rich(
+        span,
+        contextMenuBuilder: (context, editableTextState) {
+          final items = [
+            ...editableTextState.contextMenuButtonItems,
+            if (canListen)
+              ContextMenuButtonItem(
+                label: AppLocalizations.of(context)
+                    .translate('listening_from_here'),
+                onPressed: () {
+                  editableTextState.hideToolbar();
+                  unawaited(_startListening(paragraph: index));
+                },
+              ),
+          ];
+          return AdaptiveTextSelectionToolbar.buttonItems(
+            anchors: editableTextState.contextMenuAnchors,
+            buttonItems: items,
+          );
+        },
+      );
+    }
+    return Padding(
+      key: active ? _listeningParagraphKey : null,
+      padding: const EdgeInsets.only(bottom: 16),
+      child: child,
     );
   }
 
@@ -2105,7 +2475,6 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
                                 setState(() => _chapterSliderValue = null);
                                 final chapter = v.round();
                                 if (chapter != _currentChapter) {
-                                  if (_ttsPlaying) _stopTTS();
                                   _loadChapter(chapter);
                                 }
                               }
@@ -2182,19 +2551,17 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
                                 _showOverlay = false;
                               }),
                             ),
-                            _ToolButton(
-                              icon: Icons.volume_up,
-                              label: _ttsPlaying ? '停止' : '听书',
-                              isActive: _ttsPlaying,
-                              onTap: () {
-                                if (_ttsPlaying) {
-                                  _stopTTS();
-                                } else {
-                                  _startTTS();
-                                }
-                                setState(() => _showOverlay = false);
-                              },
-                            ),
+                            if (_listeningSession.available)
+                              _ToolButton(
+                                icon: Icons.volume_up,
+                                label: AppLocalizations.of(context)
+                                    .translate('listening'),
+                                isActive: _listening.isActive,
+                                onTap: () {
+                                  setState(() => _showOverlay = false);
+                                  _startListening();
+                                },
+                              ),
                             _ToolButton(
                               icon: Icons.timer,
                               label: _autoScrolling ? '停止' : '自动',

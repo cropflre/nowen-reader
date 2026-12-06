@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +13,8 @@ import '../../data/providers/auth_provider.dart';
 import '../../data/providers/comic_provider.dart';
 import '../../data/providers/cache_provider.dart';
 import '../../data/services/cache_service.dart';
+import '../../data/services/offline_library_service.dart';
+import '../audiobook/offline/offline_audio_ui.dart';
 import '../reader/novel_reader_screen.dart';
 import '../../widgets/animations.dart';
 import '../../widgets/delete_confirm_dialog.dart';
@@ -1156,9 +1161,34 @@ class _CacheBookTileState extends ConsumerState<_CacheBookTile> {
                 ),
               ),
             ),
+          // 小说的离线音频：下载 / 暂停 / 仅清理音频
+          if (widget.comic.isNovel && cacheEntry != null && !kIsWeb)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 8, 10),
+              child: OfflineAudioStatusRow(
+                entry: cacheEntry,
+                offline: ref.watch(authProvider).isOffline,
+                onDownload: () => unawaited(downloadOfflineAudioFor(
+                  context,
+                  ref,
+                  cacheEntry,
+                  fromChapter: _readingChapter,
+                )),
+                onResume: () =>
+                    unawaited(resumeOfflineAudioFor(context, ref, cacheEntry)),
+                onDeleteAudio: () =>
+                    unawaited(deleteOfflineAudioFor(context, ref, cacheEntry)),
+              ),
+            ),
         ],
       ),
     );
+  }
+
+  int get _readingChapter {
+    final total = widget.comic.pageCount;
+    if (total <= 0) return 0;
+    return widget.comic.lastReadPage.clamp(0, total - 1);
   }
 
   Future<void> _handleTap(
@@ -1180,17 +1210,40 @@ class _CacheBookTileState extends ConsumerState<_CacheBookTile> {
         );
         return;
       }
+      final apiClient = ref.read(apiClientProvider);
+      // 小说：仅文本（默认）/ 文本 + 音频（后续 10 章 / 后续 30 章 / 全书）
+      OfflineAudioPlan? audioPlan;
+      if (widget.comic.isNovel && !kIsWeb) {
+        final choice = await showOfflineDownloadSheet(
+          context,
+          apiClient: apiClient,
+          totalChapters: widget.comic.pageCount,
+          fromChapter: _readingChapter,
+        );
+        if (choice == null) return;
+        audioPlan = choice.plan;
+      }
       await notifier.startCache(
         comicId: widget.comic.id,
         title: widget.comic.title,
         isNovel: widget.comic.isNovel,
         totalPages: widget.comic.pageCount,
         serverUrl: serverUrl,
+        audioPlan: audioPlan,
       );
+      if (audioPlan != null) {
+        await startOfflineAudioDownload(
+          apiClient: apiClient,
+          comicId: widget.comic.id,
+          plan: audioPlan,
+        );
+      }
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('开始缓存《${widget.comic.title}》'),
+            content: Text(audioPlan == null
+                ? '开始缓存《${widget.comic.title}》'
+                : '开始缓存《${widget.comic.title}》，离线音频在后台下载'),
             duration: const Duration(seconds: 2),
           ),
         );
@@ -1203,7 +1256,9 @@ class _CacheBookTileState extends ConsumerState<_CacheBookTile> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('删除缓存'),
-        content: Text('确定要删除《${widget.comic.title}》的离线缓存吗？'),
+        content: Text(widget.comic.isNovel
+            ? '确定要删除《${widget.comic.title}》的离线缓存吗？离线音频会一并删除。'
+            : '确定要删除《${widget.comic.title}》的离线缓存吗？'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),

@@ -40,6 +40,10 @@ class CacheEntry {
   final DateTime updatedAt;
   final String? errorMessage;
 
+  /// 离线音频包占用的字节与已完成的章节数（旧版本元数据中没有这两个字段，默认 0）。
+  final int audioBytes;
+  final int audioChapters;
+
   CacheEntry({
     required this.comicId,
     required this.title,
@@ -51,6 +55,8 @@ class CacheEntry {
     required this.createdAt,
     required this.updatedAt,
     this.errorMessage,
+    this.audioBytes = 0,
+    this.audioChapters = 0,
   });
 
   double get progress => totalPages > 0 ? cachedPages / totalPages : 0.0;
@@ -67,6 +73,8 @@ class CacheEntry {
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
         'errorMessage': errorMessage,
+        if (audioBytes > 0) 'audioBytes': audioBytes,
+        if (audioChapters > 0) 'audioChapters': audioChapters,
       };
 
   factory CacheEntry.fromJson(Map<String, dynamic> json) => CacheEntry(
@@ -83,6 +91,8 @@ class CacheEntry {
         createdAt: DateTime.tryParse(json['createdAt'] ?? '') ?? DateTime.now(),
         updatedAt: DateTime.tryParse(json['updatedAt'] ?? '') ?? DateTime.now(),
         errorMessage: json['errorMessage'],
+        audioBytes: (json['audioBytes'] as num?)?.toInt() ?? 0,
+        audioChapters: (json['audioChapters'] as num?)?.toInt() ?? 0,
       );
 
   CacheEntry copyWith({
@@ -92,6 +102,8 @@ class CacheEntry {
     CacheStatus? status,
     DateTime? updatedAt,
     String? errorMessage,
+    int? audioBytes,
+    int? audioChapters,
   }) =>
       CacheEntry(
         comicId: comicId,
@@ -104,6 +116,8 @@ class CacheEntry {
         createdAt: createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
         errorMessage: errorMessage ?? this.errorMessage,
+        audioBytes: audioBytes ?? this.audioBytes,
+        audioChapters: audioChapters ?? this.audioChapters,
       );
 }
 
@@ -261,7 +275,9 @@ class CacheService {
 
   /// 总缓存大小（字节，包含离线缓存和 PDF 临时缓存）
   int get totalCacheBytes =>
-      _entries.values.fold(0, (sum, e) => sum + e.totalBytes) + _pdfCacheBytes;
+      _entries.values
+          .fold(0, (sum, e) => sum + e.totalBytes + e.audioBytes) +
+      _pdfCacheBytes;
 
   /// 格式化缓存大小
   String get totalCacheSizeStr => _formatBytes(totalCacheBytes);
@@ -333,6 +349,100 @@ class CacheService {
       return jsonDecode(raw) as Map<String, dynamic>;
     } catch (_) {
       return null;
+    }
+  }
+
+  // ─── 离线音频包（与文本缓存分开存放，可单独清理） ───
+
+  static String _bookDirName(String comicId) =>
+      comicId.replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '_');
+
+  /// `<offline_cache>/<comicId>/audio`，每章一个子目录。
+  Future<Directory> audioDirectory(String comicId) async {
+    final base = _cacheDir ??= await _getCacheDir();
+    return Directory('$base/${_bookDirName(comicId)}/audio');
+  }
+
+  final List<VoidCallback> _audioStatsListeners = [];
+
+  /// 离线音频占用变化（下载完一章、清理音频）时回调，用于刷新列表。
+  void addAudioStatsListener(VoidCallback listener) {
+    if (!_audioStatsListeners.contains(listener)) {
+      _audioStatsListeners.add(listener);
+    }
+  }
+
+  void removeAudioStatsListener(VoidCallback listener) {
+    _audioStatsListeners.remove(listener);
+  }
+
+  void _notifyAudioStats() {
+    for (final listener in List.of(_audioStatsListeners)) {
+      try {
+        listener();
+      } catch (error) {
+        debugPrint('[Cache] audio stats listener failed: $error');
+      }
+    }
+  }
+
+  /// 记录离线音频占用（只更新已有的缓存条目）。
+  Future<void> updateAudioStats(
+    String comicId, {
+    required int bytes,
+    required int chapters,
+  }) async {
+    final entry = _entries[comicId];
+    if (entry == null) return;
+    if (entry.audioBytes == bytes && entry.audioChapters == chapters) return;
+    _entries[comicId] = entry.copyWith(
+      audioBytes: bytes,
+      audioChapters: chapters,
+      updatedAt: DateTime.now(),
+    );
+    await _saveMeta();
+    _notifyAudioStats();
+  }
+
+  /// 仅删除离线音频，保留文本缓存与阅读进度。
+  Future<void> deleteAudio(String comicId) async {
+    if (!kIsWeb) {
+      try {
+        final dir = await audioDirectory(comicId);
+        if (await dir.exists()) await dir.delete(recursive: true);
+      } catch (error) {
+        debugPrint('[Cache] 删除离线音频失败 $comicId: $error');
+      }
+    }
+    final entry = _entries[comicId];
+    if (entry != null && (entry.audioBytes > 0 || entry.audioChapters > 0)) {
+      _entries[comicId] = entry.copyWith(audioBytes: 0, audioChapters: 0);
+      await _saveMeta();
+      _notifyAudioStats();
+    }
+  }
+
+  // ─── 删除通知 ───
+
+  final List<void Function(String? comicId)> _removalListeners = [];
+
+  /// 整本缓存被删除（[comicId]）或全部清空（null）时回调，
+  /// 供离线音频等后台任务及时停止，避免往已删除的目录写文件。
+  void addRemovalListener(void Function(String? comicId) listener) {
+    if (!_removalListeners.contains(listener)) _removalListeners.add(listener);
+  }
+
+  void removeRemovalListener(void Function(String? comicId) listener) {
+    _removalListeners.remove(listener);
+  }
+
+  void _notifyRemoved(String? comicId) {
+    for (final listener in List.of(_removalListeners)) {
+      try {
+        listener(comicId);
+      } catch (error) {
+        debugPrint('[Cache] removal listener failed: $error');
+      }
     }
   }
 
@@ -648,6 +758,7 @@ class CacheService {
 
   /// 取消并删除缓存
   Future<void> deleteCache(String comicId) async {
+    _notifyRemoved(comicId);
     // 取消正在进行的下载
     _cancelTokens[comicId]?.cancel('用户删除缓存');
     _cancelTokens.remove(comicId);
@@ -671,6 +782,11 @@ class CacheService {
           if (await thumb.exists()) await thumb.delete();
         }
       }
+      // 离线音频包随书一起删除。
+      try {
+        final bookDir = Directory('$_cacheDir/${_bookDirName(comicId)}');
+        if (await bookDir.exists()) await bookDir.delete(recursive: true);
+      } catch (_) {}
     }
 
     // 删除对应 PDF 临时缓存文件（如存在）
@@ -694,6 +810,7 @@ class CacheService {
 
   /// 清空所有缓存
   Future<void> clearAllCache() async {
+    _notifyRemoved(null);
     // 取消所有下载
     for (final token in _cancelTokens.values) {
       token.cancel('清空缓存');

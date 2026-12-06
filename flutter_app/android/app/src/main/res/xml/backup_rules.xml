@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 及以下：端侧语音模型（百兆级）可随时重新下载，不进入云备份。 -->
+<full-backup-content>
+    <exclude domain="file" path="voice_packs" />
+</full-backup-content>

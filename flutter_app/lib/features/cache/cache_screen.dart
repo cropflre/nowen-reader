@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -12,6 +13,7 @@ import '../../widgets/server_logo.dart';
 import '../../data/providers/cache_provider.dart';
 import '../../data/services/cache_service.dart';
 import '../../data/services/offline_library_service.dart';
+import '../audiobook/offline/offline_audio_ui.dart';
 
 class CacheScreen extends ConsumerStatefulWidget {
   const CacheScreen({super.key});
@@ -112,6 +114,21 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
                           onDelete: () => _deleteEntry(entry.comicId),
                           onPause: () => _pauseEntry(entry.comicId),
                           onResume: () => _resumeEntry(entry.comicId),
+                          audio: entry.isNovel && !kIsWeb
+                              ? OfflineAudioStatusRow(
+                                  entry: entry,
+                                  offline: auth.isOffline,
+                                  onDownload: () => unawaited(
+                                      downloadOfflineAudioFor(
+                                          context, ref, entry)),
+                                  onResume: () => unawaited(
+                                      resumeOfflineAudioFor(
+                                          context, ref, entry)),
+                                  onDeleteAudio: () => unawaited(
+                                      deleteOfflineAudioFor(
+                                          context, ref, entry)),
+                                )
+                              : null,
                         );
                       },
                     ),
@@ -302,7 +319,7 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('删除缓存'),
-        content: const Text('确定删除这本书的离线缓存吗？'),
+        content: const Text('确定删除这本书的离线缓存吗？离线音频会一并删除。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -345,7 +362,7 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('清空所有缓存'),
-        content: const Text('此操作会删除所有离线书籍和本地阅读进度，且不可恢复。'),
+        content: const Text('此操作会删除所有离线书籍（含离线音频）和本地阅读进度，且不可恢复。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -418,6 +435,9 @@ class _CacheEntryCard extends StatelessWidget {
   final VoidCallback onPause;
   final VoidCallback onResume;
 
+  /// 小说的离线音频状态行（下载 / 暂停 / 仅清理音频）。
+  final Widget? audio;
+
   const _CacheEntryCard({
     required this.entry,
     required this.offline,
@@ -425,6 +445,7 @@ class _CacheEntryCard extends StatelessWidget {
     required this.onDelete,
     required this.onPause,
     required this.onResume,
+    this.audio,
   });
 
   @override
@@ -507,6 +528,10 @@ class _CacheEntryCard extends StatelessWidget {
               if (!entry.isComplete || downloading) ...[
                 const SizedBox(height: 12),
                 LinearProgressIndicator(value: entry.progress),
+              ],
+              if (audio != null) ...[
+                const SizedBox(height: 10),
+                audio!,
               ],
               if (entry.isNovel && entry.cachedPages > 0) ...[
                 const SizedBox(height: 12),

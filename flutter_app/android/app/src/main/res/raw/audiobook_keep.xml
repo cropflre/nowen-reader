@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 听书通知栏图标在 Dart 中按名称引用，release 构建开启 shrinkResources 时必须保留 -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_audiobook,@drawable/audio_service_*" />
