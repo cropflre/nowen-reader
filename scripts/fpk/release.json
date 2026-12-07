@@ -1,6 +1,6 @@
 {
-  "version": "1.2.4",
-  "image": "cropflre/nowen-reader:v1.2.4@sha256:1b051f84888852ca3e16adbc1e6294b545670845a32284b1ff506955830798e4",
+  "version": "1.2.6",
+  "image": "cropflre/nowen-reader:v1.2.6@sha256:55e9ed8c715ccfb57201afc9bbd9f75c23a6f78188c03732afa1498fbf885bd0",
   "platforms": [
     "linux/amd64",
     "linux/arm64"

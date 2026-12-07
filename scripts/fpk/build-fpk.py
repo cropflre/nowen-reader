@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build and inspect a Docker-based fnOS package using the official fnpack."""
 import argparse
+import base64
 from datetime import datetime, timezone
 import hashlib
 import io
@@ -9,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import ssl
 import struct
 import subprocess
 import tarfile
@@ -33,7 +35,25 @@ def archive_files(archive):
     return result
 
 
-def verify_package(package, version, image, description):
+def verify_signature(files, certificate):
+    embedded = ssl.PEM_cert_to_DER_cert(files["META-INF/developer.crt"][1].decode("ascii"))
+    expected = ssl.PEM_cert_to_DER_cert(certificate.read_text(encoding="ascii"))
+    fingerprint = hashlib.sha256(expected).hexdigest()
+    signature = json.loads(files["META-INF/signature.json"][1])
+    if (embedded != expected or signature["algorithm"] != "RSA-SHA256"
+            or signature["certificate_sha256"] != fingerprint
+            or not base64.b64decode(signature["signature"], validate=True)):
+        raise ValueError("FPK 开发者证书或签名记录不匹配")
+    checksums = json.loads(files["META-INF/checksums.json"][1])
+    payload = {name: hashlib.sha256(content).hexdigest()
+               for name, (_, content) in files.items() if not name.startswith("META-INF/")}
+    recorded = {item["path"]: item["sha256"] for item in checksums["files"]}
+    if checksums["hash"] != "sha256" or len(recorded) != len(checksums["files"]) or recorded != payload:
+        raise ValueError("FPK 签名校验清单与包内文件不一致")
+    return fingerprint
+
+
+def verify_package(package, version, image, description, certificate=None):
     with tarfile.open(package, "r:*") as outer:
         files = archive_files(outer)
     manifest = files["manifest"][1].decode("utf-8")
@@ -93,17 +113,25 @@ def verify_package(package, version, image, description):
         if name.startswith("cmd/"):
             if not member.mode & 0o111 or not content.startswith(b"#!/bin/bash\n") or b"\r" in content:
                 raise ValueError(f"Invalid lifecycle script permissions or line endings: {name}")
+    if certificate is not None:
+        return verify_signature(files, certificate)
+    return None
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fnpack", default=os.environ.get("FNPACK_BIN") or shutil.which("fnpack"))
     parser.add_argument("--out", type=Path, default=ROOT / "dist/fpk")
+    parser.add_argument("--release-file", type=Path, default=HERE / "release.json")
+    parser.add_argument("--signing-key", type=Path)
+    parser.add_argument("--signing-cert", type=Path)
     args = parser.parse_args()
     if not args.fnpack:
         parser.error("Pass --fnpack /path/to/official/fnpack or set FNPACK_BIN")
+    if bool(args.signing_key) != bool(args.signing_cert):
+        parser.error("签名需要同时提供 --signing-key 和 --signing-cert")
     fnpack = str(Path(args.fnpack).resolve())
-    release = json.loads((HERE / "release.json").read_text(encoding="utf-8"))
+    release = json.loads(args.release_file.read_text(encoding="utf-8"))
     version, image = release["version"], release["image"]
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("FPK version must be X.Y.Z")
@@ -146,19 +174,24 @@ def main():
             shutil.copyfile(icon, icons / f"icon_{size}.png")
         tool = subprocess.run([fnpack, "--help"], check=True, capture_output=True, text=True).stdout
         print(tool.split("Usage:")[0].strip(), flush=True)
-        subprocess.run([fnpack, "build", "-d", str(source)], cwd=temporary, check=True)
+        command = [fnpack, "build", "-d", str(source)]
+        if args.signing_key and args.signing_cert:
+            command += ["--key", str(args.signing_key.resolve()), "--cert", str(args.signing_cert.resolve())]
+        subprocess.run(command, cwd=temporary, check=True)
         candidates = list(temporary.rglob("*.fpk"))
         if len(candidates) != 1:
             raise ValueError(f"Expected one generated FPK, found {len(candidates)}")
         package = candidates[0]
-        verify_package(package, version, image, description)
-        destination = args.out / f"nowen-reader-{version}.fpk"
+        fingerprint = verify_package(package, version, image, description, args.signing_cert)
+        suffix = "-fnos-signed" if fingerprint else ""
+        destination = args.out / f"nowen-reader-{version}{suffix}.fpk"
         shutil.copyfile(package, destination)
     digest = hashlib.sha256(destination.read_bytes()).hexdigest()
     (args.out / "SHA256SUMS").write_text(f"{digest}  {destination.name}\n", encoding="utf-8", newline="\n")
     metadata = {**release, "package": destination.name, "bytes": destination.stat().st_size,
                 "sha256": digest, "built_at": datetime.now(timezone.utc).isoformat(),
                 "fnpack": tool.split("Usage:")[0].strip(), "package_contents_verified": True,
+                "developer_certificate_sha256": fingerprint,
                 "physical_fnos_acceptance": "not performed"}
     (args.out / "package-info.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Verified: {destination}\nSHA-256: {digest}")

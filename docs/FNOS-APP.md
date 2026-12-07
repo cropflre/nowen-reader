@@ -54,15 +54,16 @@
 
 ## 打包
 
-使用 Python 3 和官方 fnpack 1.2.3，无需安装前端或 Go 依赖：
+GitHub Actions 的 **Build signed fnOS FPK** 在稳定版 **Release Docker & Android** 成功后自动运行。已有稳定版也可在该工作流中输入版本号手动重打。工作流核对正式标签、Docker Hub 镜像的源码与双架构信息，并将签名包保存为 Actions 产物 `release-fpk`。
+
+本地打包使用 Python 3 和官方 fnpack 1.3.4。传入飞牛开发者中心签发的证书及对应私钥。
 
 ```bash
-python3 scripts/fpk/build-fpk.py --fnpack /path/to/fnpack-1.2.3-linux-amd64
+python3 scripts/fpk/build-fpk.py --fnpack /path/to/fnpack \
+  --signing-key /path/to/developer.key --signing-cert /path/to/developer.crt
 ```
 
-输出：`dist/fpk/nowen-reader-1.2.4.fpk`、`SHA256SUMS` 与 `package-info.json`。
-
-版本及镜像摘要见 `scripts/fpk/release.json`；更新版本时应先确认对应镜像存在，并同步更新摘要。应用中心简介来自 `scripts/fpk/app-description.html`。打包脚本会检查归档中的配置、脚本权限和图标，并写入构建记录。
+输出 `nowen-reader-<版本>-fnos-signed.fpk`、`SHA256SUMS` 与 `package-info.json`。本地默认版本及镜像摘要见 `scripts/fpk/release.json`。GitHub 的签名材料来自 `release-fpk-signing` 环境中的 `FNOS_DEVELOPER_KEY` 和 `FNOS_DEVELOPER_CERT` Secrets。 应用中心简介来自 `scripts/fpk/app-description.html`。打包脚本会检查归档中的配置、脚本权限和图标，并写入构建记录。
 
 `install_init` 不创建数据目录；平台准备好应用运行时目录和权限后，由 `install_callback` 以应用用户身份创建数据库目录及 `cache/thumbnails`、`cache/pages`。升级时沿用已有数据目录。
 

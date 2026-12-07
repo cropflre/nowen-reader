@@ -1,0 +1,138 @@
+name: Build signed fnOS FPK
+
+on:
+  workflow_run:
+    workflows: ["Release Docker & Android"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '已发布的稳定版版本号，例如 1.2.6'
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  package:
+    if: >-
+      github.repository == 'cropflre/nowen-reader' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'v')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release-fpk-signing
+    env:
+      IMAGE_REPO: cropflre/nowen-reader
+      FNPACK_URL: https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64
+      FNPACK_SHA256: f1c8579c161b4dea79cbe193343a32a52b238a77312c73ade7672880408a0269
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 核对正式版与镜像
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          SOURCE_TAG: ${{ github.event.workflow_run.head_branch }}
+          SOURCE_COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          version="${REQUESTED_VERSION#v}"
+          if [[ -n "$SOURCE_RUN" ]]; then
+            version="${SOURCE_TAG#v}"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo '预发布版本无需构建应用中心 FPK'
+              exit 0
+            fi
+            gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" \
+              --name release-metadata --dir "$RUNNER_TEMP/fpk-source"
+            metadata="$RUNNER_TEMP/fpk-source/release-info.json"
+            if [[ "$(jq -er '.publish' "$metadata")" == 'false' ]]; then
+              echo '候选构建未发布，不生成应用中心 FPK'
+              exit 0
+            fi
+            jq -e --arg tag "$SOURCE_TAG" --arg commit "$SOURCE_COMMIT" \
+              '.publish == "true" and .tag == $tag and .commit == $commit' "$metadata" >/dev/null
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo '::error::请输入已发布的稳定版版本号 X.Y.Z'
+            exit 1
+          }
+          tag="v$version"
+          stable=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
+            --jq '(.isDraft or .isPrerelease) | not')
+          [[ "$stable" == 'true' ]]
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          if [[ -n "$SOURCE_COMMIT" ]]; then
+            [[ "$commit" == "$SOURCE_COMMIT" ]]
+          fi
+
+          index="$RUNNER_TEMP/fpk-image-index.json"
+          docker buildx imagetools inspect "$IMAGE_REPO:$tag" --format '{{json .Manifest}}' > "$index"
+          digest=$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' "$index")
+          for arch in amd64 arm64; do
+            child=$(jq -er --arg arch "$arch" \
+              '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)] |
+               select(length == 1) | .[0].digest | select(test("^sha256:[0-9a-f]{64}$"))' "$index")
+            docker buildx imagetools inspect "$IMAGE_REPO@$child" --format '{{json .Image}}' |
+              jq -e --arg arch "$arch" --arg tag "$tag" --arg commit "$commit" \
+                '.os == "linux" and .architecture == $arch and
+                 .config.Labels["org.opencontainers.image.version"] == $tag and
+                 .config.Labels["org.opencontainers.image.revision"] == $commit' >/dev/null
+          done
+          jq -n --arg version "$version" --arg image "$IMAGE_REPO:$tag@$digest" --arg commit "$commit" \
+            '{version:$version,image:$image,source_commit:$commit,platforms:["linux/amd64","linux/arm64"]}' \
+            > "$RUNNER_TEMP/fpk-release.json"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: 检查安装与升级脚本
+        if: steps.release.outputs.version != ''
+        run: python3 -B scripts/fpk/test_lifecycle.py -v
+      - name: 安装官方 fnpack
+        if: steps.release.outputs.version != ''
+        run: |
+          curl --fail --silent --show-error --location --retry 3 "$FNPACK_URL" --output "$RUNNER_TEMP/fnpack"
+          printf '%s  %s\n' "$FNPACK_SHA256" "$RUNNER_TEMP/fnpack" | sha256sum --check
+          chmod 700 "$RUNNER_TEMP/fnpack"
+      - name: 构建并校验签名 FPK
+        if: steps.release.outputs.version != ''
+        env:
+          FNOS_DEVELOPER_KEY: ${{ secrets.FNOS_DEVELOPER_KEY }}
+          FNOS_DEVELOPER_CERT: ${{ secrets.FNOS_DEVELOPER_CERT }}
+        run: |
+          if [[ -z "$FNOS_DEVELOPER_KEY" || -z "$FNOS_DEVELOPER_CERT" ]]; then
+            echo '::error::缺少飞牛签名私钥或开发者证书'
+            exit 1
+          fi
+          umask 077
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/fnos-signing.XXXXXX")
+          key="$signing_dir/developer.key"
+          cert="$signing_dir/developer.crt"
+          trap 'rm -f -- "$key" "$cert"; rmdir -- "$signing_dir"' EXIT
+          printf '%s' "$FNOS_DEVELOPER_KEY" > "$key"
+          printf '%s' "$FNOS_DEVELOPER_CERT" > "$cert"
+          unset FNOS_DEVELOPER_KEY FNOS_DEVELOPER_CERT
+          python3 -B scripts/fpk/build-fpk.py --fnpack "$RUNNER_TEMP/fnpack" \
+            --release-file "$RUNNER_TEMP/fpk-release.json" --out dist/fpk \
+            --signing-key "$key" --signing-cert "$cert"
+      - uses: actions/upload-artifact@v4
+        if: steps.release.outputs.version != ''
+        with:
+          name: release-fpk
+          path: |
+            dist/fpk/*-fnos-signed.fpk
+            dist/fpk/SHA256SUMS
+            dist/fpk/package-info.json
+          if-no-files-found: error
+          retention-days: 30
