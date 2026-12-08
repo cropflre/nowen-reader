@@ -68,14 +68,56 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
+let previewSilenceUrl: string | null = null;
+
+/** 生成 40ms 静音 WAV，用于在用户点击的同一调用栈内解锁 <audio>（避免异步 fetch 后被自动播放策略拦截）。 */
+function getPreviewSilenceUrl(): string {
+  if (previewSilenceUrl) return previewSilenceUrl;
+  const sampleRate = 8000;
+  const samples = Math.round((sampleRate * 40) / 1000);
+  const buffer = new ArrayBuffer(44 + samples * 2);
+  const view = new DataView(buffer);
+  const writeAscii = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+  };
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + samples * 2, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, "data");
+  view.setUint32(40, samples * 2, true);
+  previewSilenceUrl = URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+  return previewSilenceUrl;
+}
+
 /** 试听：同一时间只播放一段。 */
 function usePreviewPlayer() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urlRef = useRef<string | null>(null);
   const [playing, setPlaying] = useState(false);
 
+  const ensureAudio = useCallback(() => {
+    if (!audioRef.current) {
+      const audio = new Audio();
+      audio.preload = "auto";
+      audioRef.current = audio;
+    }
+    return audioRef.current;
+  }, []);
+
   const stop = useCallback(() => {
-    audioRef.current?.pause();
+    if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current.pause();
+    }
     if (urlRef.current) {
       URL.revokeObjectURL(urlRef.current);
       urlRef.current = null;
@@ -84,24 +126,66 @@ function usePreviewPlayer() {
     setPlaying(false);
   }, []);
 
+  const prime = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const audio = ensureAudio();
+    try {
+      audio.onended = null;
+      audio.onerror = null;
+      audio.src = getPreviewSilenceUrl();
+      const result = audio.play();
+      if (result) result.catch(() => undefined);
+    } catch {
+      // ignore
+    }
+  }, [ensureAudio]);
+
   const playSource = useCallback(
     async (source: Blob | string) => {
       stop();
-      const audio = audioRef.current ?? new Audio();
-      audioRef.current = audio;
+      const audio = ensureAudio();
       const src = typeof source === "string" ? source : URL.createObjectURL(source);
       if (typeof source !== "string") urlRef.current = src;
-      audio.src = src;
-      audio.onended = () => setPlaying(false);
-      audio.onerror = () => setPlaying(false);
-      setPlaying(true);
-      try {
-        await audio.play();
-      } catch {
-        setPlaying(false);
-      }
+      await new Promise<void>((resolve, reject) => {
+        let started = false;
+        const onEnded = () => {
+          setPlaying(false);
+        };
+        const onError = () => {
+          setPlaying(false);
+          if (!started) {
+            started = true;
+            reject(new Error("浏览器无法解码或加载该音频（请检查安全策略或音频格式）"));
+          }
+        };
+        audio.onended = onEnded;
+        audio.onerror = onError;
+        audio.src = src;
+        setPlaying(true);
+        audio.play().then(
+          () => {
+            started = true;
+            resolve();
+          },
+          (error: unknown) => {
+            setPlaying(false);
+            if (started) return;
+            started = true;
+            const name = (error as { name?: string })?.name;
+            if (name === "AbortError") {
+              resolve();
+              return;
+            }
+            if (name === "NotAllowedError") {
+              reject(new Error("浏览器拦截了自动播放，请再次点击试听"));
+            } else {
+              reject(error instanceof Error ? error : new Error(String(error)));
+            }
+          },
+        );
+      });
     },
-    [stop],
+    [ensureAudio, stop],
   );
 
   const speak = useCallback(
@@ -122,7 +206,7 @@ function usePreviewPlayer() {
   );
 
   useEffect(() => stop, [stop]);
-  return { playing, playSource, speak, stop };
+  return { playing, prime, playSource, speak, stop };
 }
 
 export function TtsSettingsPanel() {
@@ -167,6 +251,7 @@ export function TtsSettingsPanel() {
     }
     const text = sampleText.trim() || SAMPLE_TEXT;
     if (prefs.engine === "auto" && status?.canUse) {
+      preview.prime();
       setPreviewing(true);
       try {
         const blob = await synthesizeTts({ text: text.slice(0, 500), voice: prefs.voice || undefined });
@@ -433,16 +518,20 @@ function TtsServerSettings({
   };
 
   const handleTest = async () => {
+    preview.prime();
     setTesting(true);
     setTestResult(null);
     try {
       const result = await testTtsConfig({ config: draft, text: SAMPLE_TEXT });
       if (result.success && result.audio) {
-        setTestResult({
-          ok: true,
-          message: `${result.provider} · ${result.voice} · ${result.latencyMs} ms · ${formatBytes(result.bytes ?? 0)}`,
-        });
-        await preview.playSource(result.audio);
+        const summary = `${result.provider} · ${result.voice} · ${result.latencyMs} ms · ${formatBytes(result.bytes ?? 0)}`;
+        try {
+          await preview.playSource(result.audio);
+          setTestResult({ ok: true, message: summary });
+        } catch (playError) {
+          const reason = playError instanceof Error ? playError.message : String(playError);
+          setTestResult({ ok: false, message: `合成成功（${summary}），但播放失败：${reason}` });
+        }
       } else {
         setTestResult({ ok: false, message: result.error || "测试失败" });
       }

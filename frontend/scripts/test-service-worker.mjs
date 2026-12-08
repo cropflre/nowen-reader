@@ -90,4 +90,30 @@ assert.deepEqual(
 assert.ok(!deletedCaches.includes("nowen-reader-root-v4"));
 assert.ok(!deletedCaches.includes("another-application-cache"));
 
+// Audiobook manifest/audio endpoints must not be intercepted by the 7-day text chapter cache.
+const fetchListener = listeners.get("fetch");
+for (const url of [
+  "https://example.com/reader/api/comics/book1/chapter/0/audiobook/manifest?source=auto",
+  "https://example.com/reader/api/comics/book1/chapter/0/audiobook/audio/0?k=abc",
+]) {
+  let responded = false;
+  fetchListener({
+    request: { method: "GET", url, headers: { get: () => "" } },
+    respondWith() {
+      responded = true;
+    },
+  });
+  assert.equal(responded, false, `SW must not intercept ${url}`);
+}
+
+let chapterResponded = false;
+fetchListener({
+  request: { method: "GET", url: "https://example.com/reader/api/comics/book1/chapter/0", headers: { get: () => "" } },
+  respondWith(promise) {
+    chapterResponded = true;
+    promise.catch(() => undefined);
+  },
+});
+assert.equal(chapterResponded, true, "SW should still cache novel chapter text requests");
+
 console.log("Service Worker cache isolation tests passed.");

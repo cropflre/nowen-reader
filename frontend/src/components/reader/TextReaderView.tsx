@@ -366,10 +366,14 @@ export default function TextReaderView({
   const [tocTab, setTocTab] = useState<'toc' | 'bookmark'>('toc');
   // 当前时间（用于底部状态条）
   const [currentTime, setCurrentTime] = useState('');
-  // 翻页模式
+  // 翻页模式（Web 端默认上下滚动；与手机 App 的 pageMode 独立，避免被移动端默认的 swipe 覆盖）
   const [pageMode, setPageMode] = useState<PageMode>(() => {
     if (typeof window !== "undefined") {
-      return (localStorage.getItem("textReaderPageMode") as PageMode) || "scroll";
+      if (localStorage.getItem("nowen-reader:web-novel-pagemode-v2") !== "1") {
+        return "scroll";
+      }
+      const saved = localStorage.getItem("textReaderPageMode");
+      if (saved === "scroll" || saved === "swipe") return saved;
     }
     return "scroll";
   });
@@ -778,6 +782,7 @@ export default function TextReaderView({
   const novelPrefsHydratedForRef = useRef<string | null>(null);
   const suppressNextNovelPrefSaveRef = useRef(false);
   const novelPrefSaveTimerRef = useRef<number | null>(null);
+  const remoteGlobalNovelRef = useRef<Record<string, unknown>>({});
   const latestNovelPrefsRef = useRef({
     fontSize,
     lineHeight,
@@ -816,6 +821,7 @@ export default function TextReaderView({
         const migratedKey = `nowen-reader:migrated:novel-prefs:${uid}`;
 
         if (hasRemote) {
+          remoteGlobalNovelRef.current = { ...remote };
           const cur = latestNovelPrefsRef.current;
           let localStateChanged = false;
           if (
@@ -862,12 +868,18 @@ export default function TextReaderView({
             localStateChanged = true;
             setPaddingLevel(remote.paddingLevel);
           }
+          // 仅同步 Web 端专属字段 webPageMode，避免把移动端 App 默认的 swipe 同步覆盖到 Web 端
           if (
-            (remote.pageMode === "scroll" || remote.pageMode === "swipe") &&
-            remote.pageMode !== cur.pageMode
+            (remote.webPageMode === "scroll" || remote.webPageMode === "swipe") &&
+            remote.webPageMode !== cur.pageMode
           ) {
             localStateChanged = true;
-            setPageMode(remote.pageMode);
+            setPageMode(remote.webPageMode);
+            try {
+              localStorage.setItem("nowen-reader:web-novel-pagemode-v2", "1");
+            } catch {
+              // ignore storage errors
+            }
           }
           if (
             typeof remote.theme === "string" &&
@@ -882,7 +894,17 @@ export default function TextReaderView({
             suppressNextNovelPrefSaveRef.current = true;
           }
         } else if (!localStorage.getItem(migratedKey)) {
-          await saveReaderPreference("global_novel", latestNovelPrefsRef.current);
+          const initialPayload: Record<string, unknown> = {
+            fontSize: latestNovelPrefsRef.current.fontSize,
+            lineHeight: latestNovelPrefsRef.current.lineHeight,
+            letterSpacing: latestNovelPrefsRef.current.letterSpacing,
+            fontFamily: latestNovelPrefsRef.current.fontFamily,
+            paddingLevel: latestNovelPrefsRef.current.paddingLevel,
+            webPageMode: latestNovelPrefsRef.current.pageMode,
+            theme: latestNovelPrefsRef.current.theme,
+          };
+          remoteGlobalNovelRef.current = initialPayload;
+          await saveReaderPreference("global_novel", initialPayload);
           try {
             localStorage.setItem(migratedKey, "1");
           } catch {
@@ -913,15 +935,17 @@ export default function TextReaderView({
     if (novelPrefSaveTimerRef.current !== null) {
       window.clearTimeout(novelPrefSaveTimerRef.current);
     }
-    const payload = {
+    const payload: Record<string, unknown> = {
+      ...remoteGlobalNovelRef.current,
       fontSize,
       lineHeight,
       letterSpacing,
       fontFamily,
       paddingLevel,
-      pageMode,
+      webPageMode: pageMode,
       theme: readerTheme,
     };
+    remoteGlobalNovelRef.current = payload;
     novelPrefSaveTimerRef.current = window.setTimeout(() => {
       novelPrefSaveTimerRef.current = null;
       void saveReaderPreference("global_novel", payload).catch(() => {});
@@ -1466,7 +1490,7 @@ export default function TextReaderView({
       setTtsPlaying(true);
       setTtsPaused(false);
       setShowTtsPanel(true);
-      const status = await fetchTtsStatus();
+      const status = await fetchTtsStatus(!ttsServerStatus?.canUse);
       if (session !== ttsSessionRef.current) return;
       setTtsServerStatus(status);
       if (status?.canUse && comicId) {
@@ -1539,7 +1563,7 @@ export default function TextReaderView({
     speakSegment(text, session, () => finishChapterAndAdvance(session));
     setTtsPlaying(true);
     setTtsPaused(false);
-  }, [comicId, ttsPrefs, ttsSupported, neuralActive, neuralStop, neuralPrime, neuralStart, aiTtsEnabled, aiConfigured, aiTtsRecap, chapterTitle, chapters, currentPage, getChapterText, speakSegment, prepareAiTts, playSegmentsQueue, finishChapterAndAdvance]);
+  }, [comicId, ttsPrefs, ttsServerStatus?.canUse, ttsSupported, neuralActive, neuralStop, neuralPrime, neuralStart, aiTtsEnabled, aiConfigured, aiTtsRecap, chapterTitle, chapters, currentPage, getChapterText, speakSegment, prepareAiTts, playSegmentsQueue, finishChapterAndAdvance]);
 
   // 暂停/继续 TTS
   const toggleTTSPause = useCallback(() => {
@@ -2660,7 +2684,14 @@ export default function TextReaderView({
                 {pageModeOptions.map((opt) => (
                   <button
                     key={opt.value}
-                    onClick={() => setPageMode(opt.value)}
+                    onClick={() => {
+                      try {
+                        localStorage.setItem("nowen-reader:web-novel-pagemode-v2", "1");
+                      } catch {
+                        // ignore storage errors
+                      }
+                      setPageMode(opt.value);
+                    }}
                     className={`rounded-lg px-3 py-1.5 text-xs transition-colors ${
                       pageMode === opt.value
                         ? `bg-accent/20 text-accent ring-1 ${theme.activeRing}`

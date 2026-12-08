@@ -1,7 +1,7 @@
 "use client";
 
 import { apiPath } from "@/lib/base-path";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
@@ -36,6 +36,7 @@ import { useLocale, useTranslation } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
 import { formatAppVersion } from "@/lib/version";
 import { useReaderOptions } from "@/hooks/useReaderOptions";
+import { getReaderPreferences, saveReaderPreference } from "@/api/readerAssets";
 import { defaultReaderOptions } from "@/types/reader";
 import communityQr from "@/assets/about/nowen-lab-wechat.jpg";
 import qqGroupQr from "@/assets/about/nowen-qq-group.png";
@@ -183,7 +184,7 @@ export default function SettingsPage() {
       title: "个人",
       tabs: [
         { id: "account", label: "我的账户", icon: <UserCog className="h-[18px] w-[18px]" />, desc: "密码、昵称", keywords: ["密码", "昵称", "password", "profile"] },
-        { id: "reader", label: "阅读与显示", icon: <Eye className="h-[18px] w-[18px]" />, desc: "模式、方向、隐私、语言", keywords: ["reader", "reading", "page", "zoom", "direction", "animation", "progress", "阅读器", "阅读", "方向", "缩放", "翻页", "模式", "进度", "隐私", "成人", "封面", "语言", "中文", "英文"] },
+        { id: "reader", label: "阅读与显示", icon: <Eye className="h-[18px] w-[18px]" />, desc: "模式、方向、隐私、语言", keywords: ["reader", "reading", "page", "zoom", "direction", "animation", "progress", "novel", "scroll", "阅读器", "阅读", "漫画", "小说", "滚动", "长条", "方向", "缩放", "翻页", "模式", "进度", "隐私", "成人", "封面", "语言", "中文", "英文"] },
         { id: "tts", label: "听书语音", icon: <Headphones className="h-[18px] w-[18px]" />, desc: isAdmin ? "神经语音、多角色、试听与服务配置" : "神经语音、多角色、试听", keywords: ["听书", "朗读", "语音", "配音", "音色", "多角色", "试听", "TTS", "tts", "speech", "voice", "Edge", "OpenAI", "CosyVoice"] },
       ],
     },
@@ -489,9 +490,16 @@ export default function SettingsPage() {
 }
 /* ── Reader Preferences Panel ── */
 function ReaderPreferencesPanel() {
+  const { user } = useAuth();
   const { options, updateOptions, loaded } = useReaderOptions();
   const { locale, setLocale } = useLocale();
   const [resetConfirm, setResetConfirm] = useState(false);
+  const remoteGlobalNovelRef = useRef<Record<string, unknown>>({});
+  const [novelPageMode, setNovelPageMode] = useState<"scroll" | "swipe">(() => {
+    if (typeof window === "undefined") return "scroll";
+    if (localStorage.getItem("nowen-reader:web-novel-pagemode-v2") !== "1") return "scroll";
+    return localStorage.getItem("textReaderPageMode") === "swipe" ? "swipe" : "scroll";
+  });
   const [privacyEnabled, setPrivacyEnabled] = useState(() =>
     typeof window !== "undefined" && localStorage.getItem("privacy:enabled") === "true"
   );
@@ -499,6 +507,45 @@ function ReaderPreferencesPanel() {
     if (typeof window === "undefined") return true;
     return localStorage.getItem("privacy:blurNSFW") !== "false";
   });
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+    void getReaderPreferences()
+      .then((res) => {
+        if (cancelled) return;
+        const remote = res.globalNovel && typeof res.globalNovel === "object" ? res.globalNovel : {};
+        remoteGlobalNovelRef.current = { ...remote };
+        if (remote.webPageMode === "scroll" || remote.webPageMode === "swipe") {
+          setNovelPageMode(remote.webPageMode);
+          try {
+            localStorage.setItem("textReaderPageMode", remote.webPageMode);
+            localStorage.setItem("nowen-reader:web-novel-pagemode-v2", "1");
+          } catch {
+            // ignore storage errors
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  const handleNovelPageModeChange = (val: "scroll" | "swipe") => {
+    setNovelPageMode(val);
+    try {
+      localStorage.setItem("textReaderPageMode", val);
+      localStorage.setItem("nowen-reader:web-novel-pagemode-v2", "1");
+    } catch {
+      // ignore storage errors
+    }
+    if (user?.id) {
+      const nextPayload = { ...remoteGlobalNovelRef.current, webPageMode: val };
+      remoteGlobalNovelRef.current = nextPayload;
+      void saveReaderPreference("global_novel", nextPayload).catch(() => {});
+    }
+  };
 
   // Derive UI state from real ReaderOptions
   const modeUI = options.infiniteScroll ? "webtoon" : options.mode;
@@ -526,6 +573,7 @@ function ReaderPreferencesPanel() {
       return;
     }
     updateOptions({ ...defaultReaderOptions });
+    handleNovelPageModeChange("scroll");
     setResetConfirm(false);
   };
 
@@ -568,8 +616,8 @@ function ReaderPreferencesPanel() {
         <div className="divide-y divide-border/25">
           <div id="reader-mode" className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div>
-              <div className="text-sm font-medium text-foreground">默认阅读模式</div>
-              <div className="text-xs text-muted">选择单页、双页或长条滚动模式。</div>
+              <div className="text-sm font-medium text-foreground">漫画默认阅读模式</div>
+              <div className="text-xs text-muted">仅对漫画生效：选择单页、双页或长条滚动模式。</div>
             </div>
             <select value={modeUI} onChange={(e) => handleModeChange(e.target.value)} className="h-9 w-full rounded-lg border border-border/50 bg-card/60 px-3 text-sm outline-none focus:border-accent/40 sm:w-56">
               <option value="single">单页模式</option>
@@ -578,11 +626,26 @@ function ReaderPreferencesPanel() {
             </select>
           </div>
 
+          <div id="novel-page-mode" className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+            <div>
+              <div className="text-sm font-medium text-foreground">小说默认阅读模式</div>
+              <div className="text-xs text-muted">仅对网页端小说生效，默认上下滚动（长条滚动），与手机 App 翻页方式互不覆盖。</div>
+            </div>
+            <select
+              value={novelPageMode}
+              onChange={(e) => handleNovelPageModeChange(e.target.value === "swipe" ? "swipe" : "scroll")}
+              className="h-9 w-full rounded-lg border border-border/50 bg-card/60 px-3 text-sm outline-none focus:border-accent/40 sm:w-56"
+            >
+              <option value="scroll">上下滚动（长条滚动，推荐）</option>
+              <option value="swipe">左右翻页</option>
+            </select>
+          </div>
+
           {/* Direction */}
           <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div>
-              <div className="text-sm font-medium text-foreground">默认阅读方向</div>
-              <div className="text-xs text-muted">控制漫画翻页和小说排版的主要阅读流向。</div>
+              <div className="text-sm font-medium text-foreground">漫画默认阅读方向</div>
+              <div className="text-xs text-muted">仅对漫画生效：控制漫画翻页的主要阅读流向。</div>
             </div>
             <select
               value={directionUI}
@@ -598,8 +661,8 @@ function ReaderPreferencesPanel() {
           {/* Zoom */}
           <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div>
-              <div className="text-sm font-medium text-foreground">默认缩放模式</div>
-              <div className="text-xs text-muted">决定打开阅读器时的默认页面适配方式。</div>
+              <div className="text-sm font-medium text-foreground">漫画默认缩放模式</div>
+              <div className="text-xs text-muted">仅对漫画生效：决定打开漫画阅读器时的默认页面适配方式。</div>
             </div>
             <select
               value={zoomUI}

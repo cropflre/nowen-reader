@@ -24,12 +24,13 @@ func SecurityHeaders() gin.HandlerFunc {
 		// Permissions policy (disable unnecessary features)
 		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 
-		// Content Security Policy — 允许自身和内联样式（Tailwind需要），允许图片代理和blob
+		// Content Security Policy — 允许自身和内联样式（Tailwind需要），允许图片/音频的 data: 与 blob: 源
 		c.Header("Content-Security-Policy",
 			"default-src 'self'; "+
 				"script-src 'self'; "+
 				"style-src 'self' 'unsafe-inline'; "+
 				"img-src 'self' data: blob: https:; "+
+				"media-src 'self' data: blob:; "+
 				"font-src 'self' data:; "+
 				"connect-src 'self'; "+
 				"frame-ancestors 'self'")

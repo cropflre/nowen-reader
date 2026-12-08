@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -67,6 +68,28 @@ func TestSecurityHeadersMiddleware(t *testing.T) {
 		if actual != expected {
 			t.Errorf("Expected %s: '%s', got '%s'", header, expected, actual)
 		}
+	}
+	csp := w.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "media-src 'self' data: blob:") {
+		t.Errorf("Expected CSP to allow data: and blob: media for Web TTS playback, got: %q", csp)
+	}
+}
+
+func TestIsLongRunningPath(t *testing.T) {
+	for _, p := range []string{
+		"/api/tts/synthesize",
+		"/api/tts/test",
+		"/reader/api/tts/test",
+		"/api/comics/abc/chapter/0/audiobook/manifest",
+		"/api/comics/abc/chapter/0/audiobook/audio/1",
+		"/reader/api/comics/abc/chapter/0/audiobook/prepare",
+	} {
+		if !isLongRunningPath(p) {
+			t.Errorf("expected %q to skip global 30s timeout", p)
+		}
+	}
+	if isLongRunningPath("/api/comics/abc/chapter/0") {
+		t.Error("regular chapter fetch should still use global timeout")
 	}
 }
 

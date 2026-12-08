@@ -74,7 +74,8 @@ self.addEventListener("fetch", (event) => {
     }
 
     // Cache novel chapter content for offline reading (network-first, 7 days)
-    if (url.pathname.match(/\/api\/comics\/[^/]+\/chapter\/\d+/)) {
+    // 严格匹配章节正文路径，避免拦截 /audiobook/manifest 与 /audiobook/audio/*
+    if (url.pathname.match(/\/api\/comics\/[^/]+\/chapter\/\d+$/)) {
       event.respondWith(networkFirstStrategy(request, API_CACHE, 7 * 24 * 60 * 60));
       return;
     }

@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -51,12 +52,14 @@ func isLongRunningPath(path string) bool {
 		"/api/comics/batch",
 		"/api/metadata/batch",
 		"/api/metadata/scan",
-		"/api/ai/", // AI 接口调用 LLM 耗时较长，跳过全局超时
+		"/api/ai/",  // AI 接口调用 LLM 耗时较长，跳过全局超时
+		"/api/tts/", // 神经 TTS 合成可配置长超时（5–300s），跳过全局 30s 超时
 	}
 	for _, prefix := range longRunningPrefixes {
-		if len(path) >= len(prefix) && path[:len(prefix)] == prefix {
+		if strings.HasPrefix(path, prefix) || strings.Contains(path, prefix) {
 			return true
 		}
 	}
-	return false
+	// 听书 AI 剧本准备、清单生成与逐段音频合成均有独立超时控制
+	return strings.Contains(path, "/audiobook/")
 }

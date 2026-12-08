@@ -471,6 +471,11 @@ export function useNeuralTtsPlayer({ rate, onChapterEnd, onExternalStop, onPause
         if (!segment) break;
         const played = url ? await playUrl(url, run) : false;
         if (signal.aborted) return;
+        if (url && !played) {
+          // 音频已拉取但 <audio> 播放失败（例如格式或浏览器策略受限）：累计两次后标记回退，避免静默误报“神经语音”。
+          failuresRef.current += 1;
+          if (failuresRef.current >= 2) markDegraded();
+        }
         if (!played) await speakFallback(segment, run);
         if (signal.aborted) return;
         if (index < segments.length - 1 && segment.pauseAfterMs > 0) {
