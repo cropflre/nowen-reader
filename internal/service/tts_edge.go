@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -25,20 +24,21 @@ import (
 // ============================================================
 // 微软 Edge「大声朗读」神经语音（免费、开箱即用）
 //
-// 协议与开源 edge-tts 一致：wss 握手时携带 Sec-MS-GEC（5 分钟粒度的时间令牌），
+// 协议与开源 edge-tts（>= 7.3.0）一致：wss 握手时携带 Sec-MS-GEC v2（5 分钟粒度的时间令牌），
 // 先发 speech.config，再发 SSML，接收 Path:audio 的二进制帧直到 turn.end。
 // 这是非官方用法，端点可能变化，所以版本常量集中放在这里。
 // ============================================================
 
 const (
 	edgeTrustedClientToken  = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
-	edgeChromiumFullVersion = "130.0.2849.68"
-	edgeChromiumMajor       = "130"
-	edgeSecMSGECVersion     = "1-" + edgeChromiumFullVersion
+	edgeChromiumFullVersion = "143.0.3650.75"
+	edgeChromiumMajor       = "143"
+	edgeSecMSGECVersion     = "2-" + edgeChromiumFullVersion
 	edgeDefaultWSSURL       = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1"
 	edgeDefaultVoicesURL    = "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list"
 	edgeOrigin              = "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"
 	edgeUserAgent           = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + edgeChromiumMajor + ".0.0.0 Safari/537.36 Edg/" + edgeChromiumMajor + ".0.0.0"
+	edgeSecCHUA             = `" Not;A Brand";v="99", "Microsoft Edge";v="` + edgeChromiumMajor + `", "Chromium";v="` + edgeChromiumMajor + `"`
 	edgeOutputFormat        = "audio-24khz-48kbitrate-mono-mp3"
 	edgeMaxChunkBytes       = 4096
 	edgeMaxAudioBytes       = 64 << 20
@@ -169,7 +169,7 @@ func (p *EdgeTTSProvider) synthesizeOnce(ctx context.Context, voiceName string, 
 	header.Set("Cache-Control", "no-cache")
 	header.Set("Origin", edgeOrigin)
 	header.Set("User-Agent", edgeUserAgent)
-	header.Set("Accept-Encoding", "gzip, deflate, br")
+	header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 	header.Set("Accept-Language", "en-US,en;q=0.9")
 	header.Set("Cookie", "muid="+strings.ToUpper(edgeRandomID())+";")
 
@@ -238,19 +238,6 @@ func (p *EdgeTTSProvider) synthesizeOnce(ctx context.Context, voiceName string, 
 // ============================================================
 // 协议细节
 // ============================================================
-
-// edgeSecMSGECInput 返回 Sec-MS-GEC 的哈希原文：Windows 纪元下按 5 分钟取整的
-// 100 纳秒刻度 + TrustedClientToken。
-func edgeSecMSGECInput(now time.Time) string {
-	ticks := now.Unix() + edgeWindowsEpochSeconds
-	ticks -= ticks % 300
-	return strconv.FormatInt(ticks*10_000_000, 10) + edgeTrustedClientToken
-}
-
-func edgeSecMSGEC(now time.Time) string {
-	sum := sha256.Sum256([]byte(edgeSecMSGECInput(now)))
-	return strings.ToUpper(hex.EncodeToString(sum[:]))
-}
 
 func edgeTimestamp(now time.Time) string {
 	return now.UTC().Format("Mon Jan 02 2006 15:04:05 GMT+0000 (Coordinated Universal Time)")
@@ -608,21 +595,43 @@ func withEdgeVoiceVariants(voices []TTSVoice) []TTSVoice {
 }
 
 func (p *EdgeTTSProvider) fetchRemoteVoices(ctx context.Context) ([]TTSVoice, error) {
+	for attempt := 0; attempt < 2; attempt++ {
+		voices, retry, err := p.fetchRemoteVoicesOnce(ctx, attempt == 0)
+		if retry {
+			continue
+		}
+		return voices, err
+	}
+	return nil, ttsProviderError("provider_error", "获取 Edge 音色列表失败", nil)
+}
+
+func (p *EdgeTTSProvider) fetchRemoteVoicesOnce(ctx context.Context, allowSkewRetry bool) ([]TTSVoice, bool, error) {
 	reqURL := fmt.Sprintf("%s?trustedclienttoken=%s&Sec-MS-GEC=%s&Sec-MS-GEC-Version=%s",
 		p.voicesURL, edgeTrustedClientToken, edgeSecMSGEC(p.skewedNow()), edgeSecMSGECVersion)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	req.Header.Set("User-Agent", edgeUserAgent)
 	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	req.Header.Set("Sec-CH-UA", edgeSecCHUA)
+	req.Header.Set("Sec-CH-UA-Mobile", "?0")
+	req.Header.Set("Sec-Fetch-Site", "none")
+	req.Header.Set("Sec-Fetch-Mode", "cors")
+	req.Header.Set("Sec-Fetch-Dest", "empty")
+	req.Header.Set("Cookie", "muid="+strings.ToUpper(edgeRandomID())+";")
 	resp, err := p.httpClient.Do(req)
 	if err != nil {
-		return nil, classifyTTSTransportError("Edge", err)
+		return nil, false, classifyTTSTransportError("Edge", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusForbidden && allowSkewRetry && p.adjustClockSkew(resp.Header) {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil, true, nil
+	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, ttsProviderError("provider_error", fmt.Sprintf("获取 Edge 音色列表失败（HTTP %d）", resp.StatusCode), nil)
+		return nil, false, ttsProviderError("provider_error", fmt.Sprintf("获取 Edge 音色列表失败（HTTP %d）", resp.StatusCode), nil)
 	}
 	var raw []struct {
 		ShortName    string `json:"ShortName"`
@@ -635,7 +644,7 @@ func (p *EdgeTTSProvider) fetchRemoteVoices(ctx context.Context) ([]TTSVoice, er
 		} `json:"VoiceTag"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&raw); err != nil {
-		return nil, ttsProviderError("provider_error", "Edge 音色列表格式异常", err)
+		return nil, false, ttsProviderError("provider_error", "Edge 音色列表格式异常", err)
 	}
 	voices := make([]TTSVoice, 0, len(raw))
 	for _, v := range raw {
@@ -652,7 +661,7 @@ func (p *EdgeTTSProvider) fetchRemoteVoices(ctx context.Context) ([]TTSVoice, er
 		})
 	}
 	if len(voices) == 0 {
-		return nil, ttsProviderError("provider_error", "Edge 音色列表为空", nil)
+		return nil, false, ttsProviderError("provider_error", "Edge 音色列表为空", nil)
 	}
-	return voices, nil
+	return voices, false, nil
 }

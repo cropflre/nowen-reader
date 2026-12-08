@@ -3,13 +3,12 @@ package service
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,21 +17,34 @@ import (
 	"unicode/utf8"
 )
 
+var edgeSecMSGECV2Pattern = regexp.MustCompile(`^[0-9A-F]{16}-[0-9A-F]{64}$`)
+
 func TestEdgeSecMSGECKnownVector(t *testing.T) {
 	// 1700000000 + 11644473600 = 13344473600 → 按 300 秒取整 13344473400 → ×1e7
-	want := "133444734000000000" + edgeTrustedClientToken
+	wantInput := "133444734000000000" + edgeTrustedClientToken
+	// 与开源 edge-tts >= 7.3.0 generate_sec_ms_gec_v2 逐字节一致的参考向量。
+	wantToken := "2CD23A2CA0B2595A-F3C846C370E05F9CC83ACC5F995C5F5D87A4D0F14CE8936A0F902E64099E38A2"
 	// 同一窗口为 Unix [1699999800, 1700000100)。
 	for _, ts := range []int64{1699999800, 1700000000, 1700000099} {
-		if got := edgeSecMSGECInput(time.Unix(ts, 0)); got != want {
-			t.Fatalf("edgeSecMSGECInput(%d) = %q, want %q", ts, got, want)
+		if got := edgeSecMSGECInput(time.Unix(ts, 0)); got != wantInput {
+			t.Fatalf("edgeSecMSGECInput(%d) = %q, want %q", ts, got, wantInput)
+		}
+		if got := edgeSecMSGEC(time.Unix(ts, 0)); got != wantToken {
+			t.Fatalf("edgeSecMSGEC(%d) = %q, want %q", ts, got, wantToken)
 		}
 	}
-	if edgeSecMSGECInput(time.Unix(1700000100, 0)) == want || edgeSecMSGECInput(time.Unix(1699999799, 0)) == want {
+	if edgeSecMSGECInput(time.Unix(1700000100, 0)) == wantInput || edgeSecMSGECInput(time.Unix(1699999799, 0)) == wantInput {
 		t.Fatal("a new 5-minute window must produce a new token")
 	}
-	sum := sha256.Sum256([]byte(want))
-	if got := edgeSecMSGEC(time.Unix(1700000000, 0)); got != strings.ToUpper(hex.EncodeToString(sum[:])) {
-		t.Fatalf("edgeSecMSGEC = %q", got)
+	vectors := map[int64]string{
+		1700000100: "0919602B5750900A-EC9DD394F23CB5635CF62A0E8E24136DCD32B26D10C543B10082E482D7516397",
+		1760000000: "6D50DDDB91812C33-DD68EFB01898B0750C9797D51A5FF93471DFDAE6888A1039D532CBDCCE54545D",
+	}
+	for ts, want := range vectors {
+		got := edgeSecMSGEC(time.Unix(ts, 0))
+		if got != want || !edgeSecMSGECV2Pattern.MatchString(got) {
+			t.Fatalf("edgeSecMSGEC(%d) = %q, want %q", ts, got, want)
+		}
 	}
 }
 
@@ -318,7 +330,7 @@ func TestEdgeProviderSynthesizesAgainstFakeServer(t *testing.T) {
 		if q.Get("TrustedClientToken") != edgeTrustedClientToken || q.Get("Sec-MS-GEC-Version") != edgeSecMSGECVersion || q.Get("ConnectionId") == "" {
 			t.Errorf("unexpected query: %v", q)
 		}
-		if gec := q.Get("Sec-MS-GEC"); len(gec) != 64 || strings.ToUpper(gec) != gec {
+		if gec := q.Get("Sec-MS-GEC"); !edgeSecMSGECV2Pattern.MatchString(gec) {
 			t.Errorf("bad Sec-MS-GEC %q", gec)
 		}
 		if r.Header.Get("Origin") != edgeOrigin || !strings.Contains(r.Header.Get("User-Agent"), "Edg/") {
@@ -565,12 +577,16 @@ func resetEdgeRemoteVoices(t *testing.T) {
 
 func TestEdgeVoicesBuiltinRemoteAndFallback(t *testing.T) {
 	resetEdgeRemoteVoices(t)
+	resetEdgeClockSkew(t)
 	var hits atomic.Int32
 	var fail atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		if r.URL.Query().Get("trustedclienttoken") != edgeTrustedClientToken || r.URL.Query().Get("Sec-MS-GEC") == "" {
+		if r.URL.Query().Get("trustedclienttoken") != edgeTrustedClientToken || !edgeSecMSGECV2Pattern.MatchString(r.URL.Query().Get("Sec-MS-GEC")) || r.URL.Query().Get("Sec-MS-GEC-Version") != edgeSecMSGECVersion {
 			t.Errorf("voices request missing auth query: %v", r.URL.Query())
+		}
+		if !strings.HasPrefix(r.Header.Get("Cookie"), "muid=") || r.Header.Get("Sec-CH-UA") == "" {
+			t.Errorf("voices request missing Edge headers: %v", r.Header)
 		}
 		if fail.Load() {
 			http.Error(w, "nope", http.StatusInternalServerError)
@@ -614,5 +630,36 @@ func TestEdgeVoicesBuiltinRemoteAndFallback(t *testing.T) {
 	fallback, source, err := p.Voices(ctx, true)
 	if err == nil || source != "builtin" || len(fallback) != len(edgeBuiltinVoices)+len(edgeCuratedVariants) {
 		t.Fatalf("failed refresh should fall back to builtin with an error: source=%q n=%d err=%v", source, len(fallback), err)
+	}
+}
+
+func TestEdgeVoicesRetriesWithServerClockAfter403(t *testing.T) {
+	resetEdgeRemoteVoices(t)
+	resetEdgeClockSkew(t)
+	var attempts atomic.Int32
+	var mu sync.Mutex
+	var gecs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gecs = append(gecs, r.URL.Query().Get("Sec-MS-GEC"))
+		mu.Unlock()
+		if attempts.Add(1) == 1 {
+			w.Header().Set("Date", time.Now().Add(2*time.Hour).UTC().Format(http.TimeFormat))
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"ShortName":"zh-CN-XiaoxiaoNeural","FriendlyName":"Microsoft Xiaoxiao Online","Gender":"Female","Locale":"zh-CN"}]`))
+	}))
+	defer srv.Close()
+
+	p := NewEdgeTTSProvider(EdgeTTSSettings{}, 5*time.Second)
+	p.voicesURL = srv.URL
+	voices, source, err := p.Voices(context.Background(), true)
+	if err != nil || source != "remote" || len(voices) != 1 {
+		t.Fatalf("Voices after skew retry: source=%q n=%d err=%v", source, len(voices), err)
+	}
+	if attempts.Load() != 2 || len(gecs) != 2 || gecs[0] == gecs[1] {
+		t.Fatalf("expected 1 retry with updated token, attempts=%d gecs=%q", attempts.Load(), gecs)
 	}
 }
