@@ -390,21 +390,35 @@ func parseAudiobookResult(result string, chapterIndex int, chapterTitle string) 
 	return result2, nil
 }
 
-// extractJSON 从文本中提取 JSON
+// extractJSON 从文本中提取 JSON（先剥离推理模型的 <think> 块，优先匹配 fenced json 代码块）
 func extractJSON(text string) string {
+	cleaned := stripThinkTags(text)
+	if startFence := strings.Index(cleaned, "```"); startFence != -1 {
+		rest := cleaned[startFence+3:]
+		if nl := strings.IndexByte(rest, '\n'); nl != -1 {
+			rest = rest[nl+1:]
+		}
+		if endFence := strings.Index(rest, "```"); endFence != -1 {
+			fenced := strings.TrimSpace(rest[:endFence])
+			if s, e := strings.Index(fenced, "{"), strings.LastIndex(fenced, "}"); s != -1 && e > s {
+				return fenced[s : e+1]
+			}
+		}
+	}
+
 	// 查找第一个 { 的位置
-	start := strings.Index(text, "{")
+	start := strings.Index(cleaned, "{")
 	if start == -1 {
 		return ""
 	}
 
 	// 从后往前查找最后一个 }
-	end := strings.LastIndex(text, "}")
+	end := strings.LastIndex(cleaned, "}")
 	if end == -1 || end <= start {
 		return ""
 	}
 
-	return text[start : end+1]
+	return cleaned[start : end+1]
 }
 
 // ClearAudiobookCache 清除听书内存缓存（磁盘剧本见 ClearAudiobookScriptStore）

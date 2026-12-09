@@ -95,8 +95,20 @@ func assignAudiobookCast(comicID string, segments []AudiobookManifestSegment) {
 	changed := false
 	for i := range segments {
 		seg := &segments[i]
-		role := AudiobookVoiceRole(seg.Type, seg.Gender)
 		key := audiobookCastKey(seg.Speaker)
+		role := AudiobookVoiceRole(seg.Type, seg.Gender)
+		// 同一角色在后续分段或章节里若 AI 标成 unknown，沿用角色表中已确认的性别，避免突然退回旁白。
+		if seg.Type == "dialogue" && role == VoiceRoleNarrator && key != "" {
+			_, isMale := index[VoiceRoleMale][key]
+			_, isFemale := index[VoiceRoleFemale][key]
+			if isMale && !isFemale {
+				seg.Gender = "male"
+				role = VoiceRoleMale
+			} else if isFemale && !isMale {
+				seg.Gender = "female"
+				role = VoiceRoleFemale
+			}
+		}
 		if (role != VoiceRoleMale && role != VoiceRoleFemale) || key == "" {
 			continue
 		}

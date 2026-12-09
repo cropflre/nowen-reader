@@ -9,7 +9,7 @@ import { useAuth } from "@/lib/auth-context";
 import { apiPath } from "@/lib/base-path";
 import { idbSave, idbLoad } from "@/lib/idb-backup";
 import { useNeuralTtsPlayer } from "@/hooks/useNeuralTtsPlayer";
-import { fetchTtsStatus, loadWebTtsPreferences, TTS_PREFERENCES_EVENT, type TtsStatus, type WebTtsPreferences } from "@/lib/tts-api";
+import { fetchTtsStatus, loadWebTtsPreferences, saveWebTtsPreferences, TTS_PREFERENCES_EVENT, type TtsStatus, type WebTtsPreferences } from "@/lib/tts-api";
 import {
   listBookmarks,
   upsertBookmark,
@@ -529,14 +529,8 @@ export default function TextReaderView({
   // 章节加载完成标志
   const chapterLoadedRef = useRef(false);
 
-  // AI 优化朗读状态
-  const [aiTtsEnabled, setAiTtsEnabled] = useState(() => {
-    if (typeof window !== "undefined") {
-      return localStorage.getItem("textReaderAiTts") === "true";
-    }
-    return false;
-  });
-  const [aiTtsRecap, setAiTtsRecap] = useState(true);
+  // AI 优化朗读状态（aiScript 与设置页 WebTtsPreferences 共用，实时同步）
+  const aiTtsRecap = true;
   const [aiTtsSegments, setAiTtsSegments] = useState<Array<{
     type: string;
     speaker: string;
@@ -551,6 +545,14 @@ export default function TextReaderView({
   // 服务器神经语音（章节清单 + <audio>），不可用时回退浏览器 speechSynthesis
   const [ttsServerStatus, setTtsServerStatus] = useState<TtsStatus | null>(null);
   const [ttsPrefs, setTtsPrefs] = useState<WebTtsPreferences>(() => loadWebTtsPreferences());
+  const aiTtsEnabled = ttsPrefs.aiScript;
+  const updateWebTtsPrefs = useCallback((patch: Partial<WebTtsPreferences>) => {
+    setTtsPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveWebTtsPreferences(next);
+      return next;
+    });
+  }, []);
   const neuralUsable = !!comicId && ttsPrefs.engine !== "browser" && !!ttsServerStatus?.canUse;
   const neuralChapterEndRef = useRef<() => void>(() => {});
   const stopTTSRef = useRef<() => void>(() => {});
@@ -1340,11 +1342,6 @@ export default function TextReaderView({
     return content;
   }, [content, isHTML]);
 
-  // 保存 AI 朗读设置
-  useEffect(() => {
-    localStorage.setItem("textReaderAiTts", String(aiTtsEnabled));
-  }, [aiTtsEnabled]);
-
   // 准备 AI 朗读文本
   const prepareAiTts = useCallback(async (forceRefresh = false) => {
     if (!comicId || !chapters[currentPage]) return null;
@@ -1467,7 +1464,12 @@ export default function TextReaderView({
   }, [aiTtsSegments, finishChapterAndAdvance, speakSegment]);
 
   // 开始 TTS 朗读：优先服务器神经语音，不可用时回退浏览器朗读（AI 优化 / 原始）
-  const startTTS = useCallback(async (resume?: { segmentIndex: number; contentHash?: string }) => {
+  const startTTS = useCallback(async (
+    resume?: { segmentIndex: number; contentHash?: string },
+    overrides?: { aiScript?: boolean; multiVoice?: boolean },
+  ) => {
+    const effectiveAiScript = overrides?.aiScript ?? ttsPrefs.aiScript;
+    const effectiveMultiVoice = overrides?.multiVoice ?? ttsPrefs.multiVoice;
     const wantNeural = !!comicId && ttsPrefs.engine !== "browser";
     if (!ttsSupported && !wantNeural) return;
 
@@ -1494,7 +1496,7 @@ export default function TextReaderView({
       if (session !== ttsSessionRef.current) return;
       setTtsServerStatus(status);
       if (status?.canUse && comicId) {
-        const useAi = aiTtsEnabled && aiConfigured;
+        const useAi = effectiveAiScript && aiConfigured;
         ttsModeRef.current = "neural";
         const result = await neuralStart({
           comicId,
@@ -1502,7 +1504,7 @@ export default function TextReaderView({
           startIndex: resume?.segmentIndex,
           expectedContentHash: resume?.contentHash,
           source: useAi ? "ai" : "auto",
-          multiVoice: ttsPrefs.multiVoice,
+          multiVoice: effectiveMultiVoice,
           voice: ttsPrefs.voice || undefined,
           includeRecap: useAi && aiTtsRecap,
           title: chapterTitle || chapters[currentPage]?.title,
@@ -1518,7 +1520,7 @@ export default function TextReaderView({
     }
 
     // AI 优化朗读模式
-    if (aiTtsEnabled && aiConfigured) {
+    if (effectiveAiScript && aiConfigured) {
       ttsModeRef.current = "ai";
       setTtsPlaying(true);
       setTtsPaused(false);
@@ -1563,7 +1565,7 @@ export default function TextReaderView({
     speakSegment(text, session, () => finishChapterAndAdvance(session));
     setTtsPlaying(true);
     setTtsPaused(false);
-  }, [comicId, ttsPrefs, ttsServerStatus?.canUse, ttsSupported, neuralActive, neuralStop, neuralPrime, neuralStart, aiTtsEnabled, aiConfigured, aiTtsRecap, chapterTitle, chapters, currentPage, getChapterText, speakSegment, prepareAiTts, playSegmentsQueue, finishChapterAndAdvance]);
+  }, [comicId, ttsPrefs, ttsServerStatus?.canUse, ttsSupported, neuralActive, neuralStop, neuralPrime, neuralStart, aiConfigured, aiTtsRecap, chapterTitle, chapters, currentPage, getChapterText, speakSegment, prepareAiTts, playSegmentsQueue, finishChapterAndAdvance]);
 
   // 暂停/继续 TTS
   const toggleTTSPause = useCallback(() => {
@@ -1710,7 +1712,7 @@ export default function TextReaderView({
 
     // 设置 AI 模式
     if (mode === 'ai') {
-      setAiTtsEnabled(true);
+      updateWebTtsPrefs({ aiScript: true });
     }
     // 在点击中解锁 <audio>：章节加载完成后才真正开播
     if (comicId && ttsPrefs.engine !== "browser") neuralPrime();
@@ -1727,7 +1729,7 @@ export default function TextReaderView({
     } else {
       setAutoStartTick((tick) => tick + 1);
     }
-  }, [resumePrompt, currentPage, onPageChange, comicId, ttsPrefs.engine, neuralPrime]);
+  }, [resumePrompt, currentPage, onPageChange, comicId, ttsPrefs.engine, neuralPrime, updateWebTtsPrefs]);
 
   // 自动下一章 / 断点续听：目标章节加载完成后开始播放
   const startTTSRef = useRef(startTTS);
@@ -3115,45 +3117,6 @@ export default function TextReaderView({
         </>
       )}
 
-      {/* AI 优化朗读开关（TTS 面板旁边） */}
-      {showTtsPanel && !ttsPlaying && aiConfigured && (
-        <div
-          className={`fixed bottom-16 left-1/2 z-[55] -translate-x-1/2 flex items-center gap-3 rounded-2xl px-4 py-2.5 shadow-2xl backdrop-blur-xl ${
-            isDark ? "bg-zinc-800/95 border border-zinc-700" : "bg-white/95 border border-zinc-200"
-          }`}
-        >
-          <Brain className={`h-4 w-4 ${aiTtsEnabled ? "text-accent" : isDark ? "text-zinc-500" : "text-zinc-400"}`} />
-          <span className={`text-xs ${isDark ? "text-zinc-300" : "text-zinc-700"}`}>
-            AI 优化朗读
-          </span>
-          <button
-            onClick={() => setAiTtsEnabled(!aiTtsEnabled)}
-            className={`relative h-5 w-9 rounded-full transition-colors ${
-              aiTtsEnabled ? "bg-accent" : isDark ? "bg-zinc-600" : "bg-zinc-300"
-            }`}
-          >
-            <div
-              className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                aiTtsEnabled ? "translate-x-4" : "translate-x-0.5"
-              }`}
-            />
-          </button>
-          {aiTtsEnabled && (
-            <label className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={aiTtsRecap}
-                onChange={(e) => setAiTtsRecap(e.target.checked)}
-                className="h-3 w-3 rounded accent-accent"
-              />
-              <span className={`text-[10px] ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
-                前情提要
-              </span>
-            </label>
-          )}
-        </div>
-      )}
-
       {/* TTS 听书控制面板 - 播放器风格 */}
       {showTtsPanel && ttsPlaying && (
         <div
@@ -3163,12 +3126,12 @@ export default function TextReaderView({
         >
           {/* 顶部信息区 */}
           <div className={`px-4 pt-3 pb-2 border-b ${isDark ? "border-zinc-700" : "border-zinc-200"}`}>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex-1 min-w-0">
                 <div className={`text-xs font-medium truncate ${isDark ? "text-zinc-200" : "text-zinc-800"}`}>
                   {chapterTitle || `第 ${currentPage + 1} 章`}
                 </div>
-                <div className="flex items-center gap-2 mt-0.5">
+                <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                   {/* 模式标签 */}
                   <span className={`text-[10px] px-1.5 py-0.5 rounded ${
                     neuralActive || (aiTtsEnabled && aiTtsSegments.length > 0)
@@ -3176,11 +3139,15 @@ export default function TextReaderView({
                       : isDark ? "bg-zinc-700 text-zinc-400" : "bg-zinc-200 text-zinc-500"
                   }`}>
                     {neuralActive
-                      ? neural.degraded
-                        ? "神经语音·部分回退"
-                        : neuralManifest?.source === "ai"
-                          ? "神经语音·AI"
-                          : "神经语音"
+                      ? neural.loading && !neuralManifest && aiTtsEnabled && aiConfigured
+                        ? "AI 分析角色中…"
+                        : neural.degraded
+                          ? "神经语音·部分回退"
+                          : neuralManifest?.source === "ai"
+                            ? ttsPrefs.multiVoice
+                              ? "神经语音·AI多角色"
+                              : "神经语音·AI"
+                            : "神经语音·单音色"
                       : aiTtsEnabled && aiTtsSegments.length > 0 ? "AI" : "原始"}
                   </span>
                   {/* 进度 */}
@@ -3202,18 +3169,42 @@ export default function TextReaderView({
                   )}
                 </div>
               </div>
-              {/* 状态指示 */}
-              {(aiTtsPreparing || neural.loading) && (
-                <Loader2 className="h-4 w-4 animate-spin text-accent shrink-0" />
-              )}
-              {aiTtsError && !aiTtsPreparing && (
-                <span className="text-[10px] text-amber-400 shrink-0">已回退</span>
-              )}
-              {aiTtsCached && !aiTtsPreparing && (
-                <span className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
-                  isDark ? "bg-green-500/20 text-green-400" : "bg-green-50 text-green-600"
-                }`}>缓存</span>
-              )}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {/* 播放中可直接切换 AI 多角色剧本（无需先停止） */}
+                {aiConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextAi = !aiTtsEnabled;
+                      updateWebTtsPrefs({ aiScript: nextAi });
+                      void startTTS(undefined, { aiScript: nextAi });
+                    }}
+                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] transition-colors ${
+                      aiTtsEnabled
+                        ? "border-accent/40 bg-accent/15 text-accent"
+                        : isDark
+                          ? "border-zinc-600 text-zinc-400 hover:text-zinc-200"
+                          : "border-zinc-300 text-zinc-500 hover:text-zinc-700"
+                    }`}
+                    title={aiTtsEnabled ? "已开启 AI 多角色剧本，点击切回规则单音色" : "开启 AI 多角色剧本，识别角色并切换不同音色"}
+                  >
+                    <Brain className="h-3 w-3" />
+                    AI多角色
+                  </button>
+                )}
+                {/* 状态指示 */}
+                {(aiTtsPreparing || neural.loading) && (
+                  <Loader2 className="h-4 w-4 animate-spin text-accent shrink-0" />
+                )}
+                {aiTtsError && !aiTtsPreparing && (
+                  <span className="text-[10px] text-amber-400 shrink-0">已回退</span>
+                )}
+                {aiTtsCached && !aiTtsPreparing && (
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
+                    isDark ? "bg-green-500/20 text-green-400" : "bg-green-50 text-green-600"
+                  }`}>缓存</span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -3372,13 +3363,40 @@ export default function TextReaderView({
               </div>
             </div>
 
-            {/* 神经语音：当前句（含角色名） */}
+            {/* 神经语音：当前句（含角色名/类型） */}
             {neuralSegment && (
               <div className={`mt-2 line-clamp-2 text-[11px] leading-relaxed ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
-                {neuralSegment.speaker && neuralSegment.type === "dialogue" && (
+                {neuralSegment.type === "dialogue" && neuralSegment.speaker ? (
                   <span className="text-accent">{neuralSegment.speaker}：</span>
-                )}
+                ) : neuralSegment.type === "thought" ? (
+                  <span className="text-accent/80">心理：</span>
+                ) : neuralSegment.type === "system" ? (
+                  <span className="text-accent/80">系统：</span>
+                ) : null}
                 {neuralSegment.text}
+              </div>
+            )}
+            {neuralActive && neuralManifest?.warning === "ai_unavailable" && (
+              <div className={`mt-2 px-2 py-1.5 rounded-lg text-[10px] ${
+                isDark ? "bg-amber-500/10 text-amber-400" : "bg-amber-50 text-amber-600"
+              }`}>
+                AI 剧本生成失败，已回退规则分段（仅旁白音色）
+              </div>
+            )}
+            {neuralActive && neuralManifest?.warning === "ai_not_permitted" && (
+              <div className={`mt-2 px-2 py-1.5 rounded-lg text-[10px] ${
+                isDark ? "bg-amber-500/10 text-amber-400" : "bg-amber-50 text-amber-600"
+              }`}>
+                当前账号未开通 AI 权限，已回退规则分段（仅旁白音色）
+              </div>
+            )}
+            {neuralActive && neuralManifest?.source === "plain" && !neuralManifest.warning && ttsPrefs.multiVoice && (
+              <div className={`mt-2 px-2 py-1.5 rounded-lg text-[10px] ${
+                isDark ? "bg-zinc-700/60 text-zinc-400" : "bg-zinc-100 text-zinc-500"
+              }`}>
+                {aiConfigured
+                  ? "当前为规则分段（仅旁白），点击右上角「AI多角色」可按角色切换音色"
+                  : "多角色配音需先在「设置 → AI 服务」配置 AI 识别角色，当前仅使用旁白音色"}
               </div>
             )}
             {neuralActive && neural.degraded && (

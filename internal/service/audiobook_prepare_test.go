@@ -128,6 +128,14 @@ func TestParseAudiobookResultNormalizes(t *testing.T) {
 	if _, err := parseAudiobookResult(`{"recap":"","segments":[]}`, 0, ""); err == nil {
 		t.Fatal("empty segments must be an error")
 	}
+	// 推理模型在 <think> 中提及 JSON 示例时，不能破坏后续真实 JSON 的提取。
+	thinking := `<think>先按 {"segments": []} 的结构组织一下</think>` + "\n```json\n" +
+		`{"recap":"","segments":[{"type":"dialogue","speaker":"林舟","gender":"male","text":"“我回来了。”","pauseAfterMs":600}]}` +
+		"\n```"
+	thinkRes, err := parseAudiobookResult(thinking, 1, "第二章")
+	if err != nil || len(thinkRes.Segments) != 1 || thinkRes.Segments[0].Speaker != "林舟" || thinkRes.Segments[0].Gender != "male" {
+		t.Fatalf("thinking response parse = %+v %v", thinkRes, err)
+	}
 }
 
 func TestPrepareAudiobookPersistsScriptAcrossRestart(t *testing.T) {

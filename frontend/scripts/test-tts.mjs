@@ -122,21 +122,24 @@ assert.equal(api.pickBrowserVoice([voices[0]], "narrator", ""), null, "no Chines
   assert.ok(borrowedFemale.pitch > 1.1, `borrowed female voice is pitched up, got ${borrowedFemale.pitch}`);
 }
 
-// 4. 本地偏好：缺省值、脏数据容错、保存后广播事件
-assert.deepEqual({ ...api.loadWebTtsPreferences() }, { engine: "auto", multiVoice: true, voice: "" });
+// 4. 本地偏好：缺省值、旧版 textReaderAiTts 迁移、脏数据容错、保存后广播事件
+assert.deepEqual({ ...api.loadWebTtsPreferences() }, { engine: "auto", aiScript: false, multiVoice: true, voice: "" });
 {
+  const { api: migrated } = loadModule({ storage: { textReaderAiTts: "true" } });
+  assert.deepEqual({ ...migrated.loadWebTtsPreferences() }, { engine: "auto", aiScript: true, multiVoice: true, voice: "" });
   const { api: broken } = loadModule({ storage: { "nowen-tts-web-preferences-v1": "{not json" } });
-  assert.deepEqual({ ...broken.loadWebTtsPreferences() }, { engine: "auto", multiVoice: true, voice: "" });
+  assert.deepEqual({ ...broken.loadWebTtsPreferences() }, { engine: "auto", aiScript: false, multiVoice: true, voice: "" });
   const { api: odd } = loadModule({
-    storage: { "nowen-tts-web-preferences-v1": JSON.stringify({ engine: "bogus", multiVoice: false, voice: 42 }) },
+    storage: { "nowen-tts-web-preferences-v1": JSON.stringify({ engine: "bogus", aiScript: "yes", multiVoice: false, voice: 42 }) },
   });
-  assert.deepEqual({ ...odd.loadWebTtsPreferences() }, { engine: "auto", multiVoice: false, voice: "" });
+  assert.deepEqual({ ...odd.loadWebTtsPreferences() }, { engine: "auto", aiScript: false, multiVoice: false, voice: "" });
 }
 {
   const { api: saver, storage, events } = loadModule();
-  saver.saveWebTtsPreferences({ engine: "browser", multiVoice: false, voice: "zh-CN-YunxiNeural" });
-  assert.deepEqual({ ...saver.loadWebTtsPreferences() }, { engine: "browser", multiVoice: false, voice: "zh-CN-YunxiNeural" });
+  saver.saveWebTtsPreferences({ engine: "browser", aiScript: true, multiVoice: false, voice: "zh-CN-YunxiNeural" });
+  assert.deepEqual({ ...saver.loadWebTtsPreferences() }, { engine: "browser", aiScript: true, multiVoice: false, voice: "zh-CN-YunxiNeural" });
   assert.ok(storage["nowen-tts-web-preferences-v1"]);
+  assert.equal(storage.textReaderAiTts, "true");
   assert.equal(events[0]?.type, saver.TTS_PREFERENCES_EVENT);
 }
 

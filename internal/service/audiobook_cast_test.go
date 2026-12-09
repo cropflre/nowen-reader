@@ -120,10 +120,11 @@ func TestBuildAudiobookManifestCastsCharactersByFirstAppearance(t *testing.T) {
 		}
 	}
 
-	// 第二章：老角色保持原音色，新角色接着编号；名字不区分大小写。
+	// 第二章：老角色保持原音色，新角色接着编号；名字不区分大小写；老角色性别留空时沿用角色表。
 	ch2 := saveCastTestScript(t, "cast-book", 1, "第二章正文", []AudiobookSegment{
 		{Type: "dialogue", Speaker: "钱七", Gender: "male", Text: "“我是新来的。”"},
 		{Type: "dialogue", Speaker: "李四", Gender: "male", Text: "“我还是老样子。”"},
+		{Type: "dialogue", Speaker: "张三", Gender: "", Text: "“性别省略也应沿用旧音色。”"},
 		{Type: "dialogue", Speaker: "Tom", Gender: "male", Text: "“Hello.”"},
 		{Type: "dialogue", Speaker: "TOM", Gender: "male", Text: "“Hello again.”"},
 	})
@@ -131,7 +132,7 @@ func TestBuildAudiobookManifestCastsCharactersByFirstAppearance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for text, wantCast := range map[string]int{"“我是新来的。”": 4, "“我还是老样子。”": 1, "“Hello.”": 5, "“Hello again.”": 5} {
+	for text, wantCast := range map[string]int{"“我是新来的。”": 4, "“我还是老样子。”": 1, "“性别省略也应沿用旧音色。”": 0, "“Hello.”": 5, "“Hello again.”": 5} {
 		seg := manifestSegmentByText(t, m2, text)
 		if castIndexOf(seg) != wantCast || seg.Voice != casting.Male[wantCast] {
 			t.Fatalf("%s: castIndex %d voice %q, want %d %q", text, castIndexOf(seg), seg.Voice, wantCast, casting.Male[wantCast])

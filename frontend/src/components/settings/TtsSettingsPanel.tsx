@@ -15,6 +15,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { useAIStatus } from "@/hooks/useAIStatus";
 import { useToast } from "@/components/Toast";
 import {
   clearTtsCache,
@@ -211,6 +212,7 @@ function usePreviewPlayer() {
 
 export function TtsSettingsPanel() {
   const { user } = useAuth();
+  const { aiConfigured, aiSystemConfigured } = useAIStatus();
   const isAdmin = user?.role === "admin";
   const toast = useToast();
   const preview = usePreviewPlayer();
@@ -321,12 +323,36 @@ export function TtsSettingsPanel() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <span className="block text-xs text-foreground">多角色配音</span>
-            <span className="block text-[10px] text-muted">男女角色、心理活动使用不同音色，同一角色跨章节保持一致</span>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <span className="block text-xs text-foreground">AI 多角色剧本</span>
+              <span className="block text-[10px] text-muted">
+                {aiConfigured
+                  ? "由 AI 识别章节中的旁白、角色姓名、性别与情绪（每章首次生成后缓存复用，可能消耗服务端 AI 额度）"
+                  : aiSystemConfigured
+                    ? "服务端已配置 AI，但当前账号尚未开通 AI 权限；仅能复用已有缓存剧本，否则按单音色规则朗读"
+                    : "尚未配置 AI 服务（可在「设置 → AI 服务」配置）；未开启 AI 剧本时仅使用旁白单音色"}
+              </span>
+            </div>
+            <ToggleSwitch checked={prefs.aiScript} onChange={(value) => updatePrefs({ aiScript: value })} label="AI 多角色剧本" />
           </div>
-          <ToggleSwitch checked={prefs.multiVoice} onChange={(value) => updatePrefs({ multiVoice: value })} label="多角色配音" />
+
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <span className="block text-xs text-foreground">多角色配音</span>
+              <span className="block text-[10px] text-muted">男女角色、心理活动使用不同音色，同一角色跨章节保持一致（依赖「AI 多角色剧本」识别角色）</span>
+            </div>
+            <ToggleSwitch checked={prefs.multiVoice} onChange={(value) => updatePrefs({ multiVoice: value })} label="多角色配音" />
+          </div>
+
+          {prefs.multiVoice && !prefs.aiScript && (
+            <p className="rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-400">
+              {aiConfigured
+                ? "当前未开启「AI 多角色剧本」，听书会走规则分段并只使用旁白音色；开启上方「AI 多角色剧本」即可按角色切换不同音色。"
+                : "多角色配音需要 AI 识别说话人与性别；未配置或未开启 AI 剧本时，听书将使用单一旁白音色。"}
+            </p>
+          )}
         </div>
 
         {status?.enabled && (

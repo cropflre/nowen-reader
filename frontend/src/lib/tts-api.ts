@@ -315,23 +315,28 @@ export type WebTtsEngine = "auto" | "browser";
 export interface WebTtsPreferences {
   /** auto：优先服务器神经语音，失败回退浏览器朗读；browser：只用浏览器朗读。 */
   engine: WebTtsEngine;
+  /** 开启后调用 AI 识别章节角色/性别/情绪（每章首次生成后缓存复用），多角色配音依赖此剧本。 */
+  aiScript: boolean;
   multiVoice: boolean;
   /** 覆盖旁白音色，空为服务器设置。 */
   voice: string;
 }
 
 const PREFS_KEY = "nowen-tts-web-preferences-v1";
+const LEGACY_AI_TTS_KEY = "textReaderAiTts";
 export const TTS_PREFERENCES_EVENT = "nowen-tts-preferences-change";
 
 export function loadWebTtsPreferences(): WebTtsPreferences {
-  const fallback: WebTtsPreferences = { engine: "auto", multiVoice: true, voice: "" };
+  const fallback: WebTtsPreferences = { engine: "auto", aiScript: false, multiVoice: true, voice: "" };
   if (typeof window === "undefined") return fallback;
   try {
+    const legacyAi = localStorage.getItem(LEGACY_AI_TTS_KEY) === "true";
     const raw = localStorage.getItem(PREFS_KEY);
-    if (!raw) return fallback;
+    if (!raw) return { ...fallback, aiScript: legacyAi };
     const data = JSON.parse(raw) as Partial<WebTtsPreferences>;
     return {
       engine: data.engine === "browser" ? "browser" : "auto",
+      aiScript: typeof data.aiScript === "boolean" ? data.aiScript : legacyAi,
       multiVoice: data.multiVoice !== false,
       voice: typeof data.voice === "string" ? data.voice : "",
     };
@@ -343,6 +348,7 @@ export function loadWebTtsPreferences(): WebTtsPreferences {
 export function saveWebTtsPreferences(preferences: WebTtsPreferences): void {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(preferences));
+    localStorage.setItem(LEGACY_AI_TTS_KEY, String(preferences.aiScript));
     window.dispatchEvent(new CustomEvent(TTS_PREFERENCES_EVENT, { detail: preferences }));
   } catch {
     // 隐私模式下 localStorage 可能不可用
