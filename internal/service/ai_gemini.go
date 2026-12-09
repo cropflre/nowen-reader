@@ -13,8 +13,16 @@ import (
 
 const (
 	defaultGeminiModel            = "gemini-4-hydrogen"
-	geminiThinkingMinOutputTokens = 4096
+	geminiThinkingHeadroom        = 8192
+	geminiThinkingMinOutputTokens = 8192
+	geminiMaxOutputTokensCap      = 65536
 )
+
+type geminiPayloadOptions struct {
+	JSONMode              bool
+	DisableThinkingConfig bool
+	DisableJSONMode       bool
+}
 
 // normalizeGeminiModel cleans user-entered or API-returned Gemini model names
 // (e.g. "models/gemini-2.5-flash" -> "gemini-2.5-flash").
@@ -42,6 +50,13 @@ func isGemini4Model(model string) bool {
 	return strings.HasPrefix(strings.ToLower(normalizeGeminiModel(model)), "gemini-4")
 }
 
+// isGeminiThinkingLevelModel reports whether the model belongs to Gemini 3/4
+// families that support generationConfig.thinkingConfig.thinkingLevel.
+func isGeminiThinkingLevelModel(model string) bool {
+	m := strings.ToLower(normalizeGeminiModel(model))
+	return strings.HasPrefix(m, "gemini-3") || strings.HasPrefix(m, "gemini-4")
+}
+
 // isGeminiThinkingModel reports whether a Gemini model uses internal thinking
 // tokens that share the generationConfig.maxOutputTokens ceiling.
 func isGeminiThinkingModel(model string) bool {
@@ -53,18 +68,28 @@ func isGeminiThinkingModel(model string) bool {
 		strings.HasPrefix(m, "gemini-exp")
 }
 
-// geminiEffectiveMaxOutputTokens ensures Gemini thinking models have enough
-// output token headroom so hidden thinking tokens do not starve the visible
-// response when a caller passes a small maxTokens budget (e.g. connection test
-// or short JSON classification).
+// geminiEffectiveMaxOutputTokens reserves dedicated thinking headroom on top of
+// the caller's requested visible output budget so Gemini thinking models do not
+// exhaust maxOutputTokens on hidden thoughts (which share the same ceiling).
 func geminiEffectiveMaxOutputTokens(model string, requestedMaxTokens int) int {
-	if requestedMaxTokens <= 0 {
-		return geminiThinkingMinOutputTokens
+	if !isGeminiThinkingModel(model) {
+		if requestedMaxTokens <= 0 {
+			return 2048
+		}
+		return requestedMaxTokens
 	}
-	if isGeminiThinkingModel(model) && requestedMaxTokens < geminiThinkingMinOutputTokens {
-		return geminiThinkingMinOutputTokens
+	base := requestedMaxTokens
+	if base <= 0 {
+		base = 2000
 	}
-	return requestedMaxTokens
+	effective := base + geminiThinkingHeadroom
+	if effective < geminiThinkingMinOutputTokens {
+		effective = geminiThinkingMinOutputTokens
+	}
+	if effective > geminiMaxOutputTokensCap {
+		effective = geminiMaxOutputTokensCap
+	}
+	return effective
 }
 
 // resolveGeminiBaseURL normalizes user-provided Gemini API URLs, supporting:
@@ -154,7 +179,7 @@ func resolveGeminiModelsURL(rawURL, pageToken string) (string, error) {
 	return u.String(), nil
 }
 
-func buildGeminiGeneratePayload(model, systemPrompt, userPrompt string, maxTokens int, temperature float64, images []ImageContent) ([]byte, int, error) {
+func buildGeminiGeneratePayload(model, systemPrompt, userPrompt string, maxTokens int, temperature float64, images []ImageContent, opts geminiPayloadOptions) ([]byte, int, error) {
 	effectiveMaxTokens := geminiEffectiveMaxOutputTokens(model, maxTokens)
 
 	parts := make([]interface{}, 0, 1+len(images))
@@ -182,6 +207,17 @@ func buildGeminiGeneratePayload(model, systemPrompt, userPrompt string, maxToken
 	if !isGemini4Model(model) {
 		genConfig["temperature"] = temperature
 	}
+	if isGeminiThinkingLevelModel(model) && !opts.DisableThinkingConfig {
+		// Default thinkingLevel on Gemini 3/4 (often "high") can burn 4000+ tokens
+		// on internal reasoning for routine reading/audiobook JSON tasks. "low"
+		// is supported across all Gemini 3/4 tiers and keeps latency & token use sane.
+		genConfig["thinkingConfig"] = map[string]interface{}{
+			"thinkingLevel": "low",
+		}
+	}
+	if opts.JSONMode && !opts.DisableJSONMode {
+		genConfig["responseMimeType"] = "application/json"
+	}
 
 	payload := map[string]interface{}{
 		"contents": []map[string]interface{}{
@@ -205,6 +241,29 @@ func buildGeminiGeneratePayload(model, systemPrompt, userPrompt string, maxToken
 		return nil, effectiveMaxTokens, fmt.Errorf("encode Gemini request: %w", err)
 	}
 	return body, effectiveMaxTokens, nil
+}
+
+// shouldRetryGeminiWithoutOptionalConfig detects HTTP 400 validation failures
+// from older or third-party Gemini relays that do not accept thinkingConfig or
+// responseMimeType, returning the adjusted payload options for a single retry.
+func shouldRetryGeminiWithoutOptionalConfig(statusCode int, respBody string, model string, opts geminiPayloadOptions) (geminiPayloadOptions, bool) {
+	if statusCode != http.StatusBadRequest {
+		return opts, false
+	}
+	lower := strings.ToLower(respBody)
+	next := opts
+	changed := false
+	if isGeminiThinkingLevelModel(model) && !opts.DisableThinkingConfig &&
+		(strings.Contains(lower, "thinkingconfig") || strings.Contains(lower, "thinkinglevel") || strings.Contains(lower, "thinking_config") || strings.Contains(lower, "thinking_level")) {
+		next.DisableThinkingConfig = true
+		changed = true
+	}
+	if opts.JSONMode && !opts.DisableJSONMode &&
+		(strings.Contains(lower, "responsemimetype") || strings.Contains(lower, "response_mime_type")) {
+		next.DisableJSONMode = true
+		changed = true
+	}
+	return next, changed
 }
 
 // FetchGeminiModels queries Gemini's native GET /models discovery endpoint and

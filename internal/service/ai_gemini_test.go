@@ -151,24 +151,78 @@ func TestCallGemini4OmitsDeprecatedTemperature(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&capturedBody)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"OK"}]},"finishReason":"STOP"}]}`))
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"{\"ok\":true}"}]},"finishReason":"STOP"}]}`))
 	}))
 	defer server.Close()
 
-	got, _, err := callGemini(AIConfig{CloudAPIKey: "k", CloudModel: "gemini-4-hydrogen"}, server.URL, "sys", "Reply OK", 10, 0.3, nil)
+	got, _, err := callGeminiWithOptions(AIConfig{CloudAPIKey: "k", CloudModel: "gemini-4-hydrogen"}, server.URL, "sys", "Reply JSON", 4000, 0.3, nil, geminiPayloadOptions{JSONMode: true})
 	if err != nil {
 		t.Fatalf("callGemini failed for gemini-4-hydrogen: %v", err)
 	}
-	if got != "OK" {
-		t.Fatalf("got %q, want OK", got)
+	if got != `{"ok":true}` {
+		t.Fatalf("got %q, want JSON", got)
 	}
 	genCfg := capturedBody["generationConfig"].(map[string]interface{})
 	if _, hasTemp := genCfg["temperature"]; hasTemp {
 		t.Fatalf("gemini-4 requests should omit deprecated temperature, got %#v", genCfg)
 	}
-	if gotMax := int(genCfg["maxOutputTokens"].(float64)); gotMax < geminiThinkingMinOutputTokens {
-		t.Fatalf("maxOutputTokens = %d, want >= %d", gotMax, geminiThinkingMinOutputTokens)
+	if gotMax := int(genCfg["maxOutputTokens"].(float64)); gotMax != 4000+geminiThinkingHeadroom {
+		t.Fatalf("maxOutputTokens = %d, want %d (requested + thinking headroom)", gotMax, 4000+geminiThinkingHeadroom)
 	}
+	thinkingCfg, ok := genCfg["thinkingConfig"].(map[string]interface{})
+	if !ok || thinkingCfg["thinkingLevel"] != "low" {
+		t.Fatalf("expected thinkingConfig.thinkingLevel=low for gemini-4, got %#v", genCfg["thinkingConfig"])
+	}
+	if genCfg["responseMimeType"] != "application/json" {
+		t.Fatalf("expected responseMimeType=application/json in JSONMode, got %#v", genCfg["responseMimeType"])
+	}
+}
+
+func TestCallGeminiFallsBackWhenProxyRejectsThinkingConfigAndDetectsTruncatedJSON(t *testing.T) {
+	t.Run("retries once without thinkingConfig on HTTP 400", func(t *testing.T) {
+		var calls int
+		var sawSecondWithoutThinking bool
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			var body map[string]interface{}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			genCfg := body["generationConfig"].(map[string]interface{})
+			if calls == 1 {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"Unknown name \"thinkingConfig\""}}`))
+				return
+			}
+			_, hasThinking := genCfg["thinkingConfig"]
+			sawSecondWithoutThinking = !hasThinking
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"OK"}]},"finishReason":"STOP"}]}`))
+		}))
+		defer server.Close()
+
+		got, _, err := callGemini(AIConfig{CloudAPIKey: "k", CloudModel: "gemini-4-hydrogen"}, server.URL, "sys", "hi", 100, 0.3, nil)
+		if err != nil {
+			t.Fatalf("expected fallback retry to succeed, got %v", err)
+		}
+		if got != "OK" || calls != 2 || !sawSecondWithoutThinking {
+			t.Fatalf("got=%q calls=%d sawSecondWithoutThinking=%v", got, calls, sawSecondWithoutThinking)
+		}
+	})
+
+	t.Run("truncated JSON at MAX_TOKENS returns clear error", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"candidates":[{"content":{"parts":[{"text":"{\"recap\":\"\",\"segments\":[{\"text\":\"半截"}]},"finishReason":"MAX_TOKENS"}],
+				"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":50,"thoughtsTokenCount":12000,"totalTokenCount":12150}
+			}`))
+		}))
+		defer server.Close()
+
+		_, _, err := callGeminiWithOptions(AIConfig{CloudAPIKey: "k", CloudModel: "gemini-4-hydrogen"}, server.URL, "sys", "chunk", 4000, 0.3, nil, geminiPayloadOptions{JSONMode: true})
+		if err == nil || !strings.Contains(err.Error(), "truncated JSON") {
+			t.Fatalf("expected truncated JSON error, got %v", err)
+		}
+	})
 }
 
 func TestCallGeminiDoesNotRetry4xxAndReportsBlockAndMaxTokens(t *testing.T) {

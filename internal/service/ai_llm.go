@@ -86,6 +86,8 @@ type LLMCallOptions struct {
 	Temperature *float64
 	// 图片列表（多模态）
 	Images []ImageContent
+	// 期望严格 JSON 输出（对支持原生 JSON 模式的供应商如 Gemini 启用 responseMimeType）
+	JSONMode bool
 }
 
 // CallCloudLLM 调用 LLM，支持重试和 token 统计。
@@ -232,7 +234,9 @@ func callCloudLLMOnce(cfg AIConfig, systemPrompt, userPrompt string, opts *LLMCa
 	case "anthropic":
 		return callAnthropic(cfg, apiURL, systemPrompt, userPrompt, maxTokens, temp, opts.Images)
 	case "google":
-		return callGemini(cfg, apiURL, systemPrompt, userPrompt, maxTokens, temp, opts.Images)
+		return callGeminiWithOptions(cfg, apiURL, systemPrompt, userPrompt, maxTokens, temp, opts.Images, geminiPayloadOptions{
+			JSONMode: opts.JSONMode,
+		})
 	default:
 		return callOpenAICompatible(cfg, apiURL, systemPrompt, userPrompt, maxTokens, temp, opts.Images)
 	}
@@ -456,12 +460,16 @@ func callAnthropic(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTok
 // ============================================================
 
 func callGemini(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTokens int, temperature float64, images []ImageContent) (string, tokenUsage, error) {
+	return callGeminiWithOptions(cfg, apiURL, systemPrompt, userPrompt, maxTokens, temperature, images, geminiPayloadOptions{})
+}
+
+func callGeminiWithOptions(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTokens int, temperature float64, images []ImageContent, payloadOpts geminiPayloadOptions) (string, tokenUsage, error) {
 	reqURL, err := resolveGeminiGenerateURL(apiURL, cfg.CloudModel, false)
 	if err != nil {
 		return "", tokenUsage{}, err
 	}
 
-	body, effectiveMaxTokens, err := buildGeminiGeneratePayload(cfg.CloudModel, systemPrompt, userPrompt, maxTokens, temperature, images)
+	body, effectiveMaxTokens, err := buildGeminiGeneratePayload(cfg.CloudModel, systemPrompt, userPrompt, maxTokens, temperature, images, payloadOpts)
 	if err != nil {
 		return "", tokenUsage{}, err
 	}
@@ -484,6 +492,9 @@ func callGemini(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTokens
 
 	respBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 {
+		if nextOpts, retry := shouldRetryGeminiWithoutOptionalConfig(resp.StatusCode, string(respBody), cfg.CloudModel, payloadOpts); retry {
+			return callGeminiWithOptions(cfg, apiURL, systemPrompt, userPrompt, maxTokens, temperature, images, nextOpts)
+		}
 		return "", tokenUsage{}, newLLMHTTPError("Gemini", resp.StatusCode, string(respBody))
 	}
 
@@ -535,6 +546,12 @@ func callGemini(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTokens
 		}
 		if len(answerParts) > 0 {
 			if out := stripThinkTags(strings.Join(answerParts, "\n")); out != "" {
+				if payloadOpts.JSONMode && finishReason == "MAX_TOKENS" {
+					extracted := extractJSON(out)
+					if extracted == "" || !json.Valid([]byte(extracted)) {
+						return "", usage, fmt.Errorf("Gemini truncated JSON output at maxOutputTokens (%d) (thoughtsTokenCount=%d, outputTokens=%d); try increasing Max Output Tokens", effectiveMaxTokens, data.UsageMetadata.ThoughtsTokenCount, data.UsageMetadata.CandidatesTokenCount)
+					}
+				}
 				return out, usage, nil
 			}
 		}

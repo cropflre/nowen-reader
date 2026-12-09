@@ -175,6 +175,7 @@ func PrepareAudiobook(comicID string, chapterIndex int, chapterTitle string, con
 			raw, err := audiobookLLMCall(cfg, prompt.System, prompt.User, &LLMCallOptions{
 				Scenario:  "audiobook",
 				MaxTokens: audiobookChunkTokens,
+				JSONMode:  true,
 			})
 			if err != nil {
 				errs[i] = err

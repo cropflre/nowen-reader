@@ -224,12 +224,16 @@ func streamAnthropic(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxT
 
 // streamGemini Google Gemini 的 SSE 流式调用
 func streamGemini(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTokens int, temperature float64, callback StreamCallback) error {
+	return streamGeminiWithOptions(cfg, apiURL, systemPrompt, userPrompt, maxTokens, temperature, callback, geminiPayloadOptions{})
+}
+
+func streamGeminiWithOptions(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTokens int, temperature float64, callback StreamCallback, payloadOpts geminiPayloadOptions) error {
 	reqURL, err := resolveGeminiGenerateURL(apiURL, cfg.CloudModel, true)
 	if err != nil {
 		return err
 	}
 
-	body, effectiveMaxTokens, err := buildGeminiGeneratePayload(cfg.CloudModel, systemPrompt, userPrompt, maxTokens, temperature, nil)
+	body, effectiveMaxTokens, err := buildGeminiGeneratePayload(cfg.CloudModel, systemPrompt, userPrompt, maxTokens, temperature, nil, payloadOpts)
 	if err != nil {
 		return err
 	}
@@ -253,6 +257,9 @@ func streamGemini(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxToke
 
 	if resp.StatusCode != 200 {
 		respBody, _ := io.ReadAll(resp.Body)
+		if nextOpts, retry := shouldRetryGeminiWithoutOptionalConfig(resp.StatusCode, string(respBody), cfg.CloudModel, payloadOpts); retry {
+			return streamGeminiWithOptions(cfg, apiURL, systemPrompt, userPrompt, maxTokens, temperature, callback, nextOpts)
+		}
 		return newLLMHTTPError("Gemini stream", resp.StatusCode, string(respBody))
 	}
 
