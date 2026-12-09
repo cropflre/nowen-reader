@@ -65,7 +65,9 @@ func isRetryableLLMError(err error) bool {
 	errStr := strings.ToLower(err.Error())
 	if strings.Contains(errStr, "invalid_api_key") ||
 		strings.Contains(errStr, "not configured") ||
-		strings.Contains(errStr, "does not support vision") {
+		strings.Contains(errStr, "does not support vision") ||
+		strings.Contains(errStr, "invalid gemini api url") ||
+		strings.Contains(errStr, "blocked the prompt") {
 		return false
 	}
 	return true

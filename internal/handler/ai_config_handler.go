@@ -55,6 +55,9 @@ func (h *AIHandler) UpdateSettings(c *gin.Context) {
 		existing := service.LoadAIConfig()
 		body.CloudAPIKey = existing.CloudAPIKey
 	}
+	body.CloudAPIKey = strings.TrimSpace(body.CloudAPIKey)
+	body.CloudAPIURL = strings.TrimSpace(body.CloudAPIURL)
+	body.CloudModel = strings.TrimSpace(body.CloudModel)
 
 	if err := service.SaveAIConfig(body); err != nil {
 		c.JSON(500, gin.H{"error": "Failed to save AI config"})
@@ -83,6 +86,23 @@ func (h *AIHandler) Models(c *gin.Context) {
 	preset, ok := service.ProviderPresets[provider]
 	if ok && apiURL == "" {
 		apiURL = preset.APIURL
+	}
+
+	// Google Gemini supports live model discovery via GET /v1beta/models.
+	// Query dynamically when an API key is available so users get active
+	// models supported by their key/proxy rather than only static presets.
+	if provider == "google" && strings.TrimSpace(apiKey) != "" {
+		models, err := service.FetchGeminiModels(apiURL, apiKey)
+		if err != nil {
+			c.JSON(502, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(200, gin.H{
+			"models":   models,
+			"provider": provider,
+			"source":   "remote",
+		})
+		return
 	}
 
 	// Known providers keep their curated list, but normalize it to the object
@@ -146,7 +166,7 @@ func (h *AIHandler) TestConnection(c *gin.Context) {
 
 	result, err := service.CallCloudLLM(cfg, "You are a helpful assistant.", "Reply with exactly: OK", &service.LLMCallOptions{
 		Scenario:  "test",
-		MaxTokens: 10,
+		MaxTokens: 512,
 	})
 	if err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})

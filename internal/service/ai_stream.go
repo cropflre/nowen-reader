@@ -224,25 +224,26 @@ func streamAnthropic(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxT
 
 // streamGemini Google Gemini 的 SSE 流式调用
 func streamGemini(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTokens int, temperature float64, callback StreamCallback) error {
-	model := cfg.CloudModel
-	if model == "" {
-		model = "gemini-2.0-flash"
+	reqURL, err := resolveGeminiGenerateURL(apiURL, cfg.CloudModel, true)
+	if err != nil {
+		return err
 	}
-	reqURL := fmt.Sprintf("%s/models/%s:streamGenerateContent?alt=sse&key=%s", apiURL, model, cfg.CloudAPIKey)
 
-	body, _ := json.Marshal(map[string]interface{}{
-		"contents": []map[string]interface{}{
-			{"parts": []map[string]string{{"text": systemPrompt + "\n\n" + userPrompt}}},
-		},
-		"generationConfig": map[string]interface{}{
-			"temperature":     temperature,
-			"maxOutputTokens": maxTokens,
-		},
-	})
+	body, effectiveMaxTokens, err := buildGeminiGeneratePayload(cfg.CloudModel, systemPrompt, userPrompt, maxTokens, temperature, nil)
+	if err != nil {
+		return err
+	}
 
 	client := &http.Client{Timeout: 300 * time.Second}
-	req, _ := http.NewRequest("POST", reqURL, strings.NewReader(string(body)))
+	req, err := http.NewRequest("POST", reqURL, strings.NewReader(string(body)))
+	if err != nil {
+		return fmt.Errorf("build Gemini stream request: %w", err)
+	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	if apiKey := strings.TrimSpace(cfg.CloudAPIKey); apiKey != "" {
+		req.Header.Set("x-goog-api-key", apiKey)
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -256,35 +257,91 @@ func streamGemini(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxToke
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+
+	emitted := false
+	var lastFinishReason string
+	var blockReason string
+	var thoughtsTokenCount int
+
 	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
-		data := strings.TrimPrefix(line, "data: ")
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "" || data == "[DONE]" {
+			continue
+		}
 
 		var chunk struct {
 			Candidates []struct {
 				Content struct {
 					Parts []struct {
-						Text string `json:"text"`
+						Text    string `json:"text"`
+						Thought bool   `json:"thought"`
 					} `json:"parts"`
 				} `json:"content"`
+				FinishReason string `json:"finishReason"`
 			} `json:"candidates"`
+			PromptFeedback struct {
+				BlockReason string `json:"blockReason"`
+			} `json:"promptFeedback"`
+			UsageMetadata struct {
+				ThoughtsTokenCount int `json:"thoughtsTokenCount"`
+			} `json:"usageMetadata"`
+			Error *struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+				Status  string `json:"status"`
+			} `json:"error"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
 		}
-		if len(chunk.Candidates) > 0 && len(chunk.Candidates[0].Content.Parts) > 0 {
-			text := chunk.Candidates[0].Content.Parts[0].Text
-			if text != "" {
-				if !callback(StreamChunk{Content: text}) {
+		if chunk.Error != nil && strings.TrimSpace(chunk.Error.Message) != "" {
+			if chunk.Error.Code > 0 {
+				return newLLMHTTPError("Gemini stream", chunk.Error.Code, chunk.Error.Message)
+			}
+			return fmt.Errorf("Gemini stream error: %s", strings.TrimSpace(chunk.Error.Message))
+		}
+		if r := strings.TrimSpace(chunk.PromptFeedback.BlockReason); r != "" {
+			blockReason = r
+		}
+		if chunk.UsageMetadata.ThoughtsTokenCount > 0 {
+			thoughtsTokenCount = chunk.UsageMetadata.ThoughtsTokenCount
+		}
+		if len(chunk.Candidates) > 0 {
+			if r := strings.TrimSpace(chunk.Candidates[0].FinishReason); r != "" {
+				lastFinishReason = r
+			}
+			for _, part := range chunk.Candidates[0].Content.Parts {
+				if part.Thought || part.Text == "" {
+					continue
+				}
+				emitted = true
+				if !callback(StreamChunk{Content: part.Text}) {
 					return nil
 				}
 			}
 		}
 	}
 
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if !emitted {
+		if blockReason != "" {
+			return fmt.Errorf("Gemini blocked the prompt (reason: %s)", blockReason)
+		}
+		if lastFinishReason == "MAX_TOKENS" {
+			return fmt.Errorf("Gemini stream reached maxOutputTokens (%d) before producing an answer (thoughtsTokenCount=%d); try increasing Max Output Tokens", effectiveMaxTokens, thoughtsTokenCount)
+		}
+		if lastFinishReason != "" && lastFinishReason != "STOP" {
+			return fmt.Errorf("Gemini stream returned no text (finishReason: %s)", lastFinishReason)
+		}
+	}
+
 	callback(StreamChunk{Done: true})
-	return scanner.Err()
+	return nil
 }

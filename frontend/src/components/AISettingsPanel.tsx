@@ -54,7 +54,7 @@ interface ProviderPreset {
 const PROVIDER_PRESETS: Record<CloudProvider, ProviderPreset> = {
   openai: { name: "OpenAI", apiUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o-mini", models: ["gpt-4o", "gpt-4o-mini", "gpt-4.5-preview", "o1", "o1-mini", "o3-mini"], supportsVision: true, region: "international" },
   anthropic: { name: "Anthropic (Claude)", apiUrl: "https://api.anthropic.com", defaultModel: "claude-sonnet-4-20250514", models: ["claude-sonnet-4-20250514", "claude-3-5-haiku-20241022", "claude-3-5-sonnet-20241022"], supportsVision: true, region: "international" },
-  google: { name: "Google Gemini", apiUrl: "https://generativelanguage.googleapis.com/v1beta", defaultModel: "gemini-2.0-flash", models: ["gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-pro", "gemini-1.5-flash"], supportsVision: true, region: "international" },
+  google: { name: "Google Gemini", apiUrl: "https://generativelanguage.googleapis.com/v1beta", defaultModel: "gemini-4-hydrogen", models: ["gemini-4-hydrogen", "gemini-4-argon", "gemini-4-neon", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-flash-lite"], supportsVision: true, region: "international" },
   groq: { name: "Groq", apiUrl: "https://api.groq.com/openai/v1", defaultModel: "llama-3.3-70b-versatile", models: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768", "gemma2-9b-it"], supportsVision: false, region: "international" },
   mistral: { name: "Mistral AI", apiUrl: "https://api.mistral.ai/v1", defaultModel: "mistral-small-latest", models: ["mistral-large-latest", "mistral-small-latest", "pixtral-large-latest", "codestral-latest"], supportsVision: true, region: "international" },
   cohere: { name: "Cohere", apiUrl: "https://api.cohere.com/v2", defaultModel: "command-r-plus", models: ["command-r-plus", "command-r", "command-light"], supportsVision: false, region: "international" },
@@ -183,6 +183,15 @@ export function AISettingsPanel() {
         threads: cfg.threads || 0,
         gpuLayers: cfg.gpuLayers || "auto",
       });
+      const loadedProvider = cfg.cloudProvider as CloudProvider;
+      const loadedPreset = PROVIDER_PRESETS[loadedProvider];
+      if (
+        cfg.cloudModel &&
+        loadedPreset?.models.length > 0 &&
+        !loadedPreset.models.includes(cfg.cloudModel)
+      ) {
+        setModelMode("manual");
+      }
       setStatus(st);
       setLocalStatus(localSt);
     });
@@ -220,11 +229,11 @@ export function AISettingsPanel() {
         });
       }
       const res = await fetch(apiPath("/api/ai/test"), { method: "POST" });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setTestResult({ success: true, message: aiT.connectionSuccess || "Connection OK" });
       } else {
-        setTestResult({ success: false, message: data.error || (aiT.connectionFailed || "Connection Failed") });
+        setTestResult({ success: false, message: data.error || `HTTP ${res.status}` });
       }
     } catch (err) {
       setTestResult({ success: false, message: err instanceof Error ? err.message : "Error" });
@@ -457,7 +466,7 @@ export function AISettingsPanel() {
                 type="text"
                 value={config.cloudApiUrl}
                 onChange={(e) => setConfig({ ...config, cloudApiUrl: e.target.value })}
-                placeholder="https://api.example.com/v1"
+                placeholder={PROVIDER_PRESETS[config.cloudProvider]?.apiUrl || "https://api.example.com/v1"}
                 className="w-full sm:flex-1 rounded-lg border border-border bg-card px-2 py-1.5 text-xs text-foreground outline-none placeholder:text-muted/50"
               />
             </div>
@@ -539,6 +548,10 @@ export function AISettingsPanel() {
                     onChange={(e) => setConfig({ ...config, cloudModel: e.target.value })}
                     className="w-full appearance-none rounded-lg border border-border bg-card px-2 py-1.5 pr-8 text-xs text-foreground outline-none"
                   >
+                    {config.cloudModel &&
+                      !PROVIDER_PRESETS[config.cloudProvider].models.includes(config.cloudModel) && (
+                        <option value={config.cloudModel}>{config.cloudModel}</option>
+                      )}
                     {PROVIDER_PRESETS[config.cloudProvider].models.map((m) => (
                       <option key={m} value={m}>{m}</option>
                     ))}

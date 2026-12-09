@@ -404,9 +404,12 @@ func callAnthropic(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTok
 	})
 
 	client := &http.Client{Timeout: 120 * time.Second}
-	req, _ := http.NewRequest("POST", reqURL, strings.NewReader(string(body)))
+	req, err := http.NewRequest("POST", reqURL, strings.NewReader(string(body)))
+	if err != nil {
+		return "", tokenUsage{}, fmt.Errorf("build Anthropic request: %w", err)
+	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", cfg.CloudAPIKey)
+	req.Header.Set("x-api-key", strings.TrimSpace(cfg.CloudAPIKey))
 	req.Header.Set("anthropic-version", "2023-06-01")
 
 	resp, err := client.Do(req)
@@ -417,11 +420,7 @@ func callAnthropic(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTok
 
 	respBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 {
-		errMsg := string(respBody)
-		if len(errMsg) > 500 {
-			errMsg = errMsg[:500]
-		}
-		return "", tokenUsage{}, fmt.Errorf("Anthropic API error %d: %s", resp.StatusCode, errMsg)
+		return "", tokenUsage{}, newLLMHTTPError("Anthropic", resp.StatusCode, string(respBody))
 	}
 
 	var data struct {
@@ -457,44 +456,25 @@ func callAnthropic(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTok
 // ============================================================
 
 func callGemini(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTokens int, temperature float64, images []ImageContent) (string, tokenUsage, error) {
-	model := cfg.CloudModel
-	if model == "" {
-		model = "gemini-2.0-flash"
-	}
-	reqURL := fmt.Sprintf("%s/models/%s:generateContent?key=%s", apiURL, model, cfg.CloudAPIKey)
-
-	// 构建 parts
-	parts := []interface{}{
-		map[string]string{"text": systemPrompt + "\n\n" + userPrompt},
-	}
-	for _, img := range images {
-		if img.Base64 != "" {
-			mimeType := img.MimeType
-			if mimeType == "" {
-				mimeType = "image/jpeg"
-			}
-			parts = append(parts, map[string]interface{}{
-				"inline_data": map[string]string{
-					"mime_type": mimeType,
-					"data":      img.Base64,
-				},
-			})
-		}
+	reqURL, err := resolveGeminiGenerateURL(apiURL, cfg.CloudModel, false)
+	if err != nil {
+		return "", tokenUsage{}, err
 	}
 
-	body, _ := json.Marshal(map[string]interface{}{
-		"contents": []map[string]interface{}{
-			{"parts": parts},
-		},
-		"generationConfig": map[string]interface{}{
-			"temperature":     temperature,
-			"maxOutputTokens": maxTokens,
-		},
-	})
+	body, effectiveMaxTokens, err := buildGeminiGeneratePayload(cfg.CloudModel, systemPrompt, userPrompt, maxTokens, temperature, images)
+	if err != nil {
+		return "", tokenUsage{}, err
+	}
 
 	client := &http.Client{Timeout: 120 * time.Second}
-	req, _ := http.NewRequest("POST", reqURL, strings.NewReader(string(body)))
+	req, err := http.NewRequest("POST", reqURL, strings.NewReader(string(body)))
+	if err != nil {
+		return "", tokenUsage{}, fmt.Errorf("build Gemini request: %w", err)
+	}
 	req.Header.Set("Content-Type", "application/json")
+	if apiKey := strings.TrimSpace(cfg.CloudAPIKey); apiKey != "" {
+		req.Header.Set("x-goog-api-key", apiKey)
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -504,11 +484,7 @@ func callGemini(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTokens
 
 	respBody, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 {
-		errMsg := string(respBody)
-		if len(errMsg) > 500 {
-			errMsg = errMsg[:500]
-		}
-		return "", tokenUsage{}, fmt.Errorf("Gemini API error %d: %s", resp.StatusCode, errMsg)
+		return "", tokenUsage{}, newLLMHTTPError("Gemini", resp.StatusCode, string(respBody))
 	}
 
 	var data struct {
@@ -519,10 +495,15 @@ func callGemini(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTokens
 					Thought bool   `json:"thought"`
 				} `json:"parts"`
 			} `json:"content"`
+			FinishReason string `json:"finishReason"`
 		} `json:"candidates"`
+		PromptFeedback struct {
+			BlockReason string `json:"blockReason"`
+		} `json:"promptFeedback"`
 		UsageMetadata struct {
 			PromptTokenCount     int `json:"promptTokenCount"`
 			CandidatesTokenCount int `json:"candidatesTokenCount"`
+			ThoughtsTokenCount   int `json:"thoughtsTokenCount"`
 			TotalTokenCount      int `json:"totalTokenCount"`
 		} `json:"usageMetadata"`
 	}
@@ -536,29 +517,40 @@ func callGemini(cfg AIConfig, apiURL, systemPrompt, userPrompt string, maxTokens
 		TotalTokens:  data.UsageMetadata.TotalTokenCount,
 	}
 
-	if len(data.Candidates) > 0 && len(data.Candidates[0].Content.Parts) > 0 {
-		var answerParts []string
-		var fallbackParts []string
+	var finishReason string
+	var answerParts []string
+	var thoughtParts []string
+	if len(data.Candidates) > 0 {
+		finishReason = strings.TrimSpace(data.Candidates[0].FinishReason)
 		for _, p := range data.Candidates[0].Content.Parts {
 			text := strings.TrimSpace(p.Text)
 			if text == "" {
 				continue
 			}
-			fallbackParts = append(fallbackParts, text)
-			if !p.Thought {
-				answerParts = append(answerParts, text)
+			if p.Thought {
+				thoughtParts = append(thoughtParts, text)
+				continue
 			}
+			answerParts = append(answerParts, text)
 		}
 		if len(answerParts) > 0 {
 			if out := stripThinkTags(strings.Join(answerParts, "\n")); out != "" {
 				return out, usage, nil
 			}
 		}
-		if len(fallbackParts) > 0 {
-			if out := stripThinkTags(strings.Join(fallbackParts, "\n")); out != "" {
-				return out, usage, nil
-			}
-		}
+	}
+
+	if reason := strings.TrimSpace(data.PromptFeedback.BlockReason); reason != "" {
+		return "", usage, fmt.Errorf("Gemini blocked the prompt (reason: %s)", reason)
+	}
+	if finishReason == "MAX_TOKENS" {
+		return "", usage, fmt.Errorf("Gemini reached maxOutputTokens (%d) before producing an answer (thoughtsTokenCount=%d); try increasing Max Output Tokens", effectiveMaxTokens, data.UsageMetadata.ThoughtsTokenCount)
+	}
+	if finishReason != "" && finishReason != "STOP" {
+		return "", usage, fmt.Errorf("Gemini returned no text (finishReason: %s)", finishReason)
+	}
+	if len(thoughtParts) > 0 {
+		return "", usage, fmt.Errorf("Gemini returned only thought parts without a final answer")
 	}
 	return "", usage, fmt.Errorf("no response from Gemini")
 }
