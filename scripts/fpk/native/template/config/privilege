@@ -1,0 +1,5 @@
+{
+  "defaults": { "run-as": "package" },
+  "username": "nowen-reader-native",
+  "groupname": "nowen-reader-native"
+}

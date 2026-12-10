@@ -1,0 +1,297 @@
+name: fnOS Native FPK
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/fnos-native-fpk.yml'
+      - '.github/workflows/build.yml'
+      - 'scripts/fpk/**'
+      - 'cmd/**'
+      - 'internal/**'
+      - 'frontend/**'
+      - 'web/**'
+      - 'go.*'
+      - 'docs/assets/nowen-reader-fnos-icon-*.png'
+  workflow_run:
+    workflows: ["Release Docker & Android"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '补发已发布的稳定版，例如 1.2.6。留空仅构建并验证测试包。'
+        required: false
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  metadata:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.repository == 'cropflre/nowen-reader' &&
+       github.ref == 'refs/heads/main' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - name: Resolve candidate or verify stable release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          SOURCE_TAG: ${{ github.event.workflow_run.head_branch }}
+          SOURCE_COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [[ -z "$SOURCE_RUN" && -z "$REQUESTED_VERSION" ]]; then
+            {
+              echo 'version=0.0.0'
+              echo "commit=$GITHUB_SHA"
+              echo 'publish=false'
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$GITHUB_REPOSITORY" == cropflre/nowen-reader && "$GITHUB_REF" == refs/heads/main ]]
+          stable_version='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ -n "$SOURCE_RUN" ]]; then
+            version="${SOURCE_TAG#v}"
+            [[ "$version" =~ $stable_version ]] || exit 0
+            gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" \
+              --name release-metadata --dir "$RUNNER_TEMP/fpk-source"
+            metadata="$RUNNER_TEMP/fpk-source/release-info.json"
+            jq -e --arg tag "$SOURCE_TAG" --arg commit "$SOURCE_COMMIT" \
+              '.tag == $tag and .commit == $commit and (.publish == "true" or .publish == "false")' "$metadata" >/dev/null
+            [[ "$(jq -r '.publish' "$metadata")" == true ]] || exit 0
+          else
+            version="${REQUESTED_VERSION#v}"
+            [[ "$version" =~ $stable_version ]] || {
+              echo '::error::请输入已发布的稳定版版本号 X.Y.Z'
+              exit 1
+            }
+          fi
+          tag="v$version"
+          [[ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
+            --jq '(.isDraft or .isPrerelease) | not')" == true ]]
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          [[ "$commit" =~ ^[a-f0-9]{40}$ && ( -z "$SOURCE_COMMIT" || "$commit" == "$SOURCE_COMMIT" ) ]]
+          {
+            echo "version=$version"
+            echo "commit=$commit"
+            echo 'publish=true'
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: metadata
+    if: needs.metadata.outputs.version != ''
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.metadata.outputs.version }}
+      SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.metadata.outputs.commit }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: source/go.mod
+          cache-dependency-path: source/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: source/frontend/package-lock.json
+      - name: Build Web UI
+        working-directory: source/frontend
+        run: |
+          npm ci
+          npm run build:all
+          test -s ../web/dist/index.html
+      - name: Build static Linux reader
+        working-directory: source
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_COMMIT" ]]
+          build_time=$(git show -s --format=%cI HEAD)
+          mkdir -p ../native-input
+          go build -trimpath -buildvcs=true -ldflags "-s -w -X main.Version=v$VERSION -X main.BuildTime=$build_time -X main.GitCommit=$SOURCE_COMMIT" \
+            -o ../native-input/nowen-reader ./cmd/server
+          go version -m ../native-input/nowen-reader | grep -F "vcs.revision=$SOURCE_COMMIT"
+      - name: Assemble relocatable media tools
+        run: scripts/fpk/native/build-runtime.sh "$ARCH" native-input/runtime.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-input-${{ matrix.arch }}
+          path: native-input/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  package:
+    needs: [metadata, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.metadata.outputs.version }}
+      SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-input-*
+          path: inputs
+      - name: Package both architectures with official fnpack
+        run: |
+          set -euo pipefail
+          scripts/fpk/native/install-fnpack.sh "$RUNNER_TEMP/fnpack"
+          for arch in amd64 arm64; do
+            python3 -B scripts/fpk/build-native-fpk.py --fnpack "$RUNNER_TEMP/fnpack" \
+              --arch "$arch" --version "$VERSION" --commit "$SOURCE_COMMIT" build \
+              --binary "inputs/native-input-$arch/nowen-reader" \
+              --runtime "inputs/native-input-$arch/runtime.tar.gz" --out candidate
+            python3 -B scripts/fpk/build-native-fpk.py --fnpack "$RUNNER_TEMP/fnpack" \
+              --arch "$arch" --version "$VERSION" --commit "$SOURCE_COMMIT" check-repack \
+              "candidate/nowen-reader-$VERSION-fnos-native-$arch-unsigned.fpk"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-fpk-candidates
+          path: candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  smoke:
+    needs: [metadata, package]
+    name: Linux smoke (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-fpk-candidates
+          path: candidate
+      - name: Verify checksum and run as unprivileged user
+        run: |
+          set -euo pipefail
+          name="nowen-reader-$VERSION-fnos-native-$ARCH-unsigned.fpk"
+          (cd candidate && sha256sum --check "$name.sha256")
+          python3 -B scripts/fpk/test-native-fpk.py --arch "$ARCH" --version "$VERSION" "candidate/$name"
+
+  sign:
+    needs: [metadata, smoke]
+    if: needs.metadata.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release-fpk-signing
+    env:
+      VERSION: ${{ needs.metadata.outputs.version }}
+      SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-fpk-candidates
+          path: candidate
+      - run: scripts/fpk/native/install-fnpack.sh "$RUNNER_TEMP/fnpack"
+      - name: Sign both verified payloads
+        env:
+          FNOS_DEVELOPER_KEY: ${{ secrets.FNOS_DEVELOPER_KEY }}
+          FNOS_DEVELOPER_CERT: ${{ secrets.FNOS_DEVELOPER_CERT }}
+        run: |
+          set -euo pipefail
+          [[ -n "$FNOS_DEVELOPER_KEY" && -n "$FNOS_DEVELOPER_CERT" ]] || {
+            echo '::error::缺少飞牛签名私钥或开发者证书'
+            exit 1
+          }
+          umask 077
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/fnos-signing.XXXXXX")
+          key="$signing_dir/developer.key"
+          cert="$signing_dir/developer.crt"
+          trap 'rm -f -- "$key" "$cert"; rmdir -- "$signing_dir"' EXIT
+          printf '%s' "$FNOS_DEVELOPER_KEY" > "$key"
+          printf '%s' "$FNOS_DEVELOPER_CERT" > "$cert"
+          unset FNOS_DEVELOPER_KEY FNOS_DEVELOPER_CERT
+          for arch in amd64 arm64; do
+            name="nowen-reader-$VERSION-fnos-native-$arch-unsigned.fpk"
+            (cd candidate && sha256sum --check "$name.sha256")
+            python3 -B scripts/fpk/build-native-fpk.py --fnpack "$RUNNER_TEMP/fnpack" \
+              --arch "$arch" --version "$VERSION" --commit "$SOURCE_COMMIT" sign "candidate/$name" \
+              --key "$key" --cert "$cert" --out signed
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-fpk-native
+          path: signed/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  publish:
+    needs: [metadata, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: fnos-native-release-${{ needs.metadata.outputs.version }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.metadata.outputs.version }}
+      SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-fpk-native
+          path: signed
+      - name: Add both signed packages and SHA-256 files to the stable release
+        run: scripts/fpk/native/publish.sh signed
