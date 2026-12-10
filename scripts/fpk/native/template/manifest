@@ -1,6 +1,6 @@
 appname               = nowen-reader-native
 version               = {{VERSION}}
-display_name          = 弄文阅读（原生版）
+display_name          = 弄文阅读
 desc                  = 直接运行在飞牛上的弄文阅读，支持本地漫画、小说和有声书，无需 Docker。
 platform              = {{PLATFORM}}
 source                = thirdparty

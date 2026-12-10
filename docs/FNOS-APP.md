@@ -84,7 +84,7 @@ python3 -B scripts/fpk/test_lifecycle.py -v
 | Intel 或 AMD | `amd64`（`x86_64`） | `nowen-reader-<版本>-fnos-native-amd64-signed.fpk` |
 | ARM 64 位 | `arm64`（`aarch64`） | `nowen-reader-<版本>-fnos-native-arm64-signed.fpk` |
 
-在飞牛「应用中心 → 手动安装」选择 FPK。安装后从桌面打开「弄文阅读（原生版）」，也可访问 `http://飞牛IP:6681`。首次访问创建管理员账号。默认书库在 `nowen-reader-native` 共享目录下的 `comics` 和 `novels`。授权另外的 NAS 目录后，可在弄文阅读中按目录原路径添加书库。原生版使用独立的应用 ID、数据目录和端口，可以和 Docker 版并存。已有 Docker 版用户可先授权原有书籍目录，再在原生版中添加书库；现有账号、阅读进度和其他数据库记录留在原实例。
+在飞牛「应用中心 → 手动安装」选择 FPK。安装后从桌面打开「弄文阅读」，也可访问 `http://飞牛IP:6681`。首次访问创建管理员账号。默认书库在 `nowen-reader-native` 共享目录下的 `comics` 和 `novels`。授权另外的 NAS 目录后，可在弄文阅读中按目录原路径添加书库。原生版使用独立的应用 ID、数据目录和端口，可以和 Docker 版并存。已有 Docker 版用户可先授权原有书籍目录，再在原生版中添加书库；现有账号、阅读进度和其他数据库记录留在原实例。
 
 原生版升级沿用其数据库和共享目录。数据库位于 `${TRIM_PKGVAR}/data/nowen-reader.db`，应用配置与缓存位于 `${TRIM_PKGVAR}/cache`，进程日志位于 `${TRIM_PKGVAR}/logs/server.log`。应用以飞牛分配的应用用户运行，目录权限和卸载时的数据保留选项由飞牛管理。
 
