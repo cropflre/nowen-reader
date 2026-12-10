@@ -178,6 +178,9 @@ jobs:
               --arch "$arch" --version "$VERSION" --commit "$SOURCE_COMMIT" build \
               --binary "inputs/native-input-$arch/nowen-reader" \
               --runtime "inputs/native-input-$arch/runtime.tar.gz" --out candidate
+            python3 -B scripts/fpk/build-native-fpk.py --fnpack "$RUNNER_TEMP/fnpack" \
+              --arch "$arch" --version "$VERSION" --commit "$SOURCE_COMMIT" check-repack \
+              "candidate/nowen-reader-$VERSION-fnos-native-$arch-unsigned.fpk"
           done
       - uses: actions/upload-artifact@v4
         with:

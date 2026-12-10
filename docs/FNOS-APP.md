@@ -56,7 +56,7 @@
 
 GitHub Actions 的 **Build signed fnOS FPK** 在稳定版 **Release Docker & Android** 成功后自动运行。已有稳定版也可在该工作流中输入版本号手动重打。工作流核对正式标签、Docker Hub 镜像的源码与双架构信息，并将签名包保存为 Actions 产物 `release-fpk`。
 
-本地打包使用 Python 3 和官方 fnpack 1.3.4。传入飞牛开发者中心签发的证书及对应私钥。
+本地打包使用 Python 3、OpenSSL 和官方 fnpack 1.3.4。传入飞牛开发者中心签发的证书及对应私钥。
 
 ```bash
 python3 scripts/fpk/build-fpk.py --fnpack /path/to/fnpack \

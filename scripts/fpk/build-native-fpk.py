@@ -187,7 +187,7 @@ def snapshot(files):
     return {name: (member.mode & 0o777, digest(content)) for name, (member, content) in files.items()}
 
 
-def sign(args, source, output):
+def repack(args, source, output, key=None, cert=None):
     verify(args.package, args.arch, args.version, args.commit)
     files, app = load_package(args.package)
     # fnpack adds fresh checksum metadata when repacking.
@@ -198,8 +198,16 @@ def sign(args, source, output):
     write_tree(source, files)
     (source / "manifest").write_bytes(manifest)
     (source / "manifest").chmod(manifest_member.mode & 0o777)
-    write_tree(source / "app", app)
-    fnpack(source, output, args.fnpack, args.key, args.cert)
+    # fnpack inserts outer config files into app.tgz. Leave their copies out of
+    # the source app/ directory so repacking recreates each entry exactly once.
+    app_source = {}
+    for name, item in app.items():
+        if name.startswith("config/"):
+            require(name in files and item[1] == files[name][1], f"Unexpected in-app configuration: {name}")
+        else:
+            app_source[name] = item
+    write_tree(source / "app", app_source)
+    fnpack(source, output, args.fnpack, key, cert)
     signed, signed_app = load_package(output)
     signed_manifest = read_manifest(signed["manifest"][1])
     original_manifest.pop("checksum", None)
@@ -227,6 +235,8 @@ def main():
     sign_parser.add_argument("--key", type=Path, required=True)
     sign_parser.add_argument("--cert", type=Path, required=True)
     sign_parser.add_argument("--out", type=Path, required=True)
+    repack_parser = commands.add_parser("check-repack")
+    repack_parser.add_argument("package", type=Path)
     verify_parser = commands.add_parser("verify")
     verify_parser.add_argument("package", type=Path)
     verify_parser.add_argument("--signed", action="store_true")
@@ -239,6 +249,12 @@ def main():
         return
     if not args.fnpack:
         parser.error("Set FNPACK_BIN or pass --fnpack /path/to/fnpack")
+    if args.action == "check-repack":
+        with tempfile.TemporaryDirectory(prefix="nowen-native-fpk-") as temporary:
+            work = Path(temporary)
+            repack(args, work / "source" / APP, work / "repack.fpk")
+        print("Verified fnpack repack preserves the full candidate payload")
+        return
     signing = args.action == "sign"
     suffix = "signed" if signing else "unsigned"
     name = f"nowen-reader-{args.version}-fnos-native-{args.arch}-{suffix}.fpk"
@@ -247,7 +263,7 @@ def main():
         source = Path(temporary) / "source" / APP
         output = Path(temporary) / name
         if signing:
-            sign(args, source, output)
+            repack(args, source, output, args.key, args.cert)
         else:
             build(args, source, output)
         info = verify(output, args.arch, args.version, args.commit, args.cert if signing else None)
