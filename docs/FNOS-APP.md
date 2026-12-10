@@ -74,3 +74,53 @@ python3 -B scripts/fpk/test_lifecycle.py -v
 ```
 
 包结构遵循飞牛官方文档：[Docker 应用案例](https://developer.fnnas.com/docs/examples/docker/)、[Manifest](https://developer.fnnas.com/docs/core-concepts/manifest/)、[应用资源](https://developer.fnnas.com/docs/core-concepts/resource/)。本地打包和容器测试不能代替真实飞牛设备的安装、启动、升级与卸载验收。
+
+## 原生版 FPK（无需 Docker）
+
+原生版由飞牛应用中心直接管理 Go 服务。Web 页面和 SQLite 已内嵌，包内含 7-Zip、Poppler、MuPDF、WebP 和 FFmpeg 工具。手动安装时按设备架构选择对应文件。
+
+| 飞牛设备 | Linux 架构 | 正式包 |
+| --- | --- | --- |
+| Intel 或 AMD | `amd64`（`x86_64`） | `nowen-reader-<版本>-fnos-native-amd64-signed.fpk` |
+| ARM 64 位 | `arm64`（`aarch64`） | `nowen-reader-<版本>-fnos-native-arm64-signed.fpk` |
+
+在飞牛「应用中心 → 手动安装」选择 FPK。安装后从桌面打开「弄文阅读（原生版）」，也可访问 `http://飞牛IP:6681`。首次访问创建管理员账号。默认书库在 `nowen-reader-native` 共享目录下的 `comics` 和 `novels`。授权另外的 NAS 目录后，可在弄文阅读中按目录原路径添加书库。原生版使用独立的应用 ID、数据目录和端口，可以和 Docker 版并存。已有 Docker 版用户可先授权原有书籍目录，再在原生版中添加书库；现有账号、阅读进度和其他数据库记录留在原实例。
+
+原生版升级沿用其数据库和共享目录。数据库位于 `${TRIM_PKGVAR}/data/nowen-reader.db`，应用配置与缓存位于 `${TRIM_PKGVAR}/cache`，进程日志位于 `${TRIM_PKGVAR}/logs/server.log`。应用以飞牛分配的应用用户运行，目录权限和卸载时的数据保留选项由飞牛管理。
+
+### 本地构建和验证
+
+需要官方 fnpack 1.3.4、Python 3.12+、Go、Node.js 和 Docker。Docker 用于构建机上提取 Linux 媒体工具，飞牛直接运行 FPK 中的二进制。以下命令在所选源码的 Git 工作树根目录执行。交叉打包时将 `arch` 改为另一个架构，并确认构建机能运行相应架构的 Linux 容器。
+
+```bash
+version=0.0.0
+arch=amd64                       # 或 arm64
+commit=$(git rev-parse HEAD)
+mkdir -p dist/fpk-native
+(cd frontend && npm ci && npm run build:all)
+CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
+  -ldflags "-s -w -X main.Version=v$version -X main.GitCommit=$commit" \
+  -o "dist/fpk-native/nowen-reader-$arch" ./cmd/server
+scripts/fpk/native/build-runtime.sh "$arch" "dist/fpk-native/runtime-$arch.tar.gz"
+python3 -B scripts/fpk/build-native-fpk.py --fnpack /path/to/fnpack \
+  --arch "$arch" --version "$version" --commit "$commit" build \
+  --binary "dist/fpk-native/nowen-reader-$arch" \
+  --runtime "dist/fpk-native/runtime-$arch.tar.gz" --out dist/fpk-native
+```
+
+用对应架构的 Linux 设备以普通用户运行下面的冒烟测试。测试会解包实际产物，检查原生服务启停、重复启动、Web 页面、管理员创建、数据库升级后保留及包内媒体工具。测试用的数据库和书库在临时目录内。
+
+```bash
+python3 -B scripts/fpk/test-native-fpk.py --arch "$arch" --version "$version" \
+  "dist/fpk-native/nowen-reader-$version-fnos-native-$arch-unsigned.fpk"
+```
+
+### GitHub Actions 发布和真机验收
+
+**fnOS Native FPK** 在相关 PR 上构建双架构候选包，并分别在 x86_64 和 ARM64 Linux 上运行冒烟测试。也可手动运行该工作流并留空版本号生成测试包。测试产物在 `native-fpk-candidates` 中。
+
+稳定版 **Release Docker & Android** 成功发布后，原生流水线核对 GitHub Release 和 tag 对应的源码提交，重新构建并验证两个架构。两个架构通过后，`release-fpk-signing` 环境使用现有的 `FNOS_DEVELOPER_KEY` 和 `FNOS_DEVELOPER_CERT` 签名，校验签名前后的包体，上传 `release-fpk-native` Actions 产物，再将两份签名 FPK 和各自的 `.sha256` 附到同一个 GitHub Release。可从 `main` 手动传入已发布的稳定版本补发。重试会核验已有的同名资产并补齐缺失文件。
+
+在两种架构的飞牛上做手动安装验收时，检查签名是否被系统接受、桌面入口、重启后自启动、共享目录授权、停止和启动、保留数据的升级与卸载。以下项目以飞牛真机结果为准：最低支持系统版本、外部目录授权行为和应用中心审核。Linux 冒烟结果记录在 Actions 的 Linux smoke 作业日志中。
+
+飞牛参考：[应用框架](https://developer.fnnas.com/docs/core-concepts/framework/) · [应用资源](https://developer.fnnas.com/docs/core-concepts/resource/) · [应用签名](https://developer.fnnas.com/docs/quick-started/app-signing/)。

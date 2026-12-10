@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+app=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+runtime="$app/runtime"
+tool=${0##*/}
+case "$tool" in 7z) tool=7zz ;; esac
+# Keep the private musl runtime and font configuration scoped to this helper.
+export FONTCONFIG_FILE="$runtime/fonts.conf"
+export POPPLER_DATADIR="$runtime/usr/share/poppler"
+case "$(uname -m)" in
+  x86_64) loader=ld-musl-x86_64.so.1 ;;
+  aarch64|arm64) loader=ld-musl-aarch64.so.1 ;;
+  *) echo 'Unsupported NowenReader tool architecture' >&2; exit 1 ;;
+esac
+exec "$runtime/lib/$loader" --library-path "$runtime/lib:$runtime/usr/lib:$runtime/usr/lib/pulseaudio" \
+  "$runtime/usr/bin/$tool" "$@"

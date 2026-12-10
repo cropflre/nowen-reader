@@ -1,0 +1,100 @@
+#!/bin/bash
+set -euo pipefail
+
+fail() {
+  printf '%s\n' "$1" >&2
+  if [[ -n "${TRIM_TEMP_LOGFILE:-}" ]]; then
+    printf '%s\n' "$1" > "$TRIM_TEMP_LOGFILE" || true
+  fi
+  exit 1
+}
+
+action=${1:-}
+case "$action" in
+  start|stop|status|prepare) ;;
+  *) exit 1 ;;
+esac
+
+data=${TRIM_PKGVAR:?飞牛未设置应用数据目录}
+target=$(readlink -f "${TRIM_APPDEST:?飞牛未设置应用安装目录}")
+binary="$target/bin/nowen-reader"
+run_dir="$data/run"
+pid_file="$run_dir/server.pid"
+log_file="$data/logs/server.log"
+umask 002
+
+prepare() {
+  share=${TRIM_DATA_SHARE_PATHS:-}
+  [[ "$share" == /* && "$share" != / && "$share" != *:* ]] ||
+    fail '飞牛未提供弄文阅读的共享目录，请检查应用设置。'
+  mkdir -p "$run_dir" "$data/data" "$data/logs" "$data/cache/thumbnails" \
+    "$data/cache/pages" "$share/comics" "$share/novels" ||
+    fail '无法初始化数据库、缓存或书库目录，请检查应用权限。'
+}
+
+running() {
+  [[ -r "$pid_file" ]] || return 1
+  read -r pid < "$pid_file" || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ && "$pid" != 1 ]] || return 1
+  local executable
+  executable=$(readlink "/proc/$pid/exe" 2>/dev/null) || return 1
+  [[ "$executable" == "$binary" || "$executable" == "$binary (deleted)" ]]
+}
+
+if [[ "$action" == prepare ]]; then
+  prepare
+  exit 0
+fi
+
+# fnOS can query status before the installation callback has created this directory.
+if [[ "$action" != start && ! -d "$run_dir" ]]; then
+  [[ "$action" != status ]] || exit 3
+  exit 0
+fi
+mkdir -p "$run_dir"
+exec 9>"$run_dir/service.lock"
+flock -w 120 9 || fail '无法取得服务锁，请稍后重试。'
+
+case "$action" in
+  status)
+    running && exit 0
+    exit 3
+    ;;
+  start)
+    running && exit 0
+    prepare
+    [[ -x "$binary" ]] || fail '安装包缺少弄文阅读可执行文件。'
+    cd "$data"
+    export PATH="$target/tools:/usr/local/bin:/usr/bin:/bin"
+    export HOME="$data" XDG_CACHE_HOME="$data/cache"
+    export GIN_MODE=release PORT="${TRIM_SERVICE_PORT:-6681}" BASE_PATH=/
+    export DATABASE_URL="$data/data/nowen-reader.db" DATA_DIR="$data/cache"
+    export COMICS_DIR="$share/comics" NOVELS_DIR="$share/novels"
+    if [[ -f "$log_file" ]]; then mv -f "$log_file" "$log_file.1"; fi
+    nohup "$binary" </dev/null >"$log_file" 2>&1 9>&- &
+    launched=$!
+    printf '%s\n' "$launched" > "$pid_file"
+    deadline=$((SECONDS + 60))
+    while (( SECONDS < deadline )); do
+      kill -0 "$launched" 2>/dev/null || break
+      if running && curl --disable --noproxy '*' -fsS --max-time 1 \
+        "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 && running; then
+        exit 0
+      fi
+      sleep 0.25
+    done
+    if running; then kill -TERM "$pid" 2>/dev/null || true; fi
+    fail "弄文阅读启动失败，请查看 $log_file。"
+    ;;
+  stop)
+    if running; then
+      kill -TERM "$pid" 2>/dev/null || true
+      for ((attempt = 0; attempt < 140; attempt++)); do
+        running || break
+        sleep 0.25
+      done
+      if running; then fail "弄文阅读未能正常退出，请查看 $log_file。"; fi
+    fi
+    rm -f "$pid_file"
+    ;;
+esac

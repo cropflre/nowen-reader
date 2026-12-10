@@ -113,3 +113,7 @@ Docker Hub、GHCR 与 GitHub Release 是独立服务，发布阶段网络失败�
 已存在的 Release 会在新一次运行的预检查中阻止发布。
 
 工作流代码通过本地检查不代表 GitHub 构建或正式发布已完成；以目标 commit 的实际 Actions 运行及产物为准。
+
+## 飞牛原生版
+
+稳定版发布完成后，**fnOS Native FPK** 从对应 tag 构建 amd64 和 arm64 原生安装包。两个架构的 Linux 冒烟测试通过后，签名包和 SHA-256 校验文件会追加到同一 GitHub Release。手动补发时，在 `main` 的工作流中填入已有稳定版号。安装、验证和真机验收见[飞牛原生版 FPK](FNOS-APP.md#原生版-fpk无需-docker)。

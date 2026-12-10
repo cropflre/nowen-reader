@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+# Stop before replacing application files. The app center owns data retention.
+exec "$(dirname "$0")/main" stop

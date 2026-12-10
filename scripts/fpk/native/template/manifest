@@ -1,0 +1,15 @@
+appname               = nowen-reader-native
+version               = {{VERSION}}
+display_name          = 弄文阅读（原生版）
+desc                  = 直接运行在飞牛上的弄文阅读，支持本地漫画、小说和有声书，无需 Docker。
+platform              = {{PLATFORM}}
+source                = thirdparty
+maintainer            = Nowen
+maintainer_url        = https://github.com/cropflre/nowen-reader
+distributor           = Nowen
+distributor_url       = https://github.com/cropflre/nowen-reader
+desktop_uidir         = ui
+desktop_applaunchname  = nowen-reader-native.Application
+service_port          = 6681
+checkport             = true
+ctl_stop              = true
