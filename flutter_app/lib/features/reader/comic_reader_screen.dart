@@ -17,6 +17,9 @@ import '../../data/services/reader_warmup_session.dart';
 import '../../widgets/authenticated_image.dart';
 import '../../widgets/reader_settings_panel.dart';
 import 'novel_reader_screen.dart';
+import 'page_curl_engine.dart';
+import 'paper_turn_sound.dart';
+import 'realistic_page_curl_view.dart';
 import 'webtoon_view.dart';
 
 /// 计算双页模式分组列表：
@@ -69,9 +72,12 @@ class ComicReaderScreen extends ConsumerStatefulWidget {
 class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
   late PageController _pageController;
   PageController? _doublePageController;
+  final RealisticPageCurlController _curlController =
+      RealisticPageCurlController();
   final WebtoonController _scrollController = WebtoonController();
   int _currentPage = 0;
   int _totalPages = 0;
+  int _lastCurlPrecachedPage = -1;
   List<List<int>> _cachedPageGroups = const [];
   int _cachedPageGroupsTotal = -1;
   bool _cachedPageGroupsCoverAlone = true;
@@ -673,6 +679,22 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
           }
           return;
         }
+        if (_settings.realisticFlip &&
+            _settings.mode != ComicReadingMode.webtoon) {
+          final isDoubleActive = _settings.mode == ComicReadingMode.doublePage &&
+              MediaQuery.of(context).orientation == Orientation.landscape;
+          final hasMore = isDoubleActive
+              ? _groupIndexForPage(_currentPage, _getDoublePageGroups()) <
+                  _getDoublePageGroups().length - 1
+              : _currentPage < _totalPages - 1;
+          if (hasMore) {
+            _curlController.flipNext();
+          } else {
+            _autoPageTimer?.cancel();
+            setState(() => _autoPage = false);
+          }
+          return;
+        }
         if (_settings.mode == ComicReadingMode.doublePage &&
             _doublePageController != null &&
             _doublePageController!.hasClients) {
@@ -729,7 +751,9 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
         s.doubleCoverAlone != prev.doubleCoverAlone ||
         s.doublePageNoGap != prev.doublePageNoGap;
     final behaviorChanged = s.showPageNumber != prev.showPageNumber ||
-        s.autoPageInterval != prev.autoPageInterval;
+        s.autoPageInterval != prev.autoPageInterval ||
+        s.realisticFlip != prev.realisticFlip ||
+        s.pageFlipSound != prev.pageFlipSound;
 
     if (_settingsScope == 'comic') {
       setState(() {
@@ -747,6 +771,8 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
         final nextGlobal = _globalSettings.copyWith(
           showPageNumber: s.showPageNumber,
           autoPageInterval: s.autoPageInterval,
+          realisticFlip: s.realisticFlip,
+          pageFlipSound: s.pageFlipSound,
         );
         _globalSettings = nextGlobal;
         unawaited(nextGlobal.save());
@@ -834,14 +860,18 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
         body: Stack(
           children: [
             // 主体 — 根据阅读模式切换
-            GestureDetector(
-              onTap: _toggleOverlay,
-              child: _settings.mode == ComicReadingMode.webtoon
-                  ? _buildWebtoonView(serverUrl)
-                  : _settings.mode == ComicReadingMode.doublePage
-                      ? _buildDoublePageView(serverUrl)
-                      : _buildPageView(serverUrl),
-            ),
+            _settings.realisticFlip &&
+                    _settings.mode != ComicReadingMode.webtoon &&
+                    _totalPages > 1
+                ? _buildRealisticCurlView(serverUrl)
+                : GestureDetector(
+                    onTap: _toggleOverlay,
+                    child: _settings.mode == ComicReadingMode.webtoon
+                        ? _buildWebtoonView(serverUrl)
+                        : _settings.mode == ComicReadingMode.doublePage
+                            ? _buildDoublePageView(serverUrl)
+                            : _buildPageView(serverUrl),
+                  ),
 
             // 顶部 & 底部覆盖层
             if (_showOverlay) ...[
@@ -866,6 +896,151 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  /// 超级仿真翻页视图（支持单页卷曲 + 横屏双页实体书摊开）
+  Widget _buildRealisticCurlView(String serverUrl) {
+    final isLandscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
+    final useDouble =
+        _settings.mode == ComicReadingMode.doublePage && isLandscape;
+    final isRtl = _settings.direction == ReadingDirection.rtl;
+
+    BoxFit pageFit() {
+      switch (_settings.fitMode) {
+        case FitMode.width:
+          return BoxFit.fitWidth;
+        case FitMode.height:
+          return BoxFit.fitHeight;
+        case FitMode.contain:
+          return BoxFit.contain;
+      }
+    }
+
+    // 仅在页码变化时提前把相邻页解码进 Flutter GPU ImageCache，避免翻页期间每帧重复调用
+    if (_lastCurlPrecachedPage != _currentPage) {
+      _lastCurlPrecachedPage = _currentPage;
+      for (final offset in const [-2, -1, 0, 1, 2, 3]) {
+        final idx = _currentPage + offset;
+        if (idx >= 0 && idx < _totalPages) {
+          final provider = AuthenticatedImageProvider(
+            getImageUrl(serverUrl, widget.comicId, page: idx),
+            comicId: widget.comicId,
+            pageIndex: idx,
+          );
+          unawaited(precacheImage(provider, context).catchError((_) {}));
+        }
+      }
+    }
+
+    Widget buildComicLeaf(int? pageIndex, Alignment alignment) {
+      if (pageIndex == null || pageIndex < 0 || pageIndex >= _totalPages) {
+        return const ColoredBox(color: Color(0xFF0D0D11));
+      }
+      final imageUrl =
+          getImageUrl(serverUrl, widget.comicId, page: pageIndex);
+      return ColoredBox(
+        color: const Color(0xFF101014),
+        child: Image(
+          key: ValueKey('comic-curl-img-$pageIndex'),
+          image: AuthenticatedImageProvider(
+            imageUrl,
+            comicId: widget.comicId,
+            pageIndex: pageIndex,
+          ),
+          fit: useDouble ? BoxFit.contain : pageFit(),
+          alignment: alignment,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.medium,
+          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+            if (wasSynchronouslyLoaded || frame != null) return child;
+            return const SizedBox.expand();
+          },
+          errorBuilder: (_, __, ___) => const Center(
+            child: Icon(Icons.broken_image, color: Colors.white54, size: 48),
+          ),
+        ),
+      );
+    }
+
+    if (useDouble) {
+      final pageGroups = _getDoublePageGroups();
+      final currentGroupIndex = _groupIndexForPage(_currentPage, pageGroups);
+      final noGap = _settings.doublePageNoGap;
+
+      return RealisticPageCurlView(
+        key: ValueKey('comic-curl-double-$isRtl-${_settings.doubleCoverAlone}'),
+        controller: _curlController,
+        itemCount: pageGroups.length,
+        currentIndex: currentGroupIndex,
+        layoutMode: CurlLayoutMode.double,
+        isRtl: isRtl,
+        isDark: true,
+        paperColor: const Color(0xFF101014),
+        backPaperColor: const Color(0xFF1A1A22),
+        soundEnabled: _settings.pageFlipSound,
+        paperType: PaperStockType.comic,
+        onTapCenter: _toggleOverlay,
+        onBoundaryReached: (isNext) {
+          if (isNext && widget.loadNextChapterIds != null) {
+            unawaited(_openNextChapter());
+          }
+        },
+        onIndexChanged: (groupIndex) {
+          if (groupIndex >= 0 && groupIndex < pageGroups.length) {
+            _onPageChanged(pageGroups[groupIndex].first);
+          }
+        },
+        doubleLeafBuilder: (context, spreadIndex, isRightLeaf) {
+          if (spreadIndex < 0 || spreadIndex >= pageGroups.length) {
+            return const ColoredBox(color: Color(0xFF0D0D11));
+          }
+          final pages = pageGroups[spreadIndex];
+          int? pageIdx;
+          if (pages.length == 1) {
+            final isCover = _settings.doubleCoverAlone && spreadIndex == 0;
+            if (isCover) {
+              // 封面位于翻开首侧（LTR在右页，RTL在左页）
+              pageIdx = (isRtl ? !isRightLeaf : isRightLeaf) ? pages[0] : null;
+            } else {
+              pageIdx = (isRtl ? isRightLeaf : !isRightLeaf) ? pages[0] : null;
+            }
+          } else {
+            final leftPage = isRtl ? pages[1] : pages[0];
+            final rightPage = isRtl ? pages[0] : pages[1];
+            pageIdx = isRightLeaf ? rightPage : leftPage;
+          }
+
+          final align = noGap
+              ? (isRightLeaf ? Alignment.centerLeft : Alignment.centerRight)
+              : Alignment.center;
+          return buildComicLeaf(pageIdx, align);
+        },
+      );
+    }
+
+    return RealisticPageCurlView(
+      key: ValueKey('comic-curl-single-$isRtl'),
+      controller: _curlController,
+      itemCount: _totalPages,
+      currentIndex: _currentPage,
+      layoutMode: CurlLayoutMode.single,
+      isRtl: isRtl,
+      isDark: true,
+      paperColor: const Color(0xFF101014),
+      backPaperColor: const Color(0xFF1A1A22),
+      soundEnabled: _settings.pageFlipSound,
+      paperType: PaperStockType.comic,
+      onTapCenter: _toggleOverlay,
+      onBoundaryReached: (isNext) {
+        if (isNext && widget.loadNextChapterIds != null) {
+          unawaited(_openNextChapter());
+        }
+      },
+      onIndexChanged: _onPageChanged,
+      singlePageBuilder: (context, index) =>
+          buildComicLeaf(index, Alignment.center),
     );
   }
 

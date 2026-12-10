@@ -535,14 +535,13 @@ export default function ReaderPage() {
 
 
   const realisticFlipDisabledReason = useMemo(() => {
-    if (isNovel) return t.readerToolbar?.realisticFlipDisabledNovel || "小说暂不支持真实翻页";
+    if (isNovel) return t.readerToolbar?.realisticFlipDisabledNovel || "请在小说排版设置中切换仿真翻页";
     if (isPdf || usePdfView) return t.readerToolbar?.realisticFlipDisabledPdf || "PDF 暂不支持真实翻页";
     if (effectiveMode === "webtoon") return t.readerToolbar?.realisticFlipDisabledWebtoon || "长条模式暂不支持真实翻页";
     if (pages.length <= 1) return t.readerToolbar?.realisticFlipDisabledInsufficientPages || "页数不足，无法使用真实翻页";
-    if (isSmallScreen) return t.readerToolbar?.realisticFlipDisabledSmallScreen || "小屏设备暂不支持真实翻页";
     if (reducedMotion) return t.readerToolbar?.realisticFlipDisabledReducedMotion || "系统已开启减少动态效果";
     return null;
-  }, [isNovel, isPdf, usePdfView, effectiveMode, pages.length, isSmallScreen, reducedMotion, t]);
+  }, [isNovel, isPdf, usePdfView, effectiveMode, pages.length, reducedMotion, t]);
   const canUseRealisticFlip = realisticFlipDisabledReason === null;
 
   // Debug log for realistic flip conditions (dev only)
@@ -710,10 +709,16 @@ export default function ReaderPage() {
             totalPages={pages.length}
             direction={direction === "rtl" ? "rtl" : "ltr"}
             readerTheme={readerTheme}
+            mode={effectiveMode === "double" ? "double" : "single"}
+            doubleCoverAlone={readerOpts.doubleCoverAlone}
+            doublePageNoGap={readerOpts.doublePageNoGap}
             fitMode={readerOpts.fitMode}
             containerWidth={containerWidthStyle}
+            imageFilter={imageFilter}
+            soundEnabled={readerOpts.pageFlipSound ?? true}
             onPageChange={handlePageChange}
             onTapCenter={handleTapCenter}
+            onBoundaryReached={handleBoundaryReached}
           />
         ) : usePdfView && effectiveMode === "single" ? (
           <PdfView

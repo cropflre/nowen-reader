@@ -46,6 +46,8 @@ export interface ReaderOptions {
   imageFilterPreset: string | null;
   // 真实翻页效果
   pageFlipEffect: "none" | "realistic";
+  // 真实翻页纸张音效
+  pageFlipSound: boolean;
 }
 
 export const defaultReaderOptions: ReaderOptions = {
@@ -68,6 +70,7 @@ export const defaultReaderOptions: ReaderOptions = {
   imageGrayscale: 0,
   imageFilterPreset: null,
   pageFlipEffect: "none",
+  pageFlipSound: true,
 };
 
 export interface ReaderSettings {

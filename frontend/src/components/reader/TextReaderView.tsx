@@ -25,13 +25,15 @@ import {
   saveReaderPreference,
 } from "@/api/readerAssets";
 import { calculateReadingProgress } from "@/lib/progress";
-import { themeColorMap, themePreviewColorKeys, paddingOptions, pageModeOptions } from "./text-reader-themes";
+import { themeColorMap, themePreviewColorKeys, paddingOptions, pageModeOptions, isPageMode, loadWebNovelPageMode } from "./text-reader-themes";
 import type { ThemeColors, PageMode } from "./text-reader-themes";
 import type { NovelBookmark, TextHighlight, SearchResult, ChapterInfo, TextReaderViewProps } from "./text-reader-types";
 import NovelBookmarkEditor from "./NovelBookmarkEditor";
 import { createNovelBookmark, normalizeNovelBookmarks, sortNovelBookmarks } from "./novel-bookmarks";
 import { extractPlainTextFromHTML } from "@/lib/sanitize-html";
 import SanitizedHtmlContent from "./SanitizedHtmlContent";
+import RealisticNovelView from "./RealisticNovelView";
+import { loadPageFlipSoundEnabled, savePageFlipSoundEnabled } from "@/lib/reader/paperSound";
 
 export default function TextReaderView({
   chapters,
@@ -367,16 +369,28 @@ export default function TextReaderView({
   // 当前时间（用于底部状态条）
   const [currentTime, setCurrentTime] = useState('');
   // 翻页模式（Web 端默认上下滚动；与手机 App 的 pageMode 独立，避免被移动端默认的 swipe 覆盖）
-  const [pageMode, setPageMode] = useState<PageMode>(() => {
+  const [pageMode, setPageMode] = useState<PageMode>(loadWebNovelPageMode);
+  // 仿真翻页附加选项：宽屏双页实体书摊开 & 翻页纸张音效
+  const [novelDoubleSpread, setNovelDoubleSpread] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
-      if (localStorage.getItem("nowen-reader:web-novel-pagemode-v2") !== "1") {
-        return "scroll";
-      }
-      const saved = localStorage.getItem("textReaderPageMode");
-      if (saved === "scroll" || saved === "swipe") return saved;
+      const saved = localStorage.getItem("textReaderDoubleSpread");
+      return saved === null ? true : saved === "1";
     }
-    return "scroll";
+    return true;
   });
+  const [novelFlipSound, setNovelFlipSound] = useState<boolean>(() =>
+    loadPageFlipSoundEnabled()
+  );
+  useEffect(() => {
+    try {
+      localStorage.setItem("textReaderDoubleSpread", novelDoubleSpread ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  }, [novelDoubleSpread]);
+  useEffect(() => {
+    savePageFlipSoundEnabled(novelFlipSound);
+  }, [novelFlipSound]);
   // 划线标注（用户隔离缓存 + 云端同步 + 旧版一次性迁移）
   const [highlights, setHighlights] = useState<TextHighlight[]>([]);
   const [highlightsHydratedFor, setHighlightsHydratedFor] = useState<string | null>(null);
@@ -719,16 +733,17 @@ export default function TextReaderView({
 
   useEffect(() => {
     if (!pendingBookmark || pendingBookmark.chapterIndex !== currentPage || loading || !htmlReady) return;
+    const isPaged = pageMode === "swipe" || pageMode === "realistic";
     const timer = window.setTimeout(() => {
       const ratio = Math.min(1, Math.max(0, pendingBookmark.positionRatio));
-      if (pageMode === "swipe") {
+      if (isPaged) {
         setSwipePage(Math.round(ratio * Math.max(0, swipeTotalPages - 1)));
       } else if (contentRef.current) {
         const maxScroll = Math.max(0, contentRef.current.scrollHeight - contentRef.current.clientHeight);
         contentRef.current.scrollTop = maxScroll * ratio;
       }
       setPendingBookmark(null);
-    }, pageMode === "swipe" ? 180 : 50);
+    }, isPaged ? 180 : 50);
     return () => window.clearTimeout(timer);
   }, [pendingBookmark, currentPage, loading, htmlReady, content, pageMode, swipeTotalPages]);
 
@@ -871,10 +886,7 @@ export default function TextReaderView({
             setPaddingLevel(remote.paddingLevel);
           }
           // 仅同步 Web 端专属字段 webPageMode，避免把移动端 App 默认的 swipe 同步覆盖到 Web 端
-          if (
-            (remote.webPageMode === "scroll" || remote.webPageMode === "swipe") &&
-            remote.webPageMode !== cur.pageMode
-          ) {
+          if (isPageMode(remote.webPageMode) && remote.webPageMode !== cur.pageMode) {
             localStateChanged = true;
             setPageMode(remote.webPageMode);
             try {
@@ -973,10 +985,11 @@ export default function TextReaderView({
     ) {
       return;
     }
+    const isPaged = pageMode === "swipe" || pageMode === "realistic";
     const timer = window.setTimeout(() => {
       const ratio = Math.min(1, Math.max(0, initialPositionRatio));
       restoringPositionRef.current = true;
-      if (pageMode === "swipe") {
+      if (isPaged) {
         setSwipePage(Math.round(ratio * Math.max(0, swipeTotalPages - 1)));
       } else if (contentRef.current) {
         const maxScroll = Math.max(
@@ -990,13 +1003,13 @@ export default function TextReaderView({
       window.setTimeout(() => {
         restoringPositionRef.current = false;
       }, 100);
-    }, pageMode === "swipe" ? 180 : 60);
+    }, isPaged ? 180 : 60);
     return () => window.clearTimeout(timer);
   }, [comicId, initialPositionRatio, currentPage, loading, htmlReady, content, pageMode, swipeTotalPages]);
 
-  // swipe 翻页时上报章内阅读比例
+  // swipe / realistic 翻页时上报章内阅读比例
   useEffect(() => {
-    if (pageMode !== "swipe" || loading || swipeTotalPages <= 0) return;
+    if ((pageMode !== "swipe" && pageMode !== "realistic") || loading || swipeTotalPages <= 0) return;
     if (
       comicId &&
       typeof initialPositionRatio === "number" &&
@@ -1164,7 +1177,7 @@ export default function TextReaderView({
   }, []);
 
   const getCurrentBookmarkPosition = useCallback(() => {
-    if (pageMode === "swipe") {
+    if (pageMode === "swipe" || pageMode === "realistic") {
       return swipeTotalPages > 1 ? swipePage / (swipeTotalPages - 1) : 0;
     }
     const container = contentRef.current;
@@ -1906,8 +1919,9 @@ export default function TextReaderView({
       if (showTOC || showSettings || showSearch || bookmarkEditor) return;
 
       if (e.key === "ArrowLeft" || e.key === "a") {
+        if (pageMode === "realistic" && e.key === "ArrowLeft") return;
         e.preventDefault();
-        if (pageMode === 'swipe') {
+        if (pageMode === 'swipe' || pageMode === 'realistic') {
           if (swipePage > 0) {
             setSwipePage(p => p - 1);
           } else if (currentPage > 0) {
@@ -1918,8 +1932,9 @@ export default function TextReaderView({
           if (currentPage > 0) onPageChange(currentPage - 1);
         }
       } else if (e.key === "ArrowRight" || e.key === "d") {
+        if (pageMode === "realistic" && e.key === "ArrowRight") return;
         e.preventDefault();
-        if (pageMode === 'swipe') {
+        if (pageMode === 'swipe' || pageMode === 'realistic') {
           if (swipePage < swipeTotalPages - 1) {
             setSwipePage(p => p + 1);
           } else if (currentPage < chapters.length - 1) {
@@ -2125,6 +2140,66 @@ export default function TextReaderView({
       </div>
 
       {/* Main content area */}
+      {pageMode === "realistic" && !loading ? (
+        <RealisticNovelView
+          chapterTitle={chapterTitle || t.reader.chapterN.replace('{n}', String(currentPage + 1))}
+          chapterIndex={currentPage}
+          totalChapters={chapters.length}
+          pageIndex={swipePage}
+          onPageIndexChange={setSwipePage}
+          onTotalPagesChange={setSwipeTotalPages}
+          onNextChapter={() => {
+            if (currentPage < chapters.length - 1) {
+              onPageChange(currentPage + 1);
+            }
+          }}
+          onPrevChapter={() => {
+            if (currentPage > 0) {
+              onPageChange(currentPage - 1);
+              window.setTimeout(() => setSwipePage(Infinity), 220);
+            }
+          }}
+          onTapCenter={onTapCenter}
+          readerTheme={readerTheme}
+          theme={theme}
+          paddingLevel={paddingLevel}
+          doublePageSpread={novelDoubleSpread}
+          soundEnabled={novelFlipSound}
+          typographyStyle={{
+            fontSize: `${fontSize}px`,
+            lineHeight: lineHeight,
+            letterSpacing: `${letterSpacing}px`,
+            fontFamily: fontFamilyMap[fontFamily] || fontFamilyMap.system,
+          }}
+          layoutKey={`${currentPage}:${content.length}:${fontSize}:${lineHeight}:${letterSpacing}:${fontFamily}:${paddingLevel}:${isHTML}`}
+          renderChapterBody={() => (
+            <>
+              {chapterTitle && (
+                <h2
+                  className={`mb-6 text-center text-xl font-bold tracking-tight ${theme.titleText}`}
+                  style={{ breakAfter: "avoid" }}
+                >
+                  {chapterTitle}
+                </h2>
+              )}
+              <div className={theme.contentText}>
+                {isHTML ? (
+                  <>
+                    <style>{epubStyles}</style>
+                    <SanitizedHtmlContent
+                      className="epub-content"
+                      html={content}
+                      onRendered={handleHtmlRendered}
+                    />
+                  </>
+                ) : (
+                  formattedContent
+                )}
+              </div>
+            </>
+          )}
+        />
+      ) : (
       <div
         ref={contentRef}
         className={`flex-1 pb-8 pt-6 ${currentPadding.class} ${
@@ -2484,6 +2559,7 @@ export default function TextReaderView({
           )}
         </div>
       </div>
+      )}
 
       {/* 底部阅读状态条（沉浸式微弱显示） */}
       {!showTOC && !showSettings && (
@@ -2492,7 +2568,7 @@ export default function TextReaderView({
         >
           <span>{chapterTitle || t.reader.chapterN.replace('{n}', String(currentPage + 1))}</span>
           <div className="flex items-center gap-3">
-            {pageMode === 'swipe' && swipeTotalPages > 1 && (
+            {(pageMode === 'swipe' || pageMode === 'realistic') && swipeTotalPages > 1 && (
               <span>{swipePage + 1}/{swipeTotalPages}</span>
             )}
             <span>{calculateReadingProgress(currentPage, chapters.length)}%</span>
@@ -2704,6 +2780,36 @@ export default function TextReaderView({
                   </button>
                 ))}
               </div>
+              {pageMode === "realistic" && (
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNovelDoubleSpread((v) => !v)}
+                    className={`rounded-lg px-3 py-1.5 text-xs transition-colors ${
+                      novelDoubleSpread
+                        ? `bg-accent/20 text-accent ring-1 ${theme.activeRing}`
+                        : `${theme.settingsBtnBg} ${theme.settingsBtnText} ${theme.settingsBtnHoverBg}`
+                    }`}
+                  >
+                    {locale === "zh-CN"
+                      ? `双页摊开（宽屏）：${novelDoubleSpread ? "开" : "关"}`
+                      : `Book Spread (Wide): ${novelDoubleSpread ? "On" : "Off"}`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNovelFlipSound((v) => !v)}
+                    className={`rounded-lg px-3 py-1.5 text-xs transition-colors ${
+                      novelFlipSound
+                        ? `bg-accent/20 text-accent ring-1 ${theme.activeRing}`
+                        : `${theme.settingsBtnBg} ${theme.settingsBtnText} ${theme.settingsBtnHoverBg}`
+                    }`}
+                  >
+                    {locale === "zh-CN"
+                      ? `翻页音效：${novelFlipSound ? "开" : "关"}`
+                      : `Paper Sound: ${novelFlipSound ? "On" : "Off"}`}
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* 自动翻页速度 */}

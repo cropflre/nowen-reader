@@ -31,6 +31,12 @@ class ReaderSettings {
   /// 双页模式贴合（去除中间缝隙），让两页在屏幕中央对齐拼接
   final bool doublePageNoGap;
 
+  /// 超级仿真翻页（3D 纸张卷曲、单页/双页书脊摊开）
+  final bool realisticFlip;
+
+  /// 仿真翻页纸张音效
+  final bool pageFlipSound;
+
   const ReaderSettings({
     this.mode = ComicReadingMode.single,
     this.direction = ReadingDirection.ltr,
@@ -39,6 +45,8 @@ class ReaderSettings {
     this.autoPageInterval = 10,
     this.doubleCoverAlone = true,
     this.doublePageNoGap = true,
+    this.realisticFlip = false,
+    this.pageFlipSound = true,
   });
 
   ReaderSettings copyWith({
@@ -49,6 +57,8 @@ class ReaderSettings {
     int? autoPageInterval,
     bool? doubleCoverAlone,
     bool? doublePageNoGap,
+    bool? realisticFlip,
+    bool? pageFlipSound,
   }) {
     return ReaderSettings(
       mode: mode ?? this.mode,
@@ -58,6 +68,8 @@ class ReaderSettings {
       autoPageInterval: autoPageInterval ?? this.autoPageInterval,
       doubleCoverAlone: doubleCoverAlone ?? this.doubleCoverAlone,
       doublePageNoGap: doublePageNoGap ?? this.doublePageNoGap,
+      realisticFlip: realisticFlip ?? this.realisticFlip,
+      pageFlipSound: pageFlipSound ?? this.pageFlipSound,
     );
   }
 
@@ -100,6 +112,8 @@ class ReaderSettings {
       autoPageInterval: prefs.getInt('reader_autoPageInterval') ?? 10,
       doubleCoverAlone: prefs.getBool('reader_doubleCoverAlone') ?? true,
       doublePageNoGap: prefs.getBool('reader_doublePageNoGap') ?? true,
+      realisticFlip: prefs.getBool('reader_realisticFlip') ?? false,
+      pageFlipSound: prefs.getBool('reader_pageFlipSound') ?? true,
     );
   }
 
@@ -114,6 +128,8 @@ class ReaderSettings {
     await prefs.setInt('reader_autoPageInterval', autoPageInterval);
     await prefs.setBool('reader_doubleCoverAlone', doubleCoverAlone);
     await prefs.setBool('reader_doublePageNoGap', doublePageNoGap);
+    await prefs.setBool('reader_realisticFlip', realisticFlip);
+    await prefs.setBool('reader_pageFlipSound', pageFlipSound);
   }
 
   static String cloudModeString(ComicReadingMode mode) {
@@ -150,6 +166,8 @@ class ReaderSettings {
         ...toLayoutOverrideJson(),
         'showPageNumber': showPageNumber,
         'autoPageInterval': autoPageInterval,
+        'pageFlipEffect': realisticFlip ? 'realistic' : 'none',
+        'pageFlipSound': pageFlipSound,
       };
 
   ReaderSettings mergeCloudJson(Map<String, dynamic> raw) {
@@ -199,6 +217,17 @@ class ReaderSettings {
         ? rawInterval.toInt().clamp(0, 30)
         : autoPageInterval;
 
+    final rawFlipEffect = raw['pageFlipEffect']?.toString();
+    final nextRealisticFlip = rawFlipEffect == 'realistic'
+        ? true
+        : rawFlipEffect == 'none'
+            ? false
+            : realisticFlip;
+
+    final rawFlipSound = raw['pageFlipSound'];
+    final nextFlipSound =
+        rawFlipSound is bool ? rawFlipSound : pageFlipSound;
+
     return copyWith(
       mode: nextMode,
       direction: nextDirection,
@@ -207,6 +236,8 @@ class ReaderSettings {
       doublePageNoGap: nextNoGap,
       showPageNumber: nextShowPage,
       autoPageInterval: nextInterval,
+      realisticFlip: nextRealisticFlip,
+      pageFlipSound: nextFlipSound,
     );
   }
 }
@@ -527,6 +558,35 @@ class _ReaderSettingsPanelState extends State<ReaderSettingsPanel> {
                       },
                     ),
                     const SizedBox(height: 16),
+
+                    // ── 仿真翻页 ──
+                    if (_settings.mode != ComicReadingMode.webtoon) ...[
+                      _SwitchRow(
+                        label: '超级仿真翻页',
+                        value: _settings.realisticFlip,
+                        onChanged: (v) =>
+                            _update(_settings.copyWith(realisticFlip: v)),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2, bottom: 8),
+                        child: Text(
+                          '3D 真实纸张卷曲、实时跟手拖拽、动态阴影与双页实体书摊开',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.white.withAlpha(77),
+                          ),
+                        ),
+                      ),
+                      if (_settings.realisticFlip) ...[
+                        _SwitchRow(
+                          label: '翻页纸张音效',
+                          value: _settings.pageFlipSound,
+                          onChanged: (v) =>
+                              _update(_settings.copyWith(pageFlipSound: v)),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                    ],
 
                     // ── 行为设置 ──
                     _SectionTitle(icon: Icons.tune, title: '行为'),

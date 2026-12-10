@@ -13,7 +13,7 @@ enum NovelFont { system, serif, sans, kai, mono }
 enum NovelPadding { compact, standard, wide }
 
 /// 翻页模式
-enum NovelPageMode { scroll, swipe }
+enum NovelPageMode { scroll, swipe, realistic }
 
 /// 自动滚动速度
 enum AutoScrollSpeed { slow, medium, fast }
@@ -140,6 +140,16 @@ class NovelSettings {
   /// 开启后，滚动模式也按左 / 中 / 右点击区域执行配置动作。
   final bool tapZonesInScrollMode;
 
+  /// 仿真翻页纸张音效
+  final bool pageFlipSound;
+
+  /// 仿真翻页在横屏/平板宽屏时自动双页实体书摊开
+  final bool doublePageInLandscape;
+
+  /// 是否为分页阅读模式（左右翻页或仿真翻页）
+  bool get isPagedMode =>
+      pageMode == NovelPageMode.swipe || pageMode == NovelPageMode.realistic;
+
   const NovelSettings({
     this.fontSize = 18,
     this.lineHeight = 1.8,
@@ -152,6 +162,8 @@ class NovelSettings {
     this.centerTapAction = NovelTapAction.menu,
     this.rightTapAction = NovelTapAction.nextPage,
     this.tapZonesInScrollMode = false,
+    this.pageFlipSound = true,
+    this.doublePageInLandscape = true,
   });
 
   NovelSettings copyWith({
@@ -166,6 +178,8 @@ class NovelSettings {
     NovelTapAction? centerTapAction,
     NovelTapAction? rightTapAction,
     bool? tapZonesInScrollMode,
+    bool? pageFlipSound,
+    bool? doublePageInLandscape,
   }) {
     return NovelSettings(
       fontSize: fontSize ?? this.fontSize,
@@ -179,6 +193,9 @@ class NovelSettings {
       centerTapAction: centerTapAction ?? this.centerTapAction,
       rightTapAction: rightTapAction ?? this.rightTapAction,
       tapZonesInScrollMode: tapZonesInScrollMode ?? this.tapZonesInScrollMode,
+      pageFlipSound: pageFlipSound ?? this.pageFlipSound,
+      doublePageInLandscape:
+          doublePageInLandscape ?? this.doublePageInLandscape,
     );
   }
 
@@ -217,6 +234,9 @@ class NovelSettings {
       ),
       tapZonesInScrollMode:
           prefs.getBool('novel_tapZonesInScrollMode') ?? false,
+      pageFlipSound: prefs.getBool('novel_pageFlipSound') ?? true,
+      doublePageInLandscape:
+          prefs.getBool('novel_doublePageInLandscape') ?? true,
     );
   }
 
@@ -234,6 +254,8 @@ class NovelSettings {
     await prefs.setInt('novel_centerTapAction', centerTapAction.index);
     await prefs.setInt('novel_rightTapAction', rightTapAction.index);
     await prefs.setBool('novel_tapZonesInScrollMode', tapZonesInScrollMode);
+    await prefs.setBool('novel_pageFlipSound', pageFlipSound);
+    await prefs.setBool('novel_doublePageInLandscape', doublePageInLandscape);
   }
 
   String get cloudFontFamily {
@@ -367,6 +389,22 @@ class NovelSettings {
         return const Color(0xFFE0E0E0);
       case NovelTheme.white:
         return const Color(0xFFFFFFFF);
+    }
+  }
+
+  /// 仿真翻页纸张背面底色（略深于正面纸张，营造真实双面纸质感）
+  Color get backPaperColor {
+    switch (theme) {
+      case NovelTheme.night:
+        return const Color(0xFF222228);
+      case NovelTheme.day:
+        return const Color(0xFFF5EBD2);
+      case NovelTheme.green:
+        return const Color(0xFFB8E0BE);
+      case NovelTheme.gray:
+        return const Color(0xFFD3D3D3);
+      case NovelTheme.white:
+        return const Color(0xFFF2F2F4);
     }
   }
 

@@ -77,6 +77,13 @@ android {
             )
         }
     }
+
+    // 对 APK 中的原生 .so 库启用压缩（AGP 8 默认 STORE 零压缩，会使单架构包增大约 37 MB）
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 flutter {

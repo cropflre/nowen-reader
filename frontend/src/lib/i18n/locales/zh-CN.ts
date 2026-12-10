@@ -302,6 +302,7 @@ const zhCN = {
     pageMode: "翻页方式",
     pageModeScroll: "上下滚动",
     pageModeSwipe: "左右翻页",
+    pageModeRealistic: "仿真翻页",
     autoScrollSpeed: "自动翻页速度",
     speedSlow: "慢速",
     speedMedium: "中速",
@@ -394,9 +395,9 @@ const zhCN = {
     moreInfo: "详情",
     fullscreen: "全屏",
     exitFullscreen: "退出全屏",
-    realisticFlip: "真实翻页（实验）",
-    exitRealisticFlip: "关闭真实翻页",
-    realisticFlipDisabledNovel: "小说暂不支持真实翻页",
+    realisticFlip: "超级仿真翻页",
+    exitRealisticFlip: "关闭仿真翻页",
+    realisticFlipDisabledNovel: "请在小说排版设置中选择仿真翻页",
     realisticFlipDisabledPdf: "PDF 暂不支持真实翻页",
     realisticFlipDisabledWebtoon: "长条模式暂不支持真实翻页",
     realisticFlipDisabledInsufficientPages: "页数不足",
@@ -1665,6 +1666,7 @@ export interface Translations {
     pageMode: string;
     pageModeScroll: string;
     pageModeSwipe: string;
+    pageModeRealistic: string;
     autoScrollSpeed: string;
     speedSlow: string;
     speedMedium: string;

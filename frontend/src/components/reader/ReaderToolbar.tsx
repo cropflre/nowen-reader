@@ -239,12 +239,12 @@ export default function ReaderToolbar({
                 <Maximize className="h-4 w-4" />
               )}
             </button>
-            {/* Realistic flip toggle — desktop only, experimental */}
+            {/* Realistic flip toggle */}
             {onToggleRealisticFlip && canUseRealisticFlip && (
               <button
                 onClick={onToggleRealisticFlip}
                 className={`hidden sm:flex reader-toolbar-button h-9 w-9 shrink-0 ${realisticFlipEnabled ? "reader-toolbar-button-active !text-accent" : ""}`}
-                title={realisticFlipEnabled ? (t.readerToolbar?.exitRealisticFlip || "关闭真实翻页") : (t.readerToolbar?.realisticFlip || "真实翻页（实验）")}
+                title={realisticFlipEnabled ? (t.readerToolbar?.exitRealisticFlip || "关闭仿真翻页") : (t.readerToolbar?.realisticFlip || "仿真翻页")}
               >
                 <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
               </button>
@@ -307,14 +307,19 @@ export default function ReaderToolbar({
                       <span>{isImmersive ? "退出沉浸" : "沉浸模式"}</span>
                     </button>
                   )}
-{onToggleRealisticFlip && (
+                  {onToggleRealisticFlip && (
                     <button
                       onClick={() => { if (canUseRealisticFlip) { onToggleRealisticFlip(); setShowMoreMenu(false); } }}
                       disabled={!canUseRealisticFlip && !realisticFlipEnabled}
                       title={realisticFlipDisabledReason || undefined}
+                      className={`flex w-full items-center gap-2.5 px-3.5 py-2.5 text-sm transition-colors disabled:opacity-40 ${
+                        realisticFlipEnabled
+                          ? "text-accent bg-accent/10"
+                          : "reader-text-secondary hover:bg-white/[0.06] hover:text-white"
+                      }`}
                     >
-                      <span className="font-mono text-xs">~</span>
-                      <span>{realisticFlipEnabled ? (t.readerToolbar?.exitRealisticFlip || "关闭真实翻页") : (t.readerToolbar?.realisticFlip || "真实翻页（实验）")}</span>
+                      <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+                      <span>{realisticFlipEnabled ? (t.readerToolbar?.exitRealisticFlip || "关闭仿真翻页") : (t.readerToolbar?.realisticFlip || "仿真翻页")}</span>
                       {realisticFlipDisabledReason && !canUseRealisticFlip && !realisticFlipEnabled && (
                         <span className="ml-auto text-[10px] text-white/35 truncate max-w-[140px]" title={realisticFlipDisabledReason}>
                           {realisticFlipDisabledReason}

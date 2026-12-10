@@ -33,6 +33,8 @@ void main() {
     final zh = AppLocalizations(const Locale('zh'));
     final en = AppLocalizations(const Locale('en'));
 
+    expect(zh.appTitle, '弄文阅读');
+    expect(en.appTitle, 'NowenReader');
     expect(
       zh.format('audiobook_server_ready_provider', {'provider': 'edge'}),
       '服务器神经语音可用（edge）',

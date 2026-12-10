@@ -304,7 +304,7 @@ const Map<String, String> _zhStrings = {
   'vp_preview': '试听',
 
   // 通用与时间
-  'app_title': 'NowenReader',
+  'app_title': '弄文阅读',
   'app_subtitle': '漫画/小说阅读器',
   'cancel': '取消',
   'confirm': '确定',

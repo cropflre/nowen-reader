@@ -120,11 +120,24 @@ export const paddingOptions = [
 ];
 
 // 翻页模式
-export type PageMode = "scroll" | "swipe";
+export type PageMode = "scroll" | "swipe" | "realistic";
 export const pageModeOptions = [
   { value: "scroll" as PageMode, labelKey: "pageModeScroll" as const },
   { value: "swipe" as PageMode, labelKey: "pageModeSwipe" as const },
+  { value: "realistic" as PageMode, labelKey: "pageModeRealistic" as const },
 ];
+
+export function isPageMode(value: unknown): value is PageMode {
+  return pageModeOptions.some((option) => option.value === value);
+}
+
+export function loadWebNovelPageMode(): PageMode {
+  if (typeof window === "undefined") return "scroll";
+  const saved = localStorage.getItem("textReaderPageMode");
+  if (saved === "realistic") return saved;
+  if (localStorage.getItem("nowen-reader:web-novel-pagemode-v2") !== "1") return "scroll";
+  return isPageMode(saved) ? saved : "scroll";
+}
 
 // 划线标注类型
 interface TextHighlight {

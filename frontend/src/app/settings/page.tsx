@@ -37,6 +37,7 @@ import { useAuth } from "@/lib/auth-context";
 import { formatAppVersion } from "@/lib/version";
 import { useReaderOptions } from "@/hooks/useReaderOptions";
 import { getReaderPreferences, saveReaderPreference } from "@/api/readerAssets";
+import { isPageMode, loadWebNovelPageMode, type PageMode } from "@/components/reader/text-reader-themes";
 import { defaultReaderOptions } from "@/types/reader";
 import communityQr from "@/assets/about/nowen-lab-wechat.jpg";
 import qqGroupQr from "@/assets/about/nowen-qq-group.png";
@@ -495,11 +496,7 @@ function ReaderPreferencesPanel() {
   const { locale, setLocale } = useLocale();
   const [resetConfirm, setResetConfirm] = useState(false);
   const remoteGlobalNovelRef = useRef<Record<string, unknown>>({});
-  const [novelPageMode, setNovelPageMode] = useState<"scroll" | "swipe">(() => {
-    if (typeof window === "undefined") return "scroll";
-    if (localStorage.getItem("nowen-reader:web-novel-pagemode-v2") !== "1") return "scroll";
-    return localStorage.getItem("textReaderPageMode") === "swipe" ? "swipe" : "scroll";
-  });
+  const [novelPageMode, setNovelPageMode] = useState<PageMode>(loadWebNovelPageMode);
   const [privacyEnabled, setPrivacyEnabled] = useState(() =>
     typeof window !== "undefined" && localStorage.getItem("privacy:enabled") === "true"
   );
@@ -516,7 +513,7 @@ function ReaderPreferencesPanel() {
         if (cancelled) return;
         const remote = res.globalNovel && typeof res.globalNovel === "object" ? res.globalNovel : {};
         remoteGlobalNovelRef.current = { ...remote };
-        if (remote.webPageMode === "scroll" || remote.webPageMode === "swipe") {
+        if (isPageMode(remote.webPageMode)) {
           setNovelPageMode(remote.webPageMode);
           try {
             localStorage.setItem("textReaderPageMode", remote.webPageMode);
@@ -532,7 +529,7 @@ function ReaderPreferencesPanel() {
     };
   }, [user?.id]);
 
-  const handleNovelPageModeChange = (val: "scroll" | "swipe") => {
+  const handleNovelPageModeChange = (val: PageMode) => {
     setNovelPageMode(val);
     try {
       localStorage.setItem("textReaderPageMode", val);
@@ -633,11 +630,14 @@ function ReaderPreferencesPanel() {
             </div>
             <select
               value={novelPageMode}
-              onChange={(e) => handleNovelPageModeChange(e.target.value === "swipe" ? "swipe" : "scroll")}
+              onChange={(e) => {
+                if (isPageMode(e.target.value)) handleNovelPageModeChange(e.target.value);
+              }}
               className="h-9 w-full rounded-lg border border-border/50 bg-card/60 px-3 text-sm outline-none focus:border-accent/40 sm:w-56"
             >
               <option value="scroll">上下滚动（长条滚动，推荐）</option>
               <option value="swipe">左右翻页</option>
+              <option value="realistic">仿真翻页</option>
             </select>
           </div>
 
@@ -678,8 +678,8 @@ function ReaderPreferencesPanel() {
           {/* Page flip effect */}
           <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div>
-              <div className="text-sm font-medium text-foreground">翻页效果 <span className="ml-1 inline-flex items-center rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400 border border-amber-500/20">实验</span></div>
-              <div className="text-xs text-muted">真实翻页仅适用于图片漫画的单页/双页模式；小屏、PDF、小说、Webtoon 和减少动态效果模式下会自动禁用。</div>
+              <div className="text-sm font-medium text-foreground">超级仿真翻页</div>
+              <div className="text-xs text-muted">支持单页卷曲与双页实体书摊开，移动端和桌面端均可实时跟手拖拽翻页（长条、PDF 与减少动态效果模式下自动回退）。</div>
             </div>
             <select
               value={options.pageFlipEffect}
@@ -687,9 +687,28 @@ function ReaderPreferencesPanel() {
               className="h-9 w-full rounded-lg border border-border/50 bg-card/60 px-3 text-sm outline-none transition-colors focus:border-accent/50 sm:w-56"
             >
               <option value="none">关闭</option>
-              <option value="realistic">真实翻页（实验）</option>
+              <option value="realistic">超级仿真翻页</option>
             </select>
           </div>
+
+          {options.pageFlipEffect === "realistic" && (
+            <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <div>
+                <div className="text-sm font-medium text-foreground">翻页纸张音效</div>
+                <div className="text-xs text-muted">仿真翻页时播放实时合成的纸张摩擦与落页音效。</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="翻页纸张音效"
+                aria-checked={options.pageFlipSound ?? true}
+                onClick={() => updateOptions({ pageFlipSound: !(options.pageFlipSound ?? true) })}
+                className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${(options.pageFlipSound ?? true) ? "bg-accent" : "bg-muted/30"}`}
+              >
+                <span className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${(options.pageFlipSound ?? true) ? "translate-x-5" : "translate-x-0.5"}`} />
+              </button>
+            </div>
+          )}
 
           {/* Toggle: progress tracking */}
           {[

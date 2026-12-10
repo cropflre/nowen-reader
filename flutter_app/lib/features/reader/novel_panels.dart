@@ -390,6 +390,7 @@ class SettingsPanel extends StatelessWidget {
   static const _pageModeOptions = [
     (NovelPageMode.scroll, '上下滚动'),
     (NovelPageMode.swipe, '左右翻页'),
+    (NovelPageMode.realistic, '仿真翻页'),
   ];
 
   @override
@@ -574,6 +575,37 @@ class SettingsPanel extends StatelessWidget {
                   isDark,
                   (v) => onChanged(settings.copyWith(pageMode: v)),
                 ),
+                if (settings.pageMode == NovelPageMode.realistic) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilterChip(
+                        label: Text(
+                          '翻页音效',
+                          style: TextStyle(fontSize: 12, color: textColor),
+                        ),
+                        selected: settings.pageFlipSound,
+                        selectedColor: primary.withAlpha(45),
+                        checkmarkColor: primary,
+                        onSelected: (v) =>
+                            onChanged(settings.copyWith(pageFlipSound: v)),
+                      ),
+                      FilterChip(
+                        label: Text(
+                          '横屏双页摊开',
+                          style: TextStyle(fontSize: 12, color: textColor),
+                        ),
+                        selected: settings.doublePageInLandscape,
+                        selectedColor: primary.withAlpha(45),
+                        checkmarkColor: primary,
+                        onSelected: (v) => onChanged(
+                            settings.copyWith(doublePageInLandscape: v)),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 12),
 
                 // 自动滚动速度

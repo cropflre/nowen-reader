@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/app_localizations.dart';
+import '../data/models/server_branding.dart';
 import '../data/providers/locale_provider.dart';
 import '../data/providers/server_route_provider.dart';
 import '../data/providers/server_branding_provider.dart';
@@ -50,7 +51,9 @@ class _NowenReaderAppState extends ConsumerState<NowenReaderApp>
     final languageMode = ref.watch(appLocaleProvider);
 
     return MaterialApp.router(
-      title: branding.name,
+      onGenerateTitle: (context) => branding.name == ServerBranding.defaultName
+          ? AppLocalizations.of(context).appTitle
+          : branding.name,
       debugShowCheckedModeBanner: false,
       locale: languageMode.locale,
       theme: AppTheme.buildTheme(themeSettings.lightPalette.tokens),

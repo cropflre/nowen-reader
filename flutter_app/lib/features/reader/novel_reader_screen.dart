@@ -31,6 +31,7 @@ import 'novel_tap_zone_settings.dart';
 import 'novel_content.dart';
 import 'novel_html_content.dart';
 import 'novel_html_pages.dart';
+import 'novel_realistic_curl_stage.dart';
 
 /// 按段落分割纯文本章节，HTML 章节返回空列表以避免无谓分割开销。
 List<String> splitNovelTextParagraphs(String content, String? mimeType) {
@@ -108,9 +109,11 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   bool _exiting = false;
   final ScrollController _scrollController = ScrollController();
 
-  // 左右翻页(swipe)模式状态
+  // 左右翻页(swipe) / 仿真翻页(realistic)模式状态
   int _swipePage = 0;
   int _swipeTotalPages = 1;
+  final NovelRealisticCurlController _curlController =
+      NovelRealisticCurlController();
 
   // 章节目录列表
   List<Map<String, dynamic>> _chapters = [];
@@ -289,7 +292,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
       chapter: _currentChapter,
       page: _swipePage,
       totalPages: _swipeTotalPages,
-      swipe: _settings.pageMode == NovelPageMode.swipe,
+      swipe: _settings.isPagedMode,
       ratio: _currentBookmarkPositionRatio(),
       updatedAt: DateTime.now(),
     );
@@ -326,19 +329,23 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     if (event is! KeyDownEvent) return false;
     final key = event.logicalKey;
 
-    // ← / A: 上一章
+    // ← / A: 上一页 / 上一章
     if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.keyA) {
-      if (_settings.pageMode == NovelPageMode.swipe) {
+      if (_settings.pageMode == NovelPageMode.realistic) {
+        _curlController.flipPrevious();
+      } else if (_settings.pageMode == NovelPageMode.swipe) {
         _swipePrevPage();
       } else {
         _prevChapter();
       }
       return true;
     }
-    // → / D: 下一章
+    // → / D: 下一页 / 下一章
     if (key == LogicalKeyboardKey.arrowRight ||
         key == LogicalKeyboardKey.keyD) {
-      if (_settings.pageMode == NovelPageMode.swipe) {
+      if (_settings.pageMode == NovelPageMode.realistic) {
+        _curlController.flipNext();
+      } else if (_settings.pageMode == NovelPageMode.swipe) {
         _swipeNextPage();
       } else {
         _nextChapter();
@@ -368,9 +375,11 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
       }
       return true;
     }
-    // Space: 翻页（swipe模式下一页，scroll模式滚动一屏）
+    // Space: 翻页（分页模式下一页，scroll模式滚动一屏）
     if (key == LogicalKeyboardKey.space) {
-      if (_settings.pageMode == NovelPageMode.swipe) {
+      if (_settings.pageMode == NovelPageMode.realistic) {
+        _curlController.flipNext();
+      } else if (_settings.pageMode == NovelPageMode.swipe) {
         _swipeNextPage();
       } else if (_scrollController.hasClients) {
         _scrollController.animateTo(
@@ -600,7 +609,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     final range = _highlightTextRange;
     final context = _listeningParagraphKey.currentContext;
     if (!mounted ||
-        _settings.pageMode != NovelPageMode.swipe ||
+        !_settings.isPagedMode ||
         metrics == null ||
         metrics.pages.isEmpty ||
         range == null ||
@@ -715,6 +724,25 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
 
   void _startAutoScrollTimer() {
     _autoScrollTimer?.cancel();
+    if (_settings.isPagedMode) {
+      // 分页/仿真模式下按速度定时自动翻页：1=慢(14秒), 2=中(9秒), 3=快(5秒)
+      final seconds = _settings.autoScrollSpeed == 1
+          ? 14
+          : _settings.autoScrollSpeed == 2
+              ? 9
+              : 5;
+      _autoScrollTimer = Timer.periodic(Duration(seconds: seconds), (_) {
+        if (_chapterLoading || !mounted) return;
+        if (_swipePage >= _swipeTotalPages - 1 &&
+            _currentChapter >= _totalChapters - 1) {
+          _autoScrollTimer?.cancel();
+          setState(() => _autoScrolling = false);
+          return;
+        }
+        _nextReadingPage();
+      });
+      return;
+    }
     // 速度映射：1=慢(1px/50ms), 2=中(2px/50ms), 3=快(4px/50ms)
     final speedPx = _settings.autoScrollSpeed == 1
         ? 1.0
@@ -790,7 +818,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   }
 
   double _currentBookmarkPositionRatio() {
-    if (_settings.pageMode == NovelPageMode.swipe) {
+    if (_settings.isPagedMode) {
       return _swipeTotalPages > 1 ? _swipePage / (_swipeTotalPages - 1) : 0;
     }
     if (!_scrollController.hasClients) return 0;
@@ -1014,7 +1042,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
         serverLastReadPage: lastReadPage,
         serverPositionRatio: serverRatio,
         serverReadAt: parseServerTimestamp(comicData['lastReadAt']),
-        defaultSwipe: _settings.pageMode == NovelPageMode.swipe,
+        defaultSwipe: _settings.isPagedMode,
       );
       final startChapter = decision.startChapter;
       final initialRatio = decision.initialRatio;
@@ -1190,7 +1218,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     if (!mounted ||
         _chapterLoading ||
         _htmlPreparing ||
-        _settings.pageMode != NovelPageMode.swipe) {
+        !_settings.isPagedMode) {
       return;
     }
     final pages = metrics.pages.length;
@@ -1284,7 +1312,9 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   }
 
   void _previousReadingPage() {
-    if (_settings.pageMode == NovelPageMode.swipe) {
+    if (_settings.pageMode == NovelPageMode.realistic) {
+      _curlController.flipPrevious();
+    } else if (_settings.pageMode == NovelPageMode.swipe) {
       _swipePrevPage();
     } else {
       _scrollReadingPage(forward: false);
@@ -1292,7 +1322,9 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
   }
 
   void _nextReadingPage() {
-    if (_settings.pageMode == NovelPageMode.swipe) {
+    if (_settings.pageMode == NovelPageMode.realistic) {
+      _curlController.flipNext();
+    } else if (_settings.pageMode == NovelPageMode.swipe) {
       _swipeNextPage();
     } else {
       _scrollReadingPage(forward: true);
@@ -1451,7 +1483,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     final ratio = rawRatio.clamp(0.0, 1.0).toDouble();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (_settings.pageMode == NovelPageMode.swipe) {
+      if (_settings.isPagedMode) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           final target = (ratio * max(0, _swipeTotalPages - 1)).round();
@@ -1481,7 +1513,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
         chapter: _currentChapter,
         page: _swipePage,
         totalPages: _swipeTotalPages,
-        swipe: _settings.pageMode == NovelPageMode.swipe,
+        swipe: _settings.isPagedMode,
         ratio: _currentBookmarkPositionRatio(),
         updatedAt: DateTime.now());
     final oldSpeed = _settings.autoScrollSpeed;
@@ -1490,6 +1522,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     final oldLineHeight = _settings.lineHeight;
     final oldPadding = _settings.padding;
     final oldFont = _settings.font;
+    final oldDoubleLandscape = _settings.doublePageInLandscape;
     setState(() => _settings = s);
     s.save();
     if (_userId.isNotEmpty) {
@@ -1513,11 +1546,12 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
       if (s.pageMode == NovelPageMode.scroll) {
         _restoreScrollPosition();
       }
-    } else if (s.pageMode == NovelPageMode.swipe &&
+    } else if (s.isPagedMode &&
         (s.fontSize != oldFontSize ||
             s.lineHeight != oldLineHeight ||
             s.padding != oldPadding ||
-            s.font != oldFont)) {
+            s.font != oldFont ||
+            s.doublePageInLandscape != oldDoubleLandscape)) {
       // 排版变化后按章内比例恢复，避免丢失正在阅读的位置。
       _positionToRestore = position;
       _swipePage = 0;
@@ -2160,7 +2194,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
       _followedSegment = followKey;
       final count = paragraphs.length;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_settings.pageMode == NovelPageMode.swipe) {
+        if (_settings.isPagedMode) {
           _followSwipeHighlight();
         } else {
           _followListeningParagraph(highlight.paragraph, count);
@@ -2239,6 +2273,54 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
           )),
           const SizedBox(height: 20),
         ];
+
+    // ====== 超级仿真翻页(realistic)模式 ======
+    if (_settings.pageMode == NovelPageMode.realistic) {
+      return LayoutBuilder(builder: (context, constraints) {
+        final generation = _chapterLoadGeneration;
+        final pageHeight = max(1.0, constraints.maxHeight - 18 - 36);
+        return NovelRealisticCurlStage(
+          key: ValueKey('novel-realistic-curl-$generation'),
+          page: _swipePage,
+          totalPages: _swipeTotalPages,
+          chapterLoadGeneration: generation,
+          settings: _settings,
+          controller: _curlController,
+          onMetrics: (metrics) {
+            if (generation == _chapterLoadGeneration) {
+              _onHtmlPageMetrics(metrics);
+            }
+          },
+          onPageChanged: (targetPage) =>
+              _goToSwipePage(targetPage, animate: false),
+          onNextChapter: () {
+            if (_currentChapter < _totalChapters - 1) {
+              _loadChapter(_currentChapter + 1);
+            }
+          },
+          onPrevChapter: () {
+            if (_currentChapter > 0) {
+              final chapter = _currentChapter - 1;
+              _loadChapter(
+                chapter,
+                position: NovelReadingPosition(
+                  chapter: chapter,
+                  page: 0,
+                  totalPages: 1,
+                  swipe: true,
+                  ratio: 1,
+                  updatedAt: DateTime.now(),
+                ),
+              );
+            }
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: contentWidgets(maxImageHeight: pageHeight),
+          ),
+        );
+      });
+    }
 
     // ====== 左右翻页(swipe)模式 ======
     if (_settings.pageMode == NovelPageMode.swipe) {
@@ -2369,7 +2451,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     }
     final canListen = _listeningSession.available;
     final Widget child;
-    if (_settings.pageMode == NovelPageMode.swipe) {
+    if (_settings.isPagedMode) {
       child = GestureDetector(
         onLongPress: canListen ? () => _showListenFromHere(index) : null,
         child: Text.rich(span),

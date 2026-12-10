@@ -505,6 +505,28 @@ export default function ReaderOptionsPanel({
                 />
               </div>
 
+              {/* 仿真翻页效果 */}
+              {!options.infiniteScroll && (
+                <>
+                  <Toggle
+                    checked={options.pageFlipEffect === "realistic"}
+                    onToggle={(v) =>
+                      onChange({ pageFlipEffect: v ? "realistic" : "none" })
+                    }
+                    label="超级仿真翻页"
+                    desc="3D 纸张卷曲、动态阴影高光、单页/双页书脊摊开"
+                  />
+                  {options.pageFlipEffect === "realistic" && (
+                    <Toggle
+                      checked={options.pageFlipSound ?? true}
+                      onToggle={(v) => onChange({ pageFlipSound: v })}
+                      label="翻页纸张音效"
+                      desc="翻页时播放轻柔逼真的纸张沙沙声"
+                    />
+                  )}
+                </>
+              )}
+
               {/* 页码指示器 */}
               <Toggle
                 checked={options.headerVisible}

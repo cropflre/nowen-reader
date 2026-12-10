@@ -144,6 +144,16 @@ jobs:
             if grep -q application-debuggable "$RUNNER_TEMP/apk-badging.txt"; then
               echo 'Debuggable APK is not a release artifact'; exit 1
             fi
+            grep -F "application-label:'NowenReader'" "$RUNNER_TEMP/apk-badging.txt" >/dev/null || {
+              echo "Missing default English launcher label 'NowenReader' in $abi APK"
+              grep '^application-label' "$RUNNER_TEMP/apk-badging.txt"
+              exit 1
+            }
+            grep -F "application-label-zh:'弄文阅读'" "$RUNNER_TEMP/apk-badging.txt" >/dev/null || {
+              echo "Missing Chinese launcher label '弄文阅读' in $abi APK"
+              grep '^application-label' "$RUNNER_TEMP/apk-badging.txt"
+              exit 1
+            }
             cp "$apk" "dist/android/nowen-reader-v${VERSION}-${abi}.apk"
           done
           printf '%s\n' "$expected" > dist/android/android-signing-cert.sha256
