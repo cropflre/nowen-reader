@@ -10,6 +10,9 @@ class OfflineAudioPlan {
     required this.toChapter,
     required this.requestedAt,
     this.multiVoice = true,
+    this.reuseAiScript = true,
+    this.narratorVoice = '',
+    this.narratorProvider = '',
   });
 
   static const modeNext10 = 'next10';
@@ -25,6 +28,9 @@ class OfflineAudioPlan {
   final int toChapter;
   final DateTime requestedAt;
   final bool multiVoice;
+  final bool reuseAiScript;
+  final String narratorVoice;
+  final String narratorProvider;
 
   int get chapterCount => toChapter > fromChapter ? toChapter - fromChapter : 0;
 
@@ -36,8 +42,12 @@ class OfflineAudioPlan {
     required int fromChapter,
     required int totalChapters,
     bool multiVoice = true,
+    bool reuseAiScript = true,
+    String narratorVoice = '',
+    String narratorProvider = '',
   }) {
-    final start = fromChapter.clamp(0, totalChapters > 0 ? totalChapters - 1 : 0);
+    final start =
+        fromChapter.clamp(0, totalChapters > 0 ? totalChapters - 1 : 0);
     final count = switch (mode) {
       modeNext10 => 10,
       modeNext30 => 30,
@@ -51,6 +61,9 @@ class OfflineAudioPlan {
           : (start + count).clamp(0, totalChapters),
       requestedAt: DateTime.now(),
       multiVoice: multiVoice,
+      reuseAiScript: reuseAiScript,
+      narratorVoice: narratorVoice,
+      narratorProvider: narratorProvider,
     );
   }
 
@@ -60,6 +73,9 @@ class OfflineAudioPlan {
         'toChapter': toChapter,
         'requestedAt': requestedAt.toIso8601String(),
         'multiVoice': multiVoice,
+        'reuseAiScript': reuseAiScript,
+        if (narratorVoice.isNotEmpty) 'narratorVoice': narratorVoice,
+        if (narratorProvider.isNotEmpty) 'narratorProvider': narratorProvider,
       };
 
   /// 容错解析：字段缺失或类型不对时返回 null（视为没有音频计划）。
@@ -78,6 +94,13 @@ class OfflineAudioPlan {
       requestedAt: DateTime.tryParse('${json['requestedAt'] ?? ''}') ??
           DateTime.fromMillisecondsSinceEpoch(0),
       multiVoice: json['multiVoice'] != false,
+      reuseAiScript: json['reuseAiScript'] != false,
+      narratorVoice: json['narratorVoice'] is String
+          ? json['narratorVoice'] as String
+          : '',
+      narratorProvider: json['narratorProvider'] is String
+          ? json['narratorProvider'] as String
+          : '',
     );
   }
 }
@@ -137,9 +160,8 @@ class OfflineBookManifest {
       isNovel: json['isNovel'] == true,
       totalChapters: json['totalChapters'] as int? ?? 0,
       chapterTitles: chapterTitles,
-      cachedAt:
-          DateTime.tryParse(json['cachedAt']?.toString() ?? '') ??
-              DateTime.now(),
+      cachedAt: DateTime.tryParse(json['cachedAt']?.toString() ?? '') ??
+          DateTime.now(),
       audio: OfflineAudioPlan.tryParse(json['audio']),
     );
   }

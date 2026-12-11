@@ -11,6 +11,7 @@ class AudioBookPreferences {
     this.enginePreference = AudioBookEnginePreference.auto,
     this.aiScript = false,
     this.multiVoice = true,
+    this.serverVoice,
   });
 
   static const _engineKey = 'audiobook_engine_preference_v1';
@@ -27,7 +28,47 @@ class AudioBookPreferences {
   /// 多角色音色（关闭后全部使用旁白音色）。
   final bool multiVoice;
 
-  static Future<AudioBookPreferences> load() async {
+  /// Voice IDs belong to a provider and are saved separately for each server.
+  final ({String provider, String id})? serverVoice;
+
+  String narratorFor(String? provider) {
+    final voice = serverVoice;
+    return voice != null && voice.provider == provider ? voice.id : '';
+  }
+
+  static String _voiceKey(String serverUrl) =>
+      'audiobook_server_voice_v1::${AudioBookResumeStore.normalizeServer(serverUrl)}';
+
+  static ({String provider, String id})? _readVoice(
+      SharedPreferences prefs, String serverUrl) {
+    if (serverUrl.isEmpty) return null;
+    final raw = prefs.getString(_voiceKey(serverUrl));
+    if (raw == null) return null;
+    try {
+      final data = jsonDecode(raw);
+      if (data
+          case {'provider': final String provider, 'id': final String id}) {
+        return (provider: provider, id: id);
+      }
+    } on FormatException {
+      // A stale voice preference must not reset the rest of the settings.
+    }
+    return null;
+  }
+
+  static Future<void> setServerVoice(
+      String serverUrl, String provider, String id) async {
+    if (serverUrl.isEmpty || provider.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    final key = _voiceKey(serverUrl);
+    if (id.isEmpty) {
+      await prefs.remove(key);
+    } else {
+      await prefs.setString(key, jsonEncode({'provider': provider, 'id': id}));
+    }
+  }
+
+  static Future<AudioBookPreferences> load({String serverUrl = ''}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       return AudioBookPreferences(
@@ -35,6 +76,7 @@ class AudioBookPreferences {
             AudioBookEnginePreference.parse(prefs.getString(_engineKey)),
         aiScript: prefs.getBool(_aiScriptKey) ?? false,
         multiVoice: prefs.getBool(_multiVoiceKey) ?? true,
+        serverVoice: _readVoice(prefs, serverUrl),
       );
     } catch (_) {
       return const AudioBookPreferences();
@@ -113,8 +155,8 @@ class AudioBookResumeStore {
       {String userId = ''}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(key(serverUrl, comicId, userId: userId),
-          jsonEncode(point.toJson()));
+      await prefs.setString(
+          key(serverUrl, comicId, userId: userId), jsonEncode(point.toJson()));
     } catch (_) {
       // 断点写入失败不影响收听。
     }

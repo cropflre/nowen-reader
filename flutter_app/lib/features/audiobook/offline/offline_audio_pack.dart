@@ -10,13 +10,14 @@ import 'package:flutter/foundation.dart';
 import '../../../data/services/cache_service.dart';
 import '../../../data/services/offline_library_service.dart';
 import '../audiobook_models.dart';
+import '../audiobook_server_api.dart';
 import '../engine/audiobook_engine.dart';
 import '../engine/server_neural_engine.dart';
 
 // ============================================================
 // 离线音频包（Track B）：<offline_cache>/<comicId>/audio/<chapterIndex>/
 //   manifest.json —— 与服务端章节清单同构，segments[].file 指向本目录中的音频
-//   0000.mp3 0001.mp3 ...
+//   分段文件名包含音频 URL 的哈希，用于安全续传。
 // manifest.json 最后写入且带 complete=true，中断的章节不会被当成可用。
 // ============================================================
 
@@ -216,6 +217,13 @@ class OfflineAudioPackService extends ChangeNotifier {
     _notify(force: true);
     final base = serverUrl.replaceFirst(RegExp(r'/+$'), '');
     try {
+      var voice = '';
+      if (plan.narratorVoice.isNotEmpty) {
+        final status = await AudiobookServerApi(dio).status();
+        if (status.provider == plan.narratorProvider) {
+          voice = plan.narratorVoice;
+        }
+      }
       for (var chapter = plan.fromChapter;
           chapter < plan.toChapter;
           chapter++) {
@@ -232,7 +240,7 @@ class OfflineAudioPackService extends ChangeNotifier {
           job.chaptersDone++;
           continue;
         }
-        await _downloadChapter(dio, base, job, chapter);
+        await _downloadChapter(dio, base, job, chapter, voice);
         job.chaptersDone++;
         await _updateStats(comicId);
       }
@@ -304,23 +312,17 @@ class OfflineAudioPackService extends ChangeNotifier {
   }
 
   Future<AudioBookChapterScript> _fetchManifest(
-      Dio dio, OfflineAudioJob job, int chapter) async {
+      Dio dio, OfflineAudioJob job, int chapter, String voice) async {
     try {
-      final response = await dio.get<dynamic>(
-        '/comics/${Uri.encodeComponent(job.comicId)}/chapter/$chapter/audiobook/manifest',
-        queryParameters: {
-          'source': 'auto',
-          if (!job.plan.multiVoice) 'multiVoice': '0',
-        },
-        cancelToken: job.cancel,
-        options: Options(responseType: ResponseType.json),
+      final script = await AudiobookServerApi(dio).chapter(
+        job.comicId,
+        chapter,
+        // Reuse a cached AI script when requested; bulk downloads never generate one.
+        source: job.plan.reuseAiScript ? 'auto' : 'plain',
+        multiVoice: job.plan.multiVoice,
+        voice: voice,
+        cancel: job.cancel,
       );
-      final data = response.data;
-      if (data is! Map) {
-        throw const OfflineAudioException('failed', 'bad manifest');
-      }
-      final script = AudioBookChapterScript.fromJson(
-          data.map((key, value) => MapEntry('$key', value)));
       if (!script.tts.enabled ||
           script.segments.every((segment) => segment.audioUrl.isEmpty)) {
         throw OfflineAudioException('tts_unavailable', script.warning);
@@ -335,13 +337,14 @@ class OfflineAudioPackService extends ChangeNotifier {
     }
   }
 
-  Future<void> _downloadChapter(
-      Dio dio, String serverUrl, OfflineAudioJob job, int chapter) async {
+  Future<void> _downloadChapter(Dio dio, String serverUrl, OfflineAudioJob job,
+      int chapter, String voice) async {
     for (var attempt = 0;; attempt++) {
-      final script = await _fetchManifest(dio, job, chapter);
+      final script = await _fetchManifest(dio, job, chapter, voice);
       final dir = await store.chapterDirectory(job.comicId, chapter);
       await dir.create(recursive: true);
-      final ext = switch (script.tts.format.toLowerCase()) {
+      final format = script.tts.format.toLowerCase();
+      final ext = switch (format) {
         'opus' => 'ogg',
         'aac' => 'aac',
         'flac' => 'flac',
@@ -376,12 +379,15 @@ class OfflineAudioPackService extends ChangeNotifier {
             }
             final position = next++;
             final segment = playable[position];
-            final name = '${position.toString().padLeft(4, '0')}.$ext';
+            // Resume only audio matching this manifest's content and voice.
+            final key = sha256.convert(utf8.encode(segment.audioUrl));
+            final name = '${position.toString().padLeft(4, '0')}-$key.$ext';
             final file = File('${dir.path}/$name');
             if (!(await file.exists() && await file.length() > 0)) {
               try {
                 await _downloadSegment(
-                    dio, '$serverUrl${segment.audioUrl}', file, job.cancel);
+                    dio, '$serverUrl${segment.audioUrl}', file, job.cancel,
+                    pcm: format == 'pcm');
               } catch (_) {
                 failed = true;
                 rethrow;
@@ -424,7 +430,8 @@ class OfflineAudioPackService extends ChangeNotifier {
   }
 
   Future<void> _downloadSegment(
-      Dio dio, String url, File target, CancelToken cancel) async {
+      Dio dio, String url, File target, CancelToken cancel,
+      {required bool pcm}) async {
     final temp = File('${target.path}.part');
     for (var attempt = 0;; attempt++) {
       try {
@@ -459,6 +466,16 @@ class OfflineAudioPackService extends ChangeNotifier {
     if (await temp.length() == 0) {
       await temp.delete();
       throw const OfflineAudioException('failed', 'empty audio');
+    }
+    if (pcm) {
+      try {
+        final audio =
+            playableServerAudio(await temp.readAsBytes(), 'audio/pcm');
+        await temp.writeAsBytes(audio.bytes);
+      } on FormatException {
+        await temp.delete();
+        throw const OfflineAudioException('failed', 'invalid PCM');
+      }
     }
     await temp.rename(target.path);
   }

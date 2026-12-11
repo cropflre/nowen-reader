@@ -11,7 +11,7 @@ import '../../../data/services/cache_service.dart';
 import '../../../data/services/offline_library_service.dart';
 import '../../../l10n/app_localizations.dart';
 import '../audiobook_preferences.dart';
-import '../engine/server_neural_engine.dart';
+import '../audiobook_server_api.dart';
 import 'offline_audio_pack.dart';
 
 /// 离线下载方式的选择结果：[plan] 为 null 表示「仅文本」。
@@ -31,11 +31,16 @@ Future<OfflineDownloadChoice?> showOfflineDownloadSheet(
     showDragHandle: true,
     useSafeArea: true,
     isScrollControlled: true,
-    builder: (sheetContext) => _OfflineDownloadSheet(
-      apiClient: apiClient,
-      totalChapters: totalChapters,
-      fromChapter: fromChapter,
-      audioOnly: audioOnly,
+    builder: (sheetContext) => SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        child: _OfflineDownloadSheet(
+          apiClient: apiClient,
+          totalChapters: totalChapters,
+          fromChapter: fromChapter,
+          audioOnly: audioOnly,
+        ),
+      ),
     ),
   );
 }
@@ -65,8 +70,7 @@ class _OfflineDownloadSheetState extends State<_OfflineDownloadSheet> {
   void initState() {
     super.initState();
     _mode = widget.audioOnly ? OfflineAudioPlan.modeNext10 : 'text';
-    unawaited(
-        ServerNeuralEngine.fetchStatus(widget.apiClient.dio).then((status) {
+    unawaited(AudiobookServerApi(widget.apiClient.dio).status().then((status) {
       if (mounted) setState(() => _status = status);
     }));
   }
@@ -93,7 +97,11 @@ class _OfflineDownloadSheetState extends State<_OfflineDownloadSheet> {
       Navigator.pop(context, (plan: null));
       return;
     }
-    final preferences = await AudioBookPreferences.load();
+    final client = widget.apiClient;
+    final serverUrl = client.libraryServerUrl.isEmpty
+        ? client.baseUrl
+        : client.libraryServerUrl;
+    final preferences = await AudioBookPreferences.load(serverUrl: serverUrl);
     if (!mounted) return;
     Navigator.pop(context, (
       plan: OfflineAudioPlan.forMode(
@@ -101,6 +109,9 @@ class _OfflineDownloadSheetState extends State<_OfflineDownloadSheet> {
         fromChapter: widget.fromChapter,
         totalChapters: widget.totalChapters,
         multiVoice: preferences.multiVoice,
+        reuseAiScript: preferences.aiScript,
+        narratorVoice: preferences.narratorFor(_status?.provider),
+        narratorProvider: _status?.provider ?? '',
       ),
     ));
   }
@@ -201,11 +212,13 @@ class _OfflineDownloadSheetState extends State<_OfflineDownloadSheet> {
                   child: Text(l10n.cancel),
                 ),
                 const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: _mode != 'text' && !_audioAvailable
-                      ? null
-                      : () => unawaited(_confirm()),
-                  child: Text(l10n.translate('oa_start_download')),
+                Flexible(
+                  child: FilledButton(
+                    onPressed: _mode != 'text' && !_audioAvailable
+                        ? null
+                        : () => unawaited(_confirm()),
+                    child: Text(l10n.translate('oa_start_download')),
+                  ),
                 ),
               ],
             ),

@@ -6,27 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../audiobook_models.dart';
+import '../audiobook_server_api.dart';
 import '../audiobook_text.dart';
 import 'audiobook_engine.dart';
-
-/// /api/tts/status 的结果（canUse 为假或请求失败时不走在线神经语音）。
-class ServerTtsStatus {
-  const ServerTtsStatus({
-    required this.reachable,
-    this.enabled = false,
-    this.canUse = false,
-    this.provider = '',
-    this.format = '',
-  });
-
-  const ServerTtsStatus.unreachable() : this(reachable: false);
-
-  final bool reachable;
-  final bool enabled;
-  final bool canUse;
-  final String provider;
-  final String format;
-}
 
 /// 把 Dio 错误归类为引擎错误：连不上服务器视为离线，可降级到端侧/系统引擎。
 AudioBookEngineException audioBookErrorFromDio(DioException error) {
@@ -58,6 +40,7 @@ class ServerNeuralEngine extends AudioBookEngine {
     required String serverUrl,
     this.preferAiScript = false,
     this.multiVoice = true,
+    this.narratorVoice,
     Future<Directory> Function()? cacheRoot,
     this.maxCacheBytes = 200 * 1024 * 1024,
   })  : _dio = dio,
@@ -70,6 +53,7 @@ class ServerNeuralEngine extends AudioBookEngine {
   /// 使用 AI 多角色剧本（source=ai，可能消耗 Token；无权限时服务端自动回退规则分段）。
   final bool preferAiScript;
   final bool multiVoice;
+  final String Function()? narratorVoice;
   final Future<Directory> Function() _cacheRoot;
   final int maxCacheBytes;
 
@@ -85,51 +69,15 @@ class ServerNeuralEngine extends AudioBookEngine {
   @override
   AudioBookEngineKind get kind => AudioBookEngineKind.serverNeural;
 
-  static Future<ServerTtsStatus> fetchStatus(Dio dio,
-      {Duration timeout = const Duration(seconds: 5)}) async {
-    try {
-      final response = await dio.get<dynamic>(
-        '/tts/status',
-        options: Options(
-          sendTimeout: timeout,
-          receiveTimeout: timeout,
-          responseType: ResponseType.json,
-        ),
-      );
-      final data = response.data;
-      if (data is! Map) return const ServerTtsStatus(reachable: true);
-      return ServerTtsStatus(
-        reachable: true,
-        enabled: data['enabled'] == true,
-        canUse: data['canUse'] == true,
-        provider: '${data['provider'] ?? ''}',
-        format: '${data['format'] ?? ''}',
-      );
-    } on DioException catch (error) {
-      // 有 HTTP 响应说明网络可达（例如未登录、无权限）。
-      return ServerTtsStatus(reachable: error.response != null);
-    } catch (_) {
-      return const ServerTtsStatus.unreachable();
-    }
-  }
-
   @override
   Future<AudioBookChapterScript> loadScript(AudioBookChapterRef chapter) async {
     try {
-      final response = await _dio.get<dynamic>(
-        '/comics/${Uri.encodeComponent(chapter.comicId)}/chapter/${chapter.chapterIndex}/audiobook/manifest',
-        queryParameters: {
-          'source': preferAiScript ? 'ai' : 'auto',
-          if (!multiVoice) 'multiVoice': '0',
-        },
-        options: Options(responseType: ResponseType.json),
-      );
-      final data = response.data;
-      if (data is! Map) {
-        throw const AudioBookEngineException('failed', message: 'bad manifest');
-      }
-      final script = AudioBookChapterScript.fromJson(
-        data.map((key, value) => MapEntry(key.toString(), value)),
+      final script = await AudiobookServerApi(_dio).chapter(
+        chapter.comicId,
+        chapter.chapterIndex,
+        source: preferAiScript ? 'ai' : 'plain',
+        multiVoice: multiVoice,
+        voice: narratorVoice?.call() ?? '',
       );
       if (script.segments.isEmpty) {
         throw const AudioBookEngineException('failed', message: 'empty');
@@ -164,11 +112,11 @@ class ServerNeuralEngine extends AudioBookEngine {
     }
     final key = segment.audioKey.isNotEmpty
         ? segment.audioKey
-        : '${script.comicId}_${script.chapterIndex}_$index'.replaceAll(
-            RegExp(r'[^A-Za-z0-9_-]'), '_');
-    final ext = _extension(script.tts.format);
+        : '${script.comicId}_${script.chapterIndex}_$index'
+            .replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    final format = script.tts.format.toLowerCase();
     final path = await (_downloads[key] ??=
-        _download(segment.audioUrl, key, ext).whenComplete(() {
+        _download(segment.audioUrl, key, format).whenComplete(() {
       _downloads.remove(key);
     }));
     cancel.throwIfCancelled();
@@ -183,11 +131,12 @@ class ServerNeuralEngine extends AudioBookEngine {
         _ => 'mp3',
       };
 
-  Future<String> _download(String audioUrl, String key, String ext) async {
+  Future<String> _download(String audioUrl, String key, String format) async {
     final root = await _cacheRoot();
     final shard = key.length >= 2 ? key.substring(0, 2) : '00';
     final dir = Directory('${root.path}/$shard');
-    final file = File('${dir.path}/$key.$ext');
+    final basename = format == 'pcm' ? '${key}_converted' : key;
+    final file = File('${dir.path}/$basename.${_extension(format)}');
     if (await file.exists() && await file.length() > 0) {
       unawaited(file.setLastModified(DateTime.now()).catchError((_) {}));
       return file.path;
@@ -224,6 +173,16 @@ class ServerNeuralEngine extends AudioBookEngine {
     if (await temp.length() == 0) {
       await temp.delete();
       throw const AudioBookEngineException('failed', message: 'empty audio');
+    }
+    if (format == 'pcm') {
+      try {
+        final audio =
+            playableServerAudio(await temp.readAsBytes(), 'audio/pcm');
+        await temp.writeAsBytes(audio.bytes);
+      } on FormatException {
+        await temp.delete();
+        throw const AudioBookEngineException('failed', message: 'invalid PCM');
+      }
     }
     await temp.rename(file.path);
     return file.path;
