@@ -508,25 +508,25 @@ func calcDirSize(dirPath string) int64 {
 // ============================================================
 
 func quickSync() (added, removed int) {
-	added, removed, _ = quickSyncDetailed()
+	added, removed, _, _ = quickSyncDetailed()
 	return added, removed
 }
 
-func quickSyncDetailed() (added, removed int, addedIDs []string) {
+func quickSyncDetailed() (added, removed, updated int, addedIDs []string) {
 	matcher, err := currentScanExclusion()
 	if err != nil {
 		log.Printf("[quick-sync] Invalid exclusion rule: %v", err)
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 	libraries, err := store.GetScannableLibraries()
 	if err != nil {
 		log.Printf("[quick-sync] Failed to get libraries: %v", err)
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 	ownership, err := LoadLibraryOwnership()
 	if err != nil {
 		log.Printf("[quick-sync] Failed to build library ownership: %v", err)
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 
 	pathIdx, idxErr := store.LoadPathIDIndex()
@@ -581,7 +581,7 @@ func quickSyncDetailed() (added, removed int, addedIDs []string) {
 	}
 
 	if len(completeLibraries) == 0 {
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 
 	// ============================================================
@@ -591,18 +591,18 @@ func quickSyncDetailed() (added, removed int, addedIDs []string) {
 	tx, err := store.DB().Begin()
 	if err != nil {
 		log.Printf("[quick-sync] Failed to begin transaction: %v", err)
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 	defer tx.Rollback()
 
 	// 创建临时表（仅在本连接/事务中存在），包含 source/libraryId/relativePath 用于归属修复
 	if _, err := tx.Exec(`CREATE TEMP TABLE IF NOT EXISTS "_DiskFiles" ("id" TEXT PRIMARY KEY, "filename" TEXT, "title" TEXT, "fileSize" INTEGER, "source" TEXT, "libraryId" TEXT, "relativePath" TEXT)`); err != nil {
 		log.Printf("[quick-sync] Failed to create temp table: %v", err)
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 	if _, err := tx.Exec(`CREATE TEMP TABLE IF NOT EXISTS "_ScannedLibraries" ("id" TEXT PRIMARY KEY)`); err != nil {
 		log.Printf("[quick-sync] Failed to create scanned-library table: %v", err)
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 	// 清空临时表（防止上次残留）
 	tx.Exec(`DELETE FROM "_DiskFiles"`)
@@ -617,7 +617,7 @@ func quickSyncDetailed() (added, removed int, addedIDs []string) {
 	insertStmt, err := tx.Prepare(`INSERT OR IGNORE INTO "_DiskFiles" ("id", "filename", "title", "fileSize", "source", "libraryId", "relativePath") VALUES (?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		log.Printf("[quick-sync] Failed to prepare insert: %v", err)
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 	defer insertStmt.Close()
 
@@ -632,7 +632,7 @@ func quickSyncDetailed() (added, removed int, addedIDs []string) {
 	rows, err := tx.Query(`SELECT d."id", d."filename", d."title", d."fileSize" FROM "_DiskFiles" d LEFT JOIN "Comic" c ON d."id" = c."id" WHERE c."id" IS NULL`)
 	if err != nil {
 		log.Printf("[quick-sync] Failed to query new comics: %v", err)
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 	var toAdd []struct {
 		ID       string
@@ -653,6 +653,26 @@ func quickSyncDetailed() (added, removed int, addedIDs []string) {
 	}
 	rows.Close()
 
+	// SQL JOIN: 找出已入库但磁盘文件大小发生变化的记录（原地追加章节/更新文件）
+	var toRefresh []string
+	rowsModified, err := tx.Query(`
+		SELECT d."id"
+		FROM "_DiskFiles" d
+		JOIN "Comic" c ON d."id" = c."id"
+		WHERE d."fileSize" > 0 AND COALESCE(c."fileSize", 0) != d."fileSize"
+	`)
+	if err != nil {
+		log.Printf("[quick-sync] Failed to query modified comics: %v", err)
+	} else {
+		for rowsModified.Next() {
+			var id string
+			if rowsModified.Scan(&id) == nil {
+				toRefresh = append(toRefresh, id)
+			}
+		}
+		rowsModified.Close()
+	}
+
 	// SQL JOIN: 找出数据库有但磁盘没有的文件（过期待删除）
 	rows2, err := tx.Query(`
 		SELECT c."id", c."libraryId", COALESCE(NULLIF(c."relativePath", ''), c."filename")
@@ -663,7 +683,7 @@ func quickSyncDetailed() (added, removed int, addedIDs []string) {
 	`)
 	if err != nil {
 		log.Printf("[quick-sync] Failed to query stale comics: %v", err)
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 	var toRemove []string
 	for rows2.Next() {
@@ -732,8 +752,12 @@ func quickSyncDetailed() (added, removed int, addedIDs []string) {
 		}
 	}
 
-	if len(toAdd) > 0 || len(toRemove) > 0 {
-		log.Printf("[quick-sync] Added %d, removed %d", len(toAdd), len(toRemove))
+	if len(toRefresh) > 0 {
+		updated = refreshModifiedComics(toRefresh)
+	}
+
+	if len(toAdd) > 0 || len(toRemove) > 0 || updated > 0 {
+		log.Printf("[quick-sync] Added %d, removed %d, updated %d", len(toAdd), len(toRemove), updated)
 	}
 
 	if len(toAdd) > 0 {
@@ -743,7 +767,7 @@ func quickSyncDetailed() (added, removed int, addedIDs []string) {
 		}
 	}
 
-	return len(toAdd), len(toRemove), addedIDs
+	return len(toAdd), len(toRemove), updated, addedIDs
 }
 
 func recordDelegatedToAnotherLibrary(lib model.Library, relativePath string, ownership *LibraryOwnership) bool {
@@ -798,21 +822,16 @@ func fullSync() {
 							_ = store.UpdateComicPageCount(item.ID, -1)
 						}
 					}()
-					// For ebook archives already marked as comic in DB, count images instead of chapters
+					// Resolve chapter/page count while respecting per-book TXT chapter rules
+					// and comic-mode ebook overrides.
 					archiveType := archive.DetectType(item.Path)
-					var pageCount int
-					var countErr error
+					comicType := ""
 					if archive.IsEbookType(archiveType) {
-						// Check DB type: if comic, count embedded images; if novel, count chapters
-						comic, dbErr := store.GetComicByID(item.ID)
-						if dbErr == nil && comic != nil && comic.ComicType == "comic" {
-							pageCount, countErr = GetArchivePageCount(item.Path, true)
-						} else {
-							pageCount, countErr = GetArchivePageCount(item.Path)
+						if comic, dbErr := store.GetComicByID(item.ID); dbErr == nil && comic != nil {
+							comicType = comic.ComicType
 						}
-					} else {
-						pageCount, countErr = GetArchivePageCount(item.Path)
 					}
+					pageCount, countErr := ResolveAuthoritativePageCount(item.ID, item.Path, comicType)
 
 					if countErr != nil || pageCount <= 0 {
 						log.Printf("[full-sync] Failed to parse %s: %v", item.Filename, countErr)
@@ -1297,7 +1316,7 @@ func SyncComicsToDatabase() {
 	// 让紧接着的 quickSync 重新把里面的 .txt/.epub 等小说文件作为独立条目加回来。
 	repairMisclassifiedFolderComics()
 
-	added, _, addedIDs := quickSyncDetailed()
+	added, _, _, addedIDs := quickSyncDetailed()
 	if err := EnsureComicSeriesFresh(); err != nil {
 		log.Printf("[series] refresh after background scan failed: %v", err)
 	}
@@ -1337,6 +1356,7 @@ func SyncComicsToDatabase() {
 type SyncResult struct {
 	Added        int  `json:"added"`
 	Removed      int  `json:"removed"`
+	Updated      int  `json:"updated"`   // 原地文件变更并刷新章节/页数的数量
 	Moved        int  `json:"moved"`     // libraryId 修正数量
 	TypeFixed    int  `json:"typeFixed"` // 类型修正数量
 	CacheCleared bool `json:"cacheCleared"`
@@ -1367,8 +1387,8 @@ func ForceSyncComicsToDatabase() SyncResult {
 	// 修复历史脏数据
 	repairMisclassifiedFolderComics()
 
-	// 执行 quickSync（包含 libraryId 归属修复）
-	added, removed := quickSync()
+	// 执行 quickSync（包含 libraryId 归属修复与原地文件大小变更刷新）
+	added, removed, updated, _ := quickSyncDetailed()
 	updateDirMtimes()
 
 	// 清理服务端缓存
@@ -1392,11 +1412,12 @@ func ForceSyncComicsToDatabase() SyncResult {
 	// 重新检测已入库的 mobi/azw3 文件的内容类型
 	reclassified := RedetectEbookTypes()
 
-	log.Printf("[force-sync] Complete: added=%d, removed=%d, reclassified=%d", added, removed, reclassified)
+	log.Printf("[force-sync] Complete: added=%d, removed=%d, updated=%d, reclassified=%d", added, removed, updated, reclassified)
 
 	return SyncResult{
 		Added:        added,
 		Removed:      removed,
+		Updated:      updated,
 		CacheCleared: true,
 	}
 }
@@ -1483,7 +1504,7 @@ func startFSWatcher() {
 					return
 				}
 
-				// 只关注文件创建、删除和重命名事件
+				// 文件创建、删除和重命名事件触发目录同步；已有文件内容原地修改按单文件防抖刷新
 				if event.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
 					name := filepath.Base(event.Name)
 					root := scannerPathRoot(event.Name, roots)
@@ -1503,6 +1524,16 @@ func startFSWatcher() {
 					if config.IsSupportedFile(name) || config.IsImageFile(name) {
 						triggerDebouncedSync()
 					}
+				} else if event.Op&fsnotify.Write != 0 {
+					name := filepath.Base(event.Name)
+					if !config.IsSupportedFile(name) {
+						continue
+					}
+					root := scannerPathRoot(event.Name, roots)
+					if root == "" || matcher.matchesAbsolute(root, event.Name) {
+						continue
+					}
+					scheduleModifiedFileRefresh(event.Name)
 				}
 
 			case err, ok := <-watcher.Errors:
@@ -1735,7 +1766,7 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 		allFiles[i].LibraryID = libraryID
 	}
 
-	existing, err := store.GetComicIDsByLibraryID(libraryID)
+	existingSizes, err := store.GetComicFileSizesByLibraryID(libraryID)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to query existing comics: %w", err)
 	}
@@ -1748,8 +1779,8 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 	var toRemove []string
 	preservedInSkippedDirs := 0
 	if scanComplete {
-		existingIDs := make([]string, 0, len(existing))
-		for id := range existing {
+		existingIDs := make([]string, 0, len(existingSizes))
+		for id := range existingSizes {
 			if _, found := fileMap[id]; !found {
 				existingIDs = append(existingIDs, id)
 			}
@@ -1776,7 +1807,7 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 	// 只查询磁盘上发现的文件是否已存在于数据库（避免加载全库）
 	diskIDs := make([]string, 0, len(fileMap))
 	for id := range fileMap {
-		if _, ok := existing[id]; !ok {
+		if _, ok := existingSizes[id]; !ok {
 			diskIDs = append(diskIDs, id)
 		}
 	}
@@ -1797,24 +1828,29 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 		Title    string
 		FileSize int64
 	}
-	var toMove []string // 已在其他书库中的文件ID，需要移动到当前书库
+	var toMove []string    // 已在其他书库中的文件ID，需要移动到当前书库
+	var toRefresh []string // 已在当前书库中但磁盘大小发生变化的文件ID
 
 	for id, f := range fileMap {
-		if _, ok := existing[id]; !ok {
-			if otherLib, existsInOther := existingInOther[id]; existsInOther && otherLib != "" && otherLib != libraryID {
-				// 只有当文件物理路径确实属于当前书库根目录时才移动，防止重叠目录导致反复迁移
-				if fileBelongsToRootPaths(f.Filename, rootPaths, rootPathSet) {
-					toMove = append(toMove, id)
-				}
-			} else {
-				// 文件不存在，需要新增
-				toAdd = append(toAdd, struct {
-					ID       string
-					Filename string
-					Title    string
-					FileSize int64
-				}{ID: f.ID, Filename: f.Filename, Title: f.Title, FileSize: f.FileSize})
+		if oldSize, ok := existingSizes[id]; ok {
+			if f.FileSize > 0 && oldSize != f.FileSize {
+				toRefresh = append(toRefresh, id)
 			}
+			continue
+		}
+		if otherLib, existsInOther := existingInOther[id]; existsInOther && otherLib != "" && otherLib != libraryID {
+			// 只有当文件物理路径确实属于当前书库根目录时才移动，防止重叠目录导致反复迁移
+			if fileBelongsToRootPaths(f.Filename, rootPaths, rootPathSet) {
+				toMove = append(toMove, id)
+			}
+		} else {
+			// 文件不存在，需要新增
+			toAdd = append(toAdd, struct {
+				ID       string
+				Filename string
+				Title    string
+				FileSize int64
+			}{ID: f.ID, Filename: f.Filename, Title: f.Title, FileSize: f.FileSize})
 		}
 	}
 
@@ -1852,6 +1888,14 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 			return 0, 0, fmt.Errorf("failed to remove stale library records: %w", err)
 		}
 		log.Printf("[library-scan] Removed %d stale records from library %s", len(toRemove), libraryID)
+	}
+
+	updated := 0
+	if len(toRefresh) > 0 {
+		updated = refreshModifiedComics(toRefresh)
+		if updated > 0 {
+			log.Printf("[library-scan] Refreshed %d/%d modified files in library %s", updated, len(toRefresh), libraryID)
+		}
 	}
 
 	// Persist incremental dir snapshots only AFTER all comic inserts/moves/deletes succeed,

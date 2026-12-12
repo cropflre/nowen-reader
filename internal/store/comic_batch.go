@@ -662,6 +662,37 @@ func UpdateComicPageCount(comicID string, pageCount int) error {
 	})
 }
 
+// UpdateComicFileSizeAndCount updates fileSize and/or pageCount in place for an
+// existing book whose file changed on disk, without disturbing its ID, reading
+// progress, bookmarks, tags, collections, or custom cover.
+func UpdateComicFileSizeAndCount(comicID string, fileSize int64, pageCount int, clearMD5 bool) error {
+	setClauses := make([]string, 0, 4)
+	args := make([]interface{}, 0, 5)
+	if fileSize > 0 {
+		setClauses = append(setClauses, `"fileSize" = ?`)
+		args = append(args, fileSize)
+	}
+	if pageCount > 0 {
+		setClauses = append(setClauses, `"pageCount" = ?`)
+		args = append(args, pageCount)
+	}
+	if clearMD5 {
+		setClauses = append(setClauses, `"md5Hash" = ''`)
+	}
+	if len(setClauses) == 0 {
+		return nil
+	}
+	setClauses = append(setClauses, `"updatedAt" = ?`)
+	args = append(args, time.Now().UTC(), comicID)
+	return runSerializedDBWrite("scanner-update-file-stats", func() error {
+		_, err := db.Exec(
+			fmt.Sprintf(`UPDATE "Comic" SET %s WHERE "id" = ?`, strings.Join(setClauses, ", ")),
+			args...,
+		)
+		return err
+	})
+}
+
 func UpdateComicPageCountIfStale(comicID string, pageCount int) error {
 	if pageCount <= 0 {
 		return nil
@@ -709,6 +740,27 @@ func GetComicIDsByLibraryID(libraryID string) (map[string]struct{}, error) {
 		var id string
 		if rows.Scan(&id) == nil {
 			result[id] = struct{}{}
+		}
+	}
+	return result, rows.Err()
+}
+
+// GetComicFileSizesByLibraryID returns existing comic IDs and persisted fileSize
+// values for a library so SyncLibraryByID can detect in-place file updates with
+// zero extra disk I/O.
+func GetComicFileSizesByLibraryID(libraryID string) (map[string]int64, error) {
+	rows, err := db.Query(`SELECT "id", COALESCE("fileSize", 0) FROM "Comic" WHERE "libraryId" = ?`, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make(map[string]int64)
+	for rows.Next() {
+		var id string
+		var fileSize int64
+		if rows.Scan(&id, &fileSize) == nil {
+			result[id] = fileSize
 		}
 	}
 	return result, rows.Err()

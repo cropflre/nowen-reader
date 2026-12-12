@@ -176,10 +176,10 @@ func (h *ImageHandler) GetPages(c *gin.Context) {
 		pageList[i] = pi
 	}
 
-	// Backfill pageCount if DB value is stale but we just resolved real count
+	// Sync pageCount & fileSize whenever live parsing sees a changed count or file size
 	totalPages := len(result.Entries)
-	if totalPages > 0 && comic.PageCount <= 0 {
-		_ = store.UpdateComicPageCount(id, totalPages)
+	if totalPages > 0 {
+		service.SyncComicFileStatsAfterParse(id, comic.PageCount, comic.FileSize, totalPages)
 	}
 
 	c.JSON(http.StatusOK, gin.H{

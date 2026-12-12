@@ -172,6 +172,7 @@ export default function ComicDetailPage() {
   const [coverUrlInput, setCoverUrlInput] = useState("");
   const [showCoverUrlInput, setShowCoverUrlInput] = useState(false);
   const [coverLoading, setCoverLoading] = useState(false);
+  const [refreshingFile, setRefreshingFile] = useState(false);
   const [coverKey, setCoverKey] = useState(() => Date.now()); // unique per page load to bust SW cache
   const coverFileRef = useRef<HTMLInputElement>(null);
   const [showCoverPicker, setShowCoverPicker] = useState(false);
@@ -833,6 +834,45 @@ export default function ComicDetailPage() {
       .catch(() => {});
   }, []);
 
+  const handleRefreshFile = useCallback(async () => {
+    if (refreshingFile || !comic) return;
+    setRefreshingFile(true);
+    try {
+      const res = await fetch(apiPath(`/api/comics/${comicId}/refresh-file`), {
+        method: "POST",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || (locale === "en" ? "Failed to refresh file" : "刷新失败"));
+        return;
+      }
+      invalidateComicsCache();
+      invalidateSwCache(`/api/comics/${comicId}/pages`);
+      emitMetadataUpdated(comicId, "detail");
+      await refetch();
+      const unit = isNovelComic(comic)
+        ? (locale === "en" ? "chapters" : "章")
+        : (locale === "en" ? "pages" : "页");
+      if (data.changed && data.prevPageCount !== data.pageCount) {
+        toast.success(
+          locale === "en"
+            ? `Updated: ${data.prevPageCount} → ${data.pageCount} ${unit}`
+            : `已同步更新：${data.prevPageCount} → ${data.pageCount} ${unit}`,
+        );
+      } else {
+        toast.success(
+          locale === "en"
+            ? `Up to date (${data.pageCount} ${unit})`
+            : `已是最新（${data.pageCount} ${unit}）`,
+        );
+      }
+    } catch {
+      toast.error(locale === "en" ? "Failed to refresh file" : "刷新失败");
+    } finally {
+      setRefreshingFile(false);
+    }
+  }, [refreshingFile, comic, comicId, locale, refetch, toast]);
+
   const handleDelete = useCallback(async () => {
     const editions = comic?.editions || [];
     if (pendingEditionDelete) {
@@ -1121,6 +1161,22 @@ export default function ComicDetailPage() {
               <Play className="h-4 w-4" />
               {comic.lastReadAt ? t.comicDetail.continueReading.replace("{page}", String(getReadingPageNumber(comic.lastReadPage, comic.pageCount))) : t.comicDetail.startReading}
             </Link>
+
+            {/* Refresh file chapters / pages in place */}
+            {canManage && (
+            <button
+              onClick={handleRefreshFile}
+              disabled={refreshingFile}
+              className="motion-button flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-card py-2.5 text-sm text-foreground transition-all hover:bg-card-hover disabled:opacity-60 btn-press"
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshingFile ? "animate-spin" : ""}`} />
+              {refreshingFile
+                ? (t.comicDetail.refreshingFile || (locale === "en" ? "Refreshing..." : "正在刷新..."))
+                : isNovelComic(comic)
+                  ? (t.comicDetail.refreshChapters || (locale === "en" ? "Refresh Chapters" : "刷新章节"))
+                  : (t.comicDetail.refreshPages || (locale === "en" ? "Refresh Pages" : "刷新页数"))}
+            </button>
+            )}
 
             {/* Delete */}
             {user?.role === "admin" && (

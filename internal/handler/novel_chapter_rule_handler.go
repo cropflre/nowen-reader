@@ -263,8 +263,8 @@ func (h *ImageHandler) GetPagesConfigured(c *gin.Context) {
 			pages[i].Title = result.ChapterTitles[i]
 		}
 	}
-	if len(result.Entries) > 0 && comic.PageCount != len(result.Entries) {
-		_ = store.UpdateComicPageCount(comicID, len(result.Entries))
+	if len(result.Entries) > 0 {
+		service.SyncComicFileStatsAfterParse(comicID, comic.PageCount, comic.FileSize, len(result.Entries))
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"comicId":    comicID,

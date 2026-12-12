@@ -715,6 +715,32 @@ func (h *ComicHandler) DetectDuplicates(c *gin.Context) {
 }
 
 // ============================================================
+// POST /api/comics/:id/refresh-file — Re-parse disk file in place
+// ============================================================
+
+func (h *ComicHandler) RefreshFile(c *gin.Context) {
+	id := c.Param("id")
+	res, err := service.RefreshComicFileContent(id)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if strings.Contains(strings.ToLower(err.Error()), "not found") {
+			status = http.StatusNotFound
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success":       true,
+		"comicId":       res.ComicID,
+		"pageCount":     res.PageCount,
+		"prevPageCount": res.PrevPageCount,
+		"fileSize":      res.FileSize,
+		"prevFileSize":  res.PrevFileSize,
+		"changed":       res.Changed,
+	})
+}
+
+// ============================================================
 // POST /api/sync — Trigger manual sync (强制执行，跳过 cooldown)
 // ============================================================
 

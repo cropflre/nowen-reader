@@ -159,6 +159,9 @@ const zhCN = {
     backToShelf: "返回书库",
     continueReading: "继续阅读 (第 {page} 页)",
     startReading: "开始阅读",
+    refreshChapters: "刷新章节",
+    refreshPages: "刷新页数",
+    refreshingFile: "正在刷新...",
     deleteComic: "删除漫画",
     rating: "评分",
     readingStatus: "阅读状态",
@@ -1559,6 +1562,9 @@ export interface Translations {
     backToShelf: string;
     continueReading: string;
     startReading: string;
+    refreshChapters?: string;
+    refreshPages?: string;
+    refreshingFile?: string;
     deleteComic: string;
     rating: string;
     readingStatus: string;

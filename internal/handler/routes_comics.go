@@ -87,6 +87,7 @@ func registerComicRoutes(api *gin.RouterGroup) {
 		// Metadata editing
 		comicByIDWrite.PUT("/metadata", comic.UpdateMetadata)
 		comicByIDWrite.PUT("/chapter-rule", chapterRules.SetComicRule)
+		comicByIDWrite.POST("/refresh-file", comic.RefreshFile)
 
 		// Edition group binding & splitting
 		comicByIDWrite.POST("/editions/bind", comic.BindEditions)
