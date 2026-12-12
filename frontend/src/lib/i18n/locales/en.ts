@@ -586,6 +586,35 @@ const en: Translations = {
     aboutTechStack: "Tech Stack",
   },
 
+  ecosystem: {
+    title: "Nowen Ecosystem",
+    navDescription: "Notes, video, bookmarks, and WeChat",
+    introduction: "Self-host your notes, home media, and bookmarks, or open the Nowen Mini Program in WeChat.",
+    website: "Project site",
+    repository: "GitHub repository",
+    note: {
+      name: "Nowen Note",
+      description: "Self-hosted notes and a knowledge base with Markdown, attachments, and cross-device sync.",
+    },
+    video: {
+      name: "Nowen Video",
+      description: "A home media server with automatic metadata, hardware transcoding, and web playback.",
+    },
+    bookmarks: {
+      name: "Nowen Bookmarks",
+      description: "Organize your bookmarks and monitor your devices from a personal start page.",
+    },
+    miniProgram: {
+      title: "WeChat Mini Program",
+      instructions: "Scan the code or search for the name in WeChat.",
+      qrLabel: "NOWEN弄文 WeChat Mini Program code",
+      zoom: "Enlarge Mini Program code",
+      copy: "Copy name",
+      copied: "Name copied",
+      copyFailed: "Select and copy the name manually.",
+    },
+  },
+
   // Error Logs
   errorLogs: {
     tab: "Logs",

@@ -3,6 +3,7 @@
 import { apiPath } from "@/lib/base-path";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
+import { copyText } from "@/lib/clipboard";
 import { useLocale } from "@/lib/i18n";
 import {
   User,
@@ -468,27 +469,6 @@ function getAPIErrorMessage(error: unknown, fallback: string): string {
     return error.message;
   }
   return fallback;
-}
-
-async function copyText(value: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(value);
-      return;
-    } catch {
-      // Fall back for LAN deployments served over HTTP.
-    }
-  }
-
-  const textarea = document.createElement("textarea");
-  textarea.value = value;
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
-  document.body.appendChild(textarea);
-  textarea.select();
-  const copied = document.execCommand("copy");
-  textarea.remove();
-  if (!copied) throw new Error("Copy failed");
 }
 
 /* ── 修改昵称区域 ── */

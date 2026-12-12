@@ -583,6 +583,35 @@ const zhCN = {
     aboutTechStack: "技术栈",
   },
 
+  ecosystem: {
+    title: "弄文生态",
+    navDescription: "笔记、影视、书签与小程序",
+    introduction: "自托管笔记、家庭影库和个人导航，也可以在微信里打开弄文小程序。",
+    website: "项目主页",
+    repository: "GitHub 仓库",
+    note: {
+      name: "弄文笔记",
+      description: "自托管笔记和知识库，支持 Markdown、附件管理与多设备同步。",
+    },
+    video: {
+      name: "弄文影视",
+      description: "自托管家庭媒体中心，支持影视元数据识别、硬件转码和在线播放。",
+    },
+    bookmarks: {
+      name: "弄文书签",
+      description: "把常用网站和书签集中在一个导航页，并实时查看设备状态。",
+    },
+    miniProgram: {
+      title: "微信小程序",
+      instructions: "用微信扫一扫，或在微信搜一搜输入名称。",
+      qrLabel: "NOWEN弄文小程序码",
+      zoom: "放大小程序码",
+      copy: "复制名称",
+      copied: "名称已复制",
+      copyFailed: "请手动选择并复制名称。",
+    },
+  },
+
   // Error Logs
   errorLogs: {
     tab: "日志",
@@ -1928,6 +1957,25 @@ export interface Translations {
     aboutDesc: string;
     aboutSlogan: string;
     aboutTechStack: string;
+  };
+  ecosystem: {
+    title: string;
+    navDescription: string;
+    introduction: string;
+    website: string;
+    repository: string;
+    note: { name: string; description: string };
+    video: { name: string; description: string };
+    bookmarks: { name: string; description: string };
+    miniProgram: {
+      title: string;
+      instructions: string;
+      qrLabel: string;
+      zoom: string;
+      copy: string;
+      copied: string;
+      copyFailed: string;
+    };
   };
   errorLogs: {
     tab: string;

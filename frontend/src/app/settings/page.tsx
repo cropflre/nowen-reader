@@ -30,6 +30,7 @@ import {
   ChevronDown,
   Mail,
   Headphones,
+  LayoutGrid,
   Settings as SettingsIcon,
 } from "lucide-react";
 import { useLocale, useTranslation } from "@/lib/i18n";
@@ -103,6 +104,11 @@ const TtsSettingsPanel = dynamic(
   { loading: LoadingSkeleton }
 );
 
+const NowenEcosystemPanel = dynamic(
+  () => import("@/components/settings/NowenEcosystemPanel").then((mod) => mod.NowenEcosystemPanel),
+  { loading: LoadingSkeleton }
+);
+
 /* ── 类型 ── */
 type SettingsTab =
   | "account"
@@ -115,6 +121,7 @@ type SettingsTab =
   | "diagnostics"
   | "reader"
   | "tts"
+  | "ecosystem"
   | "about";
 
 interface TabDef {
@@ -155,6 +162,7 @@ export default function SettingsPage() {
     ...(isAdmin
       ? ["site" as const, "ai" as const, "scan-rules" as const, "users" as const, "libraries" as const, "user-groups" as const, "diagnostics" as const]
       : []),
+    "ecosystem",
     "about",
   ];
 
@@ -230,6 +238,13 @@ export default function SettingsPage() {
               { id: "diagnostics" as const, label: "系统诊断", icon: <Shield className="h-[18px] w-[18px]" />, desc: "环境检查、权限、工具", keywords: ["诊断", "检查", "权限", "diagnostics"] },
             ]
           : []),
+        {
+          id: "ecosystem",
+          label: t.ecosystem.title,
+          icon: <LayoutGrid className="h-[18px] w-[18px]" />,
+          desc: t.ecosystem.navDescription,
+          keywords: ["生态", "弄文笔记", "弄文影视", "弄文书签", "微信小程序", "ecosystem", "note", "video", "bookmark", "wechat", "mini program"],
+        },
         { id: "about", label: t.settings?.about || "关于", icon: <Info className="h-[18px] w-[18px]" />, desc: t.settings?.aboutDesc || "版本与项目信息", keywords: ["关于", "版本", "about", "version"] },
       ],
     },
@@ -291,6 +306,7 @@ export default function SettingsPage() {
       {activeTab === "diagnostics" && <NASDiagnosticsPanel />}
       {activeTab === "reader" && <ReaderPreferencesPanel />}
       {activeTab === "tts" && <TtsSettingsPanel />}
+      {activeTab === "ecosystem" && <NowenEcosystemPanel />}
       {activeTab === "about" && <AboutPanel />}
     </div>
   );
