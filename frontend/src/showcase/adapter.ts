@@ -214,9 +214,10 @@ export function installShowcase() {
       }
       if (method === "GET" && endpoint === apiPath("comics")) {
         const matches = selectBooks(current, url.searchParams);
-        const page = Math.max(1, Math.min(200, Number.parseInt(url.searchParams.get("page") || "", 10) || 1));
         const pageSize = Math.max(1, Math.min(200, Number.parseInt(url.searchParams.get("pageSize") || "", 10) || 24));
-        return json({ comics: matches.slice((page - 1) * pageSize, page * pageSize), total: matches.length, page, pageSize, totalPages: Math.ceil(matches.length / pageSize) });
+        const totalPages = Math.ceil(matches.length / pageSize);
+        const page = Math.max(1, Math.min(totalPages, Number.parseInt(url.searchParams.get("page") || "", 10) || 1));
+        return json({ comics: matches.slice((page - 1) * pageSize, page * pageSize), total: matches.length, page, pageSize, totalPages });
       }
       const match = /^\/api\/comics\/(bgm-\d+)(?:\/([^/]+))?(?:\/([^/]+))?$/.exec(endpoint);
       const book = match && current.find(({ id }) => id === match[1]);

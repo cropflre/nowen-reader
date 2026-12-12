@@ -29,6 +29,7 @@ const react = {
   },
 };
 let now = 1000;
+let draw = 0;
 const requests = [];
 const window = new EventTarget();
 window.localStorage = { setItem() {} };
@@ -38,15 +39,15 @@ const source = ts.transpileModule(fs.readFileSync(new URL("../src/hooks/useComic
 }).outputText;
 vm.runInNewContext(source, {
   module, exports: module.exports, URLSearchParams, AbortController, Error, Event, CustomEvent, window,
-  Date: { now: () => now },
+  Date: { now: () => now }, Math: Object.assign(Object.create(Math), { random: () => draw }),
   fetch(url, options) { return new Promise((resolve, reject) => { requests.push({ url, options, resolve, reject }); }); },
   require(name) { if (name === "react") return react; if (name === "@/lib/base-path") return { apiPath: (p) => p }; throw Error(name); },
 });
 const api = module.exports;
-function mount(options = { page: 3, pageSize: 24, seriesView: true }) {
+function mount(options = { page: 3, pageSize: 24, seriesView: true }, hook = api.useComics) {
   const owner = { slots: [], effects: [], cursor: 0 };
   return {
-    snapshot() { active = owner; owner.cursor = 0; const result = api.useComics(options); owner.effects.splice(0).forEach((effect) => effect()); return result; },
+    snapshot() { active = owner; owner.cursor = 0; const result = hook(options); owner.effects.splice(0).forEach((effect) => effect()); return result; },
     unmount() { owner.slots.forEach((slot) => slot?.cleanup?.()); },
   };
 }
@@ -118,6 +119,46 @@ requests.at(-1).resolve(response("series-kr-a", 2));
 await tick();
 assert.equal(krReturned.snapshot().comics[0].lastReadPage, 2);
 krReturned.unmount();
+
+// Draw across all matching shelf entries without loading the entire shelf.
+draw = 0.999999;
+const picks = mount({
+  libraryIds: ["lib-1"], directoryPath: "韩漫", seriesView: true,
+  search: "vol", favoritesOnly: true, tags: ["A", "B"], readingStatus: "reading", sortBy: "rating", sortOrder: "desc",
+}, (filters) => api.useRandomComic(5000, filters));
+const pickParams = () => Object.fromEntries(new URL(requests.at(-1).url, "http://localhost").searchParams);
+picks.snapshot();
+assert.deepEqual(pickParams(), {
+  page: "5000", pageSize: "1", seriesView: "true", libraryIds: "lib-1", directoryPath: "韩漫",
+  search: "vol", favorites: "true", tags: "A,B", readingStatus: "reading", sortBy: "rating", sortOrder: "desc",
+});
+const pickResponse = (total, id) => ({ ok: true, json: async () => ({ comics: id ? [{ id }] : [], total, totalPages: total }) });
+requests.at(-1).resolve(pickResponse(5000, "series-last"));
+await tick();
+assert.equal(picks.snapshot().comic.id, "series-last");
+picks.snapshot().shuffle();
+picks.snapshot();
+assert.equal(pickParams().page, "4999", "A second draw skips the current book");
+draw = 0;
+requests.at(-1).resolve(pickResponse(2));
+await tick();
+picks.snapshot();
+picks.snapshot();
+assert.equal(pickParams().page, "1", "Redraw within the reduced shelf after deletions");
+requests.at(-1).resolve(pickResponse(2, "first"));
+await tick();
+picks.snapshot().shuffle();
+picks.snapshot();
+assert.equal(pickParams().page, "2", "Skipping the first book still makes the second reachable");
+requests.at(-1).resolve(pickResponse(1));
+await tick();
+picks.snapshot();
+picks.snapshot();
+requests.at(-1).resolve(pickResponse(1, "only"));
+await tick();
+assert.equal(picks.snapshot().comic.id, "only");
+assert.equal(picks.snapshot().canShuffle, false);
+picks.unmount();
 
 // The accessible-libraries request must never load full work details for counts,
 // and directory node cache must isolate across user/permission changes.

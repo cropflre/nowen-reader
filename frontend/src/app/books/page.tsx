@@ -3,6 +3,10 @@
 import { apiPath } from "@/lib/base-path";
 import { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import ModalDialog from "@/components/ModalDialog";
+import { useRandomComic, type ComicListOptions } from "@/hooks/useComicList";
+import { libraryCardState } from "@/lib/library-card";
 import Navbar from "@/components/Navbar";
 import ComicCard from "@/components/ComicCard";
 import TagFilter from "@/components/TagFilter";
@@ -21,7 +25,7 @@ import {
 } from "@/hooks/useComics";
 import { Comic } from "@/types/comic";
 import { useTranslation, useLocale } from "@/lib/i18n";
-import { CheckSquare, CheckCheck, LayoutGrid, List, Copy, Upload, Image, BookOpen, Brain, Loader2, Eye, EyeOff, Settings2, FolderTree, Folder, ChevronRight, ArrowLeft } from "lucide-react";
+import { CheckSquare, CheckCheck, LayoutGrid, List, Copy, Upload, Image, BookOpen, Brain, Loader2, Eye, EyeOff, Settings2, FolderTree, Folder, ChevronRight, ArrowLeft, Shuffle, X } from "lucide-react";
 import DuplicateDetector from "@/components/DuplicateDetector";
 import MergeGroupDialog from "@/components/MergeGroupDialog";
 import UploadDialog from "@/components/UploadDialog";
@@ -120,6 +124,83 @@ function apiToComic(api: ApiComic): Comic {
   };
 }
 
+
+interface RandomBookProps {
+  filters: Omit<ComicListOptions, "page" | "pageSize">;
+  total: number;
+}
+
+function RandomBookButton({ filters, total, disabled }: RandomBookProps & { disabled: boolean }) {
+  const t = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+        disabled={!total || disabled}
+        className="motion-button flex h-9 sm:h-8 items-center gap-1.5 rounded-lg border border-accent/25 bg-accent/10 px-2.5 sm:px-3 text-xs font-medium text-accent transition-colors hover:bg-accent/20 disabled:opacity-50"
+      >
+        <Shuffle className="h-3.5 w-3.5" />
+        {t.home.randomBook}
+      </button>
+      {open && <RandomBookDialog filters={filters} total={total} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function RandomBookDialog({ filters, total, onClose }: RandomBookProps & { onClose: () => void }) {
+  const t = useTranslation();
+  const { comic, loading, error, retry, shuffle, canShuffle } = useRandomComic(total, filters);
+  const book = comic && apiToComic(comic);
+  const card = book && libraryCardState(book);
+
+  return (
+    <ModalDialog onClose={onClose} ariaLabel={t.home.randomBook} className="w-[90vw] max-w-xs">
+      <div className="rounded-2xl border border-border bg-surface p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="flex items-center gap-2 font-semibold">
+            <Shuffle className="h-4 w-4 text-accent" /> {t.home.randomBook}
+          </h2>
+          <button type="button" onClick={onClose} aria-label={t.common.close}
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-card-hover">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div aria-live="polite" aria-busy={loading}>
+          {error ? (
+            <div className="py-6 text-center text-sm">
+              <p>{t.reader.loadError}</p>
+              <button type="button" onClick={retry} className="mt-2 p-2 text-accent">{t.reader.retry}</button>
+            </div>
+          ) : book && card ? (
+            <>
+              <div className="mx-auto w-full max-w-[min(14rem,42dvh)]">
+                <ComicCard key={book.id} comic={book} isReal appearance="shelf" hideMeta />
+              </div>
+              <div className="mt-4 flex gap-2 text-sm font-medium">
+                {canShuffle && (
+                  <button type="button" disabled={loading} onClick={shuffle}
+                    className="flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-border hover:bg-card-hover disabled:opacity-60">
+                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Shuffle className="h-4 w-4" />}
+                    {t.dashboard.shuffle}
+                  </button>
+                )}
+                <Link href={card.readerUrl} className="flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-accent text-white hover:opacity-90">
+                  <BookOpen className="h-4 w-4" />
+                  {card.seriesId ? t.comicCard.detail : t.contextMenu?.read || t.comicDetail.startReading}
+                </Link>
+              </div>
+            </>
+          ) : (
+            <p className="py-8 text-center text-sm text-muted">{loading ? t.common.loading : t.common.noSearchResults}</p>
+          )}
+        </div>
+      </div>
+    </ModalDialog>
+  );
+}
 
 /** 安全读取 localStorage 中的字符串数组，损坏时 fallback 到 [] */
 function readStringArrayFromLocalStorage(key: string): string[] {
@@ -666,10 +747,8 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   }, []);
 
   // 书库展示逻辑作品：目录作品折叠为一项，散本保持独立，并由服务端排序分页。
-  const { comics: apiComics, setComics, loading, fetching, total: apiTotal, totalPages, refetch } = useComics({
+  const shelfFilters = {
     seriesView: true,
-    page: currentPage,
-    pageSize,
     search: debouncedSearch || undefined,
     tags: selectedTags.length > 0 ? selectedTags : undefined,
     favoritesOnly: favoritesOnly || undefined,
@@ -681,6 +760,11 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     untagged: untagged || undefined,
     libraryIds: effectiveLibraryIds,
     directoryPath: effectiveDirectoryPath || undefined,
+  };
+  const { comics: apiComics, setComics, loading, fetching, error: shelfError, total: apiTotal, totalPages, refetch } = useComics({
+    ...shelfFilters,
+    page: currentPage,
+    pageSize,
   });
 
   const favoriteRequests = useRef(new Set<string>());
@@ -1323,6 +1407,12 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
               {/* Sort and filter controls wrap within the available width. */}
               <div className="library-toolbar-filters min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 lg:justify-end">
+                <RandomBookButton
+                  filters={shelfFilters}
+                  total={apiTotal}
+                  disabled={fetching || !!shelfError || searchQuery !== debouncedSearch}
+                />
+
                 {/* Detect Duplicates */}
                 <button
                   onClick={() => setShowDuplicates(true)}

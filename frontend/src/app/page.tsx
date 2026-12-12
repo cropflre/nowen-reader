@@ -1,7 +1,7 @@
 "use client";
 
 import { apiPath } from "@/lib/base-path";
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback } from "react";
 import Link from "next/link";
 import {
   ChevronRight,
@@ -19,17 +19,16 @@ import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { isNSFW } from "@/lib/nsfw";
 import { useTranslation } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
-import { invalidateComicsCache, ApiComic } from "@/hooks/useComics";
+import { invalidateComicsCache, useComics, useRandomComic } from "@/hooks/useComicList";
+import { getReaderUrl } from "@/lib/comic-utils";
 
 /**
  * Dashboard 首页 — 私人漫画库 NAS 媒体库仪表盘
  * 左侧 Sidebar + 顶部 TopBar + 主内容（Continue Reading Hero + Recently Added 精选）+ 右侧状态面板
  */
 export default function Home() {
-  const t = useTranslation();
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
-  const { enabled: privacyEnabled, blurNSFW } = usePrivacyMode();
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [scanningLibrary, setScanningLibrary] = useState(false);
@@ -70,8 +69,7 @@ export default function Home() {
           <aside className="home-ambient-sidebar hidden xl:block w-[300px] 2xl:w-[340px] shrink-0 border-l border-border/30">
             <div className="sticky top-16 h-[calc(100dvh-4rem)] overflow-y-auto py-6 px-4 space-y-4 scrollbar-hide" style={{ scrollbarWidth: "none" }}>
               <ServerActivityPanel />
-              <LibraryOverviewCard t={t} />
-              <RandomPickCard privacyEnabled={privacyEnabled} blurNSFW={blurNSFW} t={t} />
+              <LibraryCards key={dashboardRevision} />
             </div>
           </aside>
         </div>
@@ -86,16 +84,19 @@ export default function Home() {
   );
 }
 
-/** 书库概览卡片 */
-function LibraryOverviewCard({ t }: { t: any }) {
-  const [total, setTotal] = useState(0);
-  useEffect(() => {
-    fetch(apiPath("/api/comics?pageSize=1&page=1"), { credentials: "include" })
-      .then((r) => r.json())
-      .then((d) => setTotal(d.total || 0))
-      .catch(() => {});
-  }, []);
+function LibraryCards() {
+  const { total } = useComics({ page: 1, pageSize: 1 });
+  return (
+    <>
+      <LibraryOverviewCard total={total} />
+      {total > 0 && <RandomPickCard total={total} />}
+    </>
+  );
+}
 
+/** 书库概览卡片 */
+function LibraryOverviewCard({ total }: { total: number }) {
+  const t = useTranslation();
   return (
     <div className="dashboard-glass p-4">
       <div className="flex items-center gap-1.5 mb-3">
@@ -124,25 +125,11 @@ function LibraryOverviewCard({ t }: { t: any }) {
 }
 
 /** 随机盲盒卡片 */
-function RandomPickCard({ privacyEnabled, blurNSFW, t }: { privacyEnabled: boolean; blurNSFW: boolean; t: any }) {
-  const [comic, setComic] = useState<ApiComic | null>(null);
-  const [key, setKey] = useState(0);
-
-  useEffect(() => {
-    fetch(apiPath("/api/comics?pageSize=50&page=1&sortBy=random"), { credentials: "include" })
-      .then((r) => r.json())
-      .then((d) => {
-        const comics = d.comics || [];
-        if (comics.length > 0) {
-          setComic(comics[Math.floor(Math.random() * comics.length)]);
-        }
-      })
-      .catch(() => {});
-  }, [key]);
-
+function RandomPickCard({ total }: { total: number }) {
+  const t = useTranslation();
+  const { enabled: privacyEnabled, blurNSFW } = usePrivacyMode();
+  const { comic, shuffle, canShuffle, loading } = useRandomComic(total);
   if (!comic) return null;
-
-  const href = comic.type === "novel" ? `/novel/${comic.id}` : `/reader/${comic.id}`;
 
   return (
     <div className="dashboard-glass p-4">
@@ -151,14 +138,17 @@ function RandomPickCard({ privacyEnabled, blurNSFW, t }: { privacyEnabled: boole
           <span className="text-sm">🎲</span>
           <h3 className="text-sm font-semibold text-foreground">{t.dashboard.randomPick}</h3>
         </div>
-        <button
-          onClick={() => setKey((k) => k + 1)}
-          className="flex items-center gap-1 text-[11px] text-muted hover:text-accent transition-colors"
-        >
-          <Shuffle className="h-3 w-3" /> {t.dashboard.shuffle}
-        </button>
+        {canShuffle && (
+          <button
+            onClick={shuffle}
+            disabled={loading}
+            className="flex items-center gap-1 text-[11px] text-muted hover:text-accent transition-colors disabled:opacity-50"
+          >
+            <Shuffle className="h-3 w-3" /> {t.dashboard.shuffle}
+          </button>
+        )}
       </div>
-      <Link href={href} className="group flex items-center gap-3 rounded-xl bg-background/30 p-2.5 transition-all hover:bg-background/50 border border-border/30">
+      <Link href={getReaderUrl(comic)} className="group flex items-center gap-3 rounded-xl bg-background/30 p-2.5 transition-all hover:bg-background/50 border border-border/30">
         <div className="relative w-14 h-20 rounded-lg overflow-hidden flex-shrink-0 bg-card">
           <NSFWCoverGuard
             src={comic.coverUrl || ""}
@@ -174,7 +164,7 @@ function RandomPickCard({ privacyEnabled, blurNSFW, t }: { privacyEnabled: boole
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-foreground line-clamp-2">{comic.title}</p>
           {comic.pageCount > 0 && (
-            <p className="text-[11px] text-muted mt-0.5">{comic.pageCount} {t.dashboard?.pages || "页"}</p>
+            <p className="text-[11px] text-muted mt-0.5">{comic.pageCount} {t.dashboard.pages}</p>
           )}
         </div>
         <ChevronRight className="h-4 w-4 text-muted flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />

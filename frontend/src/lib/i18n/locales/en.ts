@@ -49,6 +49,7 @@ const en: Translations = {
     statusWant: "Want to Read",
     statusReading: "Reading",
     statusFinished: "Finished",
+    randomBook: "Random Pick",
     sortByTitle: "By Title",
     sortByAdded: "By Date Added",
     sortByLastRead: "By Last Read",

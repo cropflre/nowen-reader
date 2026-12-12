@@ -88,10 +88,7 @@ function notifyComicsLoadError(message: string) {
   window.dispatchEvent(new CustomEvent<string>(COMICS_LOAD_ERROR_EVENT, { detail: message }));
 }
 
-/**
- * Hook: 获取漫画列表（带客户端缓存 + AbortController）
- */
-export function useComics(options?: {
+export interface ComicListOptions {
   search?: string;
   tags?: string[];
   favoritesOnly?: boolean;
@@ -108,7 +105,12 @@ export function useComics(options?: {
   libraryIds?: string[]; // 书库筛选：只返回这些书库的内容（空=不过滤）
   directoryPath?: string; // 单书库目录分类路径前缀（按段边界匹配）
   seriesView?: boolean; // 将目录成员折叠为逻辑作品
-}) {
+}
+
+/**
+ * Hook: 获取漫画列表（带客户端缓存 + AbortController）
+ */
+export function useComics(options?: ComicListOptions) {
   const [comics, setComics] = useState<ApiComic[]>([]);
   const [loading, setLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
@@ -251,4 +253,32 @@ export function useComics(options?: {
 
   // 导出 setComics 供外部直接更新状态（乐观更新）
   return { comics, setComics, loading, fetching, error, total, totalPages, refetch };
+}
+
+// 每页只取一本，页码就是作品在整个筛选结果中的位置。换一本时跳过上次的位置。
+function randomPage(total: number, previous = 0) {
+  const skip = previous > 0 && previous <= total && total > 1;
+  const page = 1 + Math.floor(Math.random() * (skip ? total - 1 : total));
+  return skip && page >= previous ? page + 1 : page;
+}
+
+export function useRandomComic(initialTotal: number, filters?: Omit<ComicListOptions, "page" | "pageSize">) {
+  const [page, setPage] = useState(() => randomPage(initialTotal));
+  const { comics, total, loading, fetching, error, refetch } = useComics({ ...filters, page, pageSize: 1 });
+
+  // 扫描或删除可能让原来的页码超出范围，按服务端最新数量重新抽取。
+  useEffect(() => {
+    if (!loading && !fetching && !error && total > 0 && page > total) {
+      setPage(randomPage(total));
+    }
+  }, [page, total, loading, fetching, error]);
+
+  return {
+    comic: error ? undefined : comics[0],
+    loading: loading || fetching,
+    error,
+    retry: refetch,
+    canShuffle: total > 1,
+    shuffle: () => setPage(randomPage(total, page)),
+  };
 }

@@ -45,6 +45,7 @@ const zhCN = {
     statusWant: "想读",
     statusReading: "在读",
     statusFinished: "已读完",
+    randomBook: "随机一本",
     sortByTitle: "按标题",
     sortByAdded: "按添加时间",
     sortByLastRead: "按阅读时间",
@@ -1466,6 +1467,7 @@ export interface Translations {
     statusWant: string;
     statusReading: string;
     statusFinished: string;
+    randomBook: string;
     sortByTitle: string;
     sortByAdded: string;
     sortByLastRead: string;
