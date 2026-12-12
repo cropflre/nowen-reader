@@ -493,6 +493,7 @@ const en: Translations = {
 
   // Auth
   auth: {
+    defaultSiteName: "NowenReader",
     userMenu: "User menu",
     setupTitle: "Create Admin Account",
     setupDesc: "Set up the first administrator account to get started",
@@ -508,6 +509,8 @@ const en: Translations = {
     createAccount: "Create Account",
     hasAccount: "Already have an account? Sign in",
     noAccount: "Don't have an account? Register",
+    registrationInviteOnly: "Contact your administrator for an account",
+    registrationClosed: "Registration is closed",
     showPassword: "Show password",
     hidePassword: "Hide password",
   },

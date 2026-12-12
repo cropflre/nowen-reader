@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { useAuth } from "@/lib/auth-context";
 import { useTranslation } from "@/lib/i18n";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
@@ -29,10 +30,39 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function AuthHeader({ title, description }: { title: string; description?: string }) {
+  const t = useTranslation();
+  const { siteName, siteIcon } = useSiteSettings();
+  const displayName = siteName === "NowenReader" ? t.auth.defaultSiteName : siteName;
+
+  useEffect(() => {
+    document.title = `${title} · ${displayName}`;
+  }, [title, displayName]);
+
+  return (
+    <>
+      <div className="absolute right-4 top-4 sm:right-6 sm:top-6">
+        <LanguageSwitcher />
+      </div>
+      <div className="mb-8 text-center">
+        {siteIcon ? (
+          <img src={apiPath("/api/site-settings/icon")} alt="" className="mx-auto mb-4 h-16 w-16 rounded-xl object-contain" />
+        ) : (
+          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-xl bg-accent">
+            <BookMarked aria-hidden="true" className="h-8 w-8 text-white" />
+          </div>
+        )}
+        <h1 className="mb-2 text-3xl font-bold text-foreground">{displayName}</h1>
+        <p className="text-muted">{title}</p>
+        {description && <p className="mt-1 text-sm text-muted/70">{description}</p>}
+      </div>
+    </>
+  );
+}
+
 function SetupPage() {
   const { register } = useAuth();
   const t = useTranslation();
-  const { siteName, siteIcon } = useSiteSettings();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [nickname, setNickname] = useState("");
@@ -54,24 +84,9 @@ function SetupPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4">
+    <div className="relative flex min-h-screen items-center justify-center bg-background px-4 py-16">
       <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          {siteIcon ? (
-            <img src={apiPath("/api/site-settings/icon")} alt="Site Icon" className="mx-auto mb-4 h-16 w-16 rounded-xl object-contain" />
-          ) : (
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-xl bg-accent">
-              <BookMarked className="h-8 w-8 text-white" />
-            </div>
-          )}
-          <h1 className="text-3xl font-bold text-foreground mb-2">
-            {siteName}
-          </h1>
-          <p className="text-muted">{t.auth?.setupTitle || "Create Admin Account"}</p>
-          <p className="text-sm text-muted/70 mt-1">
-            {t.auth?.setupDesc || "Set up the first administrator account to get started"}
-          </p>
-        </div>
+        <AuthHeader title={t.auth.setupTitle} description={t.auth.setupDesc} />
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="relative">
@@ -166,7 +181,6 @@ function SetupPage() {
 function LoginPage() {
   const { login, register, registrationMode } = useAuth();
   const t = useTranslation();
-  const { siteName, siteIcon } = useSiteSettings();
   const canRegister = registrationMode === "open";
   const [isRegister, setIsRegister] = useState(false);
   const [username, setUsername] = useState("");
@@ -194,25 +208,9 @@ function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4">
+    <div className="relative flex min-h-screen items-center justify-center bg-background px-4 py-16">
       <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          {siteIcon ? (
-            <img src={apiPath("/api/site-settings/icon")} alt="Site Icon" className="mx-auto mb-4 h-16 w-16 rounded-xl object-contain" />
-          ) : (
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-xl bg-accent">
-              <BookMarked className="h-8 w-8 text-white" />
-            </div>
-          )}
-          <h1 className="text-3xl font-bold text-foreground mb-2">
-            {siteName}
-          </h1>
-          <p className="text-muted">
-            {isRegister
-              ? (t.auth?.registerTitle || "Create Account")
-              : (t.auth?.loginTitle || "Sign In")}
-          </p>
-        </div>
+        <AuthHeader title={isRegister ? t.auth.registerTitle : t.auth.loginTitle} />
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="relative">
@@ -323,8 +321,8 @@ function LoginPage() {
             !isRegister && (
               <p className="text-xs text-muted/60">
                 {registrationMode === "invite"
-                  ? "请联系管理员获取账号"
-                  : "注册已关闭"}
+                  ? t.auth.registrationInviteOnly
+                  : t.auth.registrationClosed}
               </p>
             )
           )}

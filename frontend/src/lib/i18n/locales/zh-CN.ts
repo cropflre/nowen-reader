@@ -490,6 +490,7 @@ const zhCN = {
 
   // Auth
   auth: {
+    defaultSiteName: "弄文阅读",
     userMenu: "用户菜单",
     setupTitle: "创建管理员账户",
     setupDesc: "设置第一个管理员账户以开始使用",
@@ -505,6 +506,8 @@ const zhCN = {
     createAccount: "创建账户",
     hasAccount: "已有账户？去登录",
     noAccount: "没有账户？去注册",
+    registrationInviteOnly: "请联系管理员获取账号",
+    registrationClosed: "注册已关闭",
     showPassword: "显示密码",
     hidePassword: "隐藏密码",
   },
@@ -1872,6 +1875,7 @@ export interface Translations {
     shortHours: string;
   };
   auth: {
+    defaultSiteName: string;
     userMenu: string;
     setupTitle: string;
     setupDesc: string;
@@ -1887,6 +1891,8 @@ export interface Translations {
     createAccount: string;
     hasAccount: string;
     noAccount: string;
+    registrationInviteOnly: string;
+    registrationClosed: string;
     showPassword: string;
     hidePassword: string;
   };

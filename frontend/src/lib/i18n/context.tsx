@@ -26,25 +26,25 @@ const I18nContext = createContext<I18nContextValue>({
 });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>("zh-CN");
-
-  // Load saved locale on mount
-  useEffect(() => {
+  const [locale, setLocaleState] = useState<Locale>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY) as Locale | null;
-      if (saved && localeMap[saved]) {
-        setLocaleState(saved);
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved === "zh-CN" || saved === "en") {
+        return saved;
       }
     } catch {}
-  }, []);
+    return "zh-CN";
+  });
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   const setLocale = useCallback((newLocale: Locale) => {
     setLocaleState(newLocale);
     try {
       localStorage.setItem(STORAGE_KEY, newLocale);
     } catch {}
-    // Update html lang attribute
-    document.documentElement.lang = newLocale === "zh-CN" ? "zh-CN" : "en";
   }, []);
 
   const t = localeMap[locale];
