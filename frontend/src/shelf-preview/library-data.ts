@@ -6,7 +6,15 @@ import {
   isStoredReadingFinished,
 } from "@/lib/progress";
 
-export type PreviewBook = ApiComic & { accent: string; library: string };
+export type PreviewBook = ApiComic & {
+  accent: string;
+  library: string;
+  originalTitle?: string;
+  aliases?: string[];
+  published?: string;
+  rank?: number;
+  sourceUrl?: string;
+};
 export type ContentType = "all" | "comic" | "novel";
 
 const covers = (name: string) => `/shelf-preview/${name}.jpg`;

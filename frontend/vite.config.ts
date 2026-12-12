@@ -29,11 +29,26 @@ function verifyStablePdfWorker(): Plugin {
   };
 }
 
-export default defineConfig({
-  base: "./",
-  plugins: [react(), tailwindcss(), verifyStablePdfWorker()],
+export default defineConfig(({ mode }) => ({
+  base: mode === "showcase" ? "/" : "./",
+  plugins: [react(), tailwindcss(), verifyStablePdfWorker(),
+    ...(mode === "showcase" ? [{
+      name: "nowen-showcase-entry",
+      transformIndexHtml: {
+        order: "pre" as const,
+        handler: (html: string) => html
+          .replace("./src/main.tsx", "/src/showcase/main.ts")
+          .replace('src="./theme-init.js"', 'src="/theme-init.js"')
+          .replaceAll('href="./', 'href="/'),
+      },
+    }] : []),
+  ],
   resolve: {
     alias: [
+      ...(mode === "showcase" ? [{
+        find: "@/app/pwa-register",
+        replacement: path.resolve(__dirname, "src/showcase/no-pwa.ts"),
+      }] : []),
       // 精确入口优先于通用 @ 别名：保留原组件作为基础实现，优化层负责
       // 超大 PDF Range 加载和进度条请求合并。
       {
@@ -77,4 +92,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

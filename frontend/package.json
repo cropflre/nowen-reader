@@ -6,8 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:showcase": "tsc -b && vite build --mode showcase --outDir dist-showcase",
     "build:all": "tsc -b && vite build && node scripts/copy-dist.mjs",
     "preview": "vite preview",
+    "build:reader-demo": "python3 scripts/prepare-reader-demo.py && vite build --config reader-demo/vite.config.ts && node scripts/stage-reader-demo.mjs",
     "lint": "tsc -b && npm run check:base-path && npm run test:base-path && npm run test:pwa && npm run test:library-tags && npm run test:comic-tag-permissions && npm run test:tag-colors && npm run test:tag-navigation && npm run test:webtoon && npm run test:page-curl && npm run test:tts",
     "check:base-path": "node scripts/check-base-path.mjs",
     "test:base-path": "node scripts/test-base-path.mjs",

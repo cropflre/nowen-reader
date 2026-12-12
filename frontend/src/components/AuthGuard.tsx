@@ -212,6 +212,27 @@ function LoginPage() {
       <div className="w-full max-w-md">
         <AuthHeader title={isRegister ? t.auth.registerTitle : t.auth.loginTitle} />
 
+        {import.meta.env.MODE === "showcase" && (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={async () => {
+              setSubmitting(true);
+              setError("");
+              try {
+                await login("demo", "");
+              } catch {
+                setError("演示账号暂时无法登录，请重试。");
+              } finally {
+                setSubmitting(false);
+              }
+            }}
+            className="mb-4 flex w-full items-center justify-center gap-2 rounded-lg bg-accent py-3 font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+          >
+            <LogIn aria-hidden="true" className="h-4 w-4" />
+            以 demo 身份登录
+          </button>
+        )}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="relative">
             <label htmlFor="auth-username" className="sr-only">

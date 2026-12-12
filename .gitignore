@@ -45,6 +45,7 @@ comics/
 # Keep web/dist/.gitkeep, ignore everything else in dist
 web/dist/*
 !web/dist/.gitkeep
+/frontend/dist-showcase/
 frontend/dist/
 
 # Node modules
