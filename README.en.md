@@ -80,7 +80,7 @@ To deploy at `https://example.com/reader/`, set `BASE_PATH=/reader` and configur
 
 ### One-click Cloudflare Workers deployment
 
-The lightweight self-hosted edition runs on Cloudflare Workers Free. Sign in to upload your own CBZ, ZIP, EPUB or TXT books, read them in your browser, search your library or download the originals. Books and reading progress are stored in a SQLite Durable Object in your Cloudflare account.
+The lightweight self-hosted edition runs on Cloudflare Workers Free. The administrator can upload CBZ, ZIP, EPUB, TXT, PDF and HTML books, organize the library, and create member accounts. Readers keep their own progress, favorites and bookmarks in a SQLite Durable Object in your Cloudflare account.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cropflre/nowen-reader/tree/main/deploy/cloudflare)
 
@@ -88,7 +88,7 @@ The lightweight self-hosted edition runs on Cloudflare Workers Free. Sign in to 
 2. Under **Settings → Variables and Secrets**, add a **Secret** named `ADMIN_PASSWORD` with a password of at least 12 characters, then deploy.
 3. Open the generated `*.workers.dev` URL, sign in, and select **Upload books** (上传书籍). The lightweight interface is in Simplified Chinese.
 
-Each book can be up to 64 MiB, with a 900 MiB library limit. Use the Docker edition for multi-user libraries, NAS scanning, native client sync and AI. Browse the [public demo](https://reader.nowen.cn/) to preview the bookshelf.
+Each book can be up to 64 MiB, with a 3,800 MiB library limit subject to your account quota. Use the Docker edition for NAS scanning, native client sync, OPDS, AI and server-side format conversion. Browse the [public demo](https://reader.nowen.cn/) to preview the bookshelf.
 
 - [Cloudflare edition setup and usage](./deploy/cloudflare/README.md)
 

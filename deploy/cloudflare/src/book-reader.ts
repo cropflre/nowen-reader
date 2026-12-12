@@ -1,7 +1,8 @@
 import { unzipSync } from "fflate";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { Format } from "./model";
 
-export type ReaderPage = { text: string; label?: string } | { image: string };
+export type ReaderPage = { text: string; label?: string } | { image: string } | { pdf: PDFDocumentProxy; number: number };
 
 const pictureTypes: Record<string, string> = {
   jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp",
@@ -67,6 +68,12 @@ function xmlDoc(file?: Uint8Array) {
   return doc;
 }
 
+function textFromMarkup(root: DocumentFragment) {
+  root.querySelectorAll("script, style, iframe, object, svg, head, title, template").forEach((node) => node.remove());
+  root.querySelectorAll("p, h1, h2, h3, li, section, article, blockquote, div, br").forEach((node) => node.after("\n\n"));
+  return (root.textContent || "").replace(/\n[\t \r]*\n(?:[\t \r\n])*/g, "\n\n");
+}
+
 function epubPages(bytes: Uint8Array): ReaderPage[] {
   const zip = readArchive(bytes, (name) => /(?:META-INF\/container\.xml|\.(?:opf|xhtml|html|htm))$/i.test(name));
   const container = xmlDoc(zip["META-INF/container.xml"]);
@@ -75,17 +82,15 @@ function epubPages(bytes: Uint8Array): ReaderPage[] {
   const manifest = xmlDoc(zip[manifestPath]);
   const files = new Map(Array.from(manifest.getElementsByTagNameNS("*", "item"), (item) => [item.getAttribute("id"), item.getAttribute("href")]));
   const spine = Array.from(manifest.getElementsByTagNameNS("*", "itemref"));
-  const parser = new DOMParser();
   const pages: ReaderPage[] = [];
   for (const chapter of spine) {
     const href = files.get(chapter.getAttribute("idref"));
     const file = href ? zip[archivePath(manifestPath, href)] : undefined;
     if (!file) continue;
-    const doc = parser.parseFromString(decodeText(file), "text/html");
-    doc.querySelectorAll("script, style, iframe, object, svg").forEach((node) => node.remove());
-    doc.body.querySelectorAll("p, h1, h2, h3, li, section, article, blockquote, div, br").forEach((node) => node.after("\n\n"));
-    const title = doc.body.querySelector("h1, h2")?.textContent?.trim();
-    pages.push(...textPages((doc.body.textContent || "").replace(/\n[\t \r]*\n(?:[\t \r\n])*/g, "\n\n"), title));
+    const template = document.createElement("template");
+    template.innerHTML = decodeText(file);
+    const title = template.content.querySelector("h1, h2")?.textContent?.trim();
+    pages.push(...textPages(textFromMarkup(template.content), title));
     if (pages.length > 10000) throw new Error("EPUB 章节过多");
   }
   return pages;
@@ -94,6 +99,11 @@ function epubPages(bytes: Uint8Array): ReaderPage[] {
 export function readBook(format: Format, bytes: Uint8Array): ReaderPage[] {
   if (format === "txt") return textPages(decodeText(bytes));
   if (format === "epub") return epubPages(bytes);
+  if (format === "html" || format === "htm") {
+    const template = document.createElement("template");
+    template.innerHTML = decodeText(bytes);
+    return textPages(textFromMarkup(template.content));
+  }
   const mime = (name: string) => pictureTypes[name.split(".").at(-1)?.toLowerCase() || ""];
   const zip = readArchive(bytes, (name) => !name.startsWith("__MACOSX/") && Boolean(mime(name)));
   return Object.keys(zip).sort(order.compare).map((name) => ({

@@ -82,7 +82,7 @@ docker compose -f docker-compose.prod.yml up -d
 
 ### Cloudflare Workers 一键部署
 
-轻量自托管版适合个人书库，可部署在 Cloudflare Workers Free，无需服务器或自有域名。登录后可上传自己的 CBZ、ZIP、EPUB 和 TXT，在线阅读、搜索书库和下载原文件。书籍和阅读进度保存在自己账号下的 SQLite Durable Object。
+轻量自托管版适合个人书库，可部署在 Cloudflare Workers Free，无需服务器或自有域名。管理员可上传 CBZ、ZIP、EPUB、TXT、PDF 和 HTML、整理分类和创建成员账号。每个账号都有独立的阅读进度、收藏与书签。书籍和账号资料保存在自己账号下的 SQLite Durable Object。
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cropflre/nowen-reader/tree/main/deploy/cloudflare)
 
@@ -90,7 +90,7 @@ docker compose -f docker-compose.prod.yml up -d
 2. 在 Worker 的 **Settings → Variables and Secrets** 添加名为 `ADMIN_PASSWORD` 的 **Secret**，设置至少 12 位的密码并部署。
 3. 打开生成的 `*.workers.dev` 地址，用该密码登录，点击 **上传书籍**。
 
-单本上限 64 MiB，书库上限 900 MiB。完整的多用户、NAS 扫描、移动端同步和 AI 功能请使用 Docker 版。也可先浏览 [公开演示站](https://reader.nowen.cn/)。
+单本上限 64 MiB，书库上限 3,800 MiB，并受账号剩余免费配额约束。NAS 扫描、原生客户端同步、OPDS、AI 和服务端格式转换请使用 Docker 版。也可先体验 [公开演示站](https://reader.nowen.cn/)。
 
 - [Cloudflare 轻量版部署和使用说明](./deploy/cloudflare/README.md)
 

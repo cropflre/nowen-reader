@@ -9,7 +9,7 @@
     "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "types": ["./.cloudflare/types/index.d.ts"]
+    "types": ["vite/client", "./.cloudflare/types/index.d.ts"]
   },
   "include": ["src"]
 }

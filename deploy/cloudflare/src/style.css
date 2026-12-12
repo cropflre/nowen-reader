@@ -92,3 +92,29 @@ dialog::backdrop { background: #080d0dd9; }
 @media (max-width: 540px) {
   .reader-dialog { height: 100dvh; width: 100%; border-radius: 0; margin: 0; }
 }
+
+.account-actions, .shelf-filters, .pagination, .bookmark-list { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.account-actions > span { font-weight: 650; color: var(--accent); }
+.shelf-tools { gap: .65rem; flex-wrap: wrap; }
+.shelf-tools select { padding: .5rem; background: var(--surface); color: inherit; border: 1px solid var(--border); border-radius: 8px; min-height: 42px; }
+.shelf-filters { margin-bottom: 1.1rem; }
+.shelf-filters .quiet[aria-pressed="true"], .book-actions .icon[aria-pressed="true"] { color: var(--accent); background: #263b32; border-color: #405c4e; }
+.pagination { justify-content: center; margin: 1.4rem 0; color: var(--muted); }
+.bookmark-list { padding: .5rem .85rem; border-bottom: 1px solid var(--border); max-height: 156px; overflow-y: auto; }
+.member-list { padding: 0; list-style: none; }
+.member-list li { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); }
+.book-details { display: grid; gap: .55rem; margin-top: .8rem; }
+.book-details h3 { margin: 0; font-size: 1.2rem; }
+.book-description { white-space: pre-line; }
+.detail-cover { max-width: 142px; max-height: 220px; object-fit: contain; border-radius: 6px; }
+.demo-shelf { width: min(1340px, 100%); }
+.catalog-cover { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 6px; background: #263637; }
+.demo-footer { margin-top: 1.4rem; color: var(--muted); text-align: center; font-size: .8rem; }
+.demo-footer a:hover { text-decoration: underline; }
+.pdf-page { display: block; max-width: min(100%, 1050px); max-height: none; margin: auto; }
+.reader-header small { color: var(--muted); font-weight: 400; }
+@media (max-width: 480px) {
+  .account-actions button span { display: none; }
+  .account-actions .quiet { min-width: 42px; }
+  .deploy-link { min-height: 38px; font-size: .8rem; }
+}
