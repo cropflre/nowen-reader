@@ -7,9 +7,10 @@ interface StatsBarProps {
   totalComics: number;
   filteredCount: number;
   sortStatus: string;
+  unit?: string;
 }
 
-export default function StatsBar({ totalComics, filteredCount, sortStatus }: StatsBarProps) {
+export default function StatsBar({ totalComics, filteredCount, sortStatus, unit }: StatsBarProps) {
   const t = useTranslation();
 
   return (
@@ -18,14 +19,14 @@ export default function StatsBar({ totalComics, filteredCount, sortStatus }: Sta
         <div className="flex items-center gap-1.5 sm:gap-2 text-muted">
           <Library className="h-4 w-4" />
           <span className="text-xs sm:text-sm">
-            {t.statsBar.total} <span className="font-medium text-foreground tabular-nums">{totalComics}</span> {t.statsBar.unit}
+            {t.statsBar.total} <span className="font-medium text-foreground tabular-nums">{totalComics}</span> {unit ?? t.statsBar.unit}
           </span>
         </div>
         {filteredCount !== totalComics && (
           <div className="flex items-center gap-1.5 sm:gap-2 text-muted">
             <BookOpen className="h-4 w-4" />
             <span className="text-xs sm:text-sm">
-              {t.statsBar.filtered} <span className="font-medium text-accent tabular-nums">{filteredCount}</span> {t.statsBar.unit}
+              {t.statsBar.filtered} <span className="font-medium text-accent tabular-nums">{filteredCount}</span> {unit ?? t.statsBar.unit}
             </span>
           </div>
         )}

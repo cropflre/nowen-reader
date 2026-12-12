@@ -155,7 +155,7 @@ function Shelves({ refreshKey, onUpload, isAdmin, onFocusChange }: { refreshKey:
         : <div className="ds-empty"><BookOpen size={28} /><h2 className="ds-reading-title">{t.dashboard.continueReading}</h2><p>{t.common.noData}</p><Link href="/books" className="ds-text-link">{t.dashboard.browseLibrary}<ArrowRight size={15} /></Link></div>}
     </section>
     <section className="ds-recent-section" aria-busy={recent.loading}>
-      <div className="ds-section-heading"><h2>{t.dashboard.recentlyAdded}</h2><Link href="/books?sortBy=addedAt&sortOrder=desc" className="ds-text-link">{t.dashboard.viewAll}<ArrowRight size={14} /></Link></div>
+      <div className="ds-section-heading"><h2>{t.dashboard.recentlyAdded}</h2><Link href="/books?recent=1" className="ds-text-link">{t.dashboard.viewAll}<ArrowRight size={14} /></Link></div>
       {recent.loading ? <div className="ds-recent-grid" role="status" aria-label={t.common.loading}>{Array.from({ length: 6 }, (_, index) => <div className="ds-recent-skeleton skeleton-shimmer" key={index} />)}</div>
         : recent.error ? <div className="ds-empty" role="alert"><p>{recent.error}</p>{retry(recent.refetch)}</div>
         : recent.comics.length ? <div className="ds-recent-grid">{recent.comics.map((comic) => <RecentCard key={comic.id} comic={comic} onFavorite={() => { void favorite(comic.id); }} saving={savingIds.includes(comic.id)} />)}</div>

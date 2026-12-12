@@ -70,7 +70,7 @@ function useDebouncedValue<T>(value: T, delay: number): T {
 }
 
 // Convert API comic to display comic
-function apiToComic(api: ApiComic): Comic {
+function apiToComic(api: ApiComic, fileView = false): Comic {
   const isSeriesItem = seriesIdFromShelfId(api.id) !== null;
   const progress = isSeriesItem
     ? api.readingStatus === "finished" || (api.pageCount > 0 && api.lastReadPage >= api.pageCount)
@@ -116,8 +116,8 @@ function apiToComic(api: ApiComic): Comic {
     format: api.format,
     editionLabel: api.editionLabel,
     editionGroupId: api.editionGroupId,
-    formats: api.formats,
-    editionCount: api.editionCount,
+    formats: fileView ? undefined : api.formats,
+    editionCount: fileView ? 1 : api.editionCount,
     preferredComicId: api.preferredComicId,
     fileLocation: api.fileLocation,
     editions: api.editions,
@@ -153,7 +153,7 @@ function RandomBookButton({ filters, total, disabled }: RandomBookProps & { disa
 function RandomBookDialog({ filters, total, onClose }: RandomBookProps & { onClose: () => void }) {
   const t = useTranslation();
   const { comic, loading, error, retry, shuffle, canShuffle } = useRandomComic(total, filters);
-  const book = comic && apiToComic(comic);
+  const book = comic && apiToComic(comic, !filters.seriesView);
   const card = book && libraryCardState(book);
 
   return (
@@ -222,7 +222,24 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   const toast = useToast();
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
-  const [initialTags] = useState(() => readTagFilters(window.location.search));
+  // “最近添加 → 查看全部”从所有可访问书库的第一页开始，不套用上次的筛选。
+  const [fromRecent] = useState(() => new URLSearchParams(window.location.search).get("recent") === "1");
+  const [initialTags] = useState(() => readTagFilters(window.location.search) ?? (fromRecent ? [] : null));
+  const [fileView, setFileView] = useState(() => {
+    const view = new URLSearchParams(window.location.search).get("view");
+    return fromRecent || (view ?? sessionStorage.getItem("homeFilter:view")) === "files";
+  });
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("recent")) localStorage.removeItem("home:selectedLibraryIds");
+    params.delete("recent");
+    if (fileView) params.set("view", "files");
+    else params.delete("view");
+    sessionStorage.setItem("homeFilter:view", fileView ? "files" : "works");
+    const query = params.toString();
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
+  }, [fileView]);
 
   // 会话筛选条件保持（sessionStorage）
   const [searchQuery, setSearchQuery] = useState(() => {
@@ -284,6 +301,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   const [accessibleLibraries, setAccessibleLibraries] = useState<Library[]>([]);
   const [accessibleLibrariesLoaded, setAccessibleLibrariesLoaded] = useState(false);
   const [directoryRefreshTick, setDirectoryRefreshTick] = useState(0);
+  const [libraryRevision, setLibraryRevision] = useState(0);
 
   const hasManageableLibrary = useMemo(() => {
     return isAdmin || (accessibleLibraries?.some(lib => lib.canManage) ?? false);
@@ -299,7 +317,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
 
   useEffect(() => {
     clearLibraryDirectoriesCache();
-  }, [user?.id]);
+  }, [user?.id, libraryRevision]);
 
   useEffect(() => {
     let disposed = false;
@@ -345,7 +363,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("storage", handleStorage);
     };
-  }, [user?.id]);
+  }, [user?.id, libraryRevision]);
 
   const handleLibraryTabsChange = useCallback((ids: string[]) => {
     setSelectedLibraryIds(ids);
@@ -359,12 +377,14 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   const [scanningLibrary, setScanningLibrary] = useState(false);
   const favoritesOnly = favoritesView;
   const [sortBy, setSortBy] = useState<string>(() => {
+    if (fromRecent) return "addedAt";
     if (typeof window !== "undefined") {
       return sessionStorage.getItem("homeFilter:sortBy") || "title";
     }
     return "title";
   });
   const [sortOrder, setSortOrder] = useState<string>(() => {
+    if (fromRecent) return "desc";
     if (typeof window !== "undefined") {
       return sessionStorage.getItem("homeFilter:sortOrder") || "asc";
     }
@@ -518,7 +538,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   const [currentPage, setCurrentPage] = useState(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
-      if (params.has("page") || params.has("search") || params.has("dir") || params.has("tags")) {
+      if (params.has("page") || params.has("recent") || params.has("search") || params.has("dir") || params.has("tags")) {
         const page = Number(params.get("page") || 1);
         return Number.isInteger(page) && page > 0 ? page : 1;
       }
@@ -746,9 +766,9 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
       .catch(() => {});
   }, []);
 
-  // 书库展示逻辑作品：目录作品折叠为一项，散本保持独立，并由服务端排序分页。
+  // 文件视图和首页最近添加使用同一个逐文件分页接口。
   const shelfFilters = {
-    seriesView: true,
+    seriesView: !fileView,
     search: debouncedSearch || undefined,
     tags: selectedTags.length > 0 ? selectedTags : undefined,
     favoritesOnly: favoritesOnly || undefined,
@@ -810,8 +830,8 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     initializedRef.current = true;
   }
   const displayComics: Comic[] = useMemo(() => {
-    return apiComics.map(apiToComic);
-  }, [apiComics]);
+    return apiComics.map((item) => apiToComic(item, fileView));
+  }, [apiComics, fileView]);
 
   const { tags: allTags, loaded: tagsLoaded, refresh: fetchTags } = useLibraryTags(user?.id);
 
@@ -912,21 +932,24 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     setUploadDialogOpen(true);
   }, []);
 
-  // 手动扫描文库
+  const refreshLibrary = useCallback(async () => {
+    setLibraryRevision((revision) => revision + 1);
+    fetchTags();
+    await refetch();
+  }, [refetch, fetchTags]);
+
   const handleScanLibrary = useCallback(async () => {
     setScanningLibrary(true);
     try {
-      await fetch(apiPath("/api/sync"), { method: "POST" });
-      // 等待一小段时间让后端完成扫描
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      await refetch();
-      fetchTags();
+      const response = await fetch(apiPath("/api/sync"), { method: "POST" });
+      if (!response.ok) throw new Error();
+      await refreshLibrary();
     } catch {
-      // 扫描失败不影响体验
+      toast.error(t.home.scanFailed);
     } finally {
       setScanningLibrary(false);
     }
-  }, [refetch, fetchTags]);
+  }, [refreshLibrary, toast, t.home.scanFailed]);
 
   const handleFileChange = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1021,7 +1044,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     setTimeout(async () => {
       const res = await batchOperation("delete", ids, {
         deleteFiles: Boolean(deleteFiles),
-        deleteEditions,
+        deleteEditions: !fileView && deleteEditions,
       });
       setRemovingIds(new Set());
       if (res.success) {
@@ -1032,7 +1055,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
         toast.error(res.error || "批量删除失败");
       }
     }, 400);
-  }, [selectedIds, exitBatchMode, refetch, toast, t]);
+  }, [selectedIds, exitBatchMode, refetch, toast, t, fileView]);
 
   const handleBatchFavorite = useCallback(async () => {
     await batchOperation("favorite", Array.from(selectedIds), { isFavorite: true });
@@ -1301,8 +1324,13 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     () => sortedComics.some((comic) => seriesIdFromShelfId(comic.id) !== null),
     [sortedComics]
   );
-  const hasActiveFilters = !!searchQuery || !!readingStatusFilter
-    || uncategorized || untagged || !!selectedCategory || selectedTags.length > 0 || selectedLibraryIds.length > 0 || !!effectiveDirectoryPath;
+  const hasContentFilters = !!searchQuery || !!readingStatusFilter
+    || uncategorized || untagged || !!selectedCategory || selectedTags.length > 0 || !!effectiveDirectoryPath;
+  const hasActiveFilters = hasContentFilters || selectedLibraryIds.length > 0;
+  const fileCount = accessibleLibraries.reduce((total, lib) =>
+    selectedLibraryIds.length && !selectedLibraryIds.includes(lib.id) ? total : total + (lib.rawComicCount ?? lib.comicCount), 0);
+  const showFileCount = !fileView && !favoritesOnly && !hasContentFilters && !shelfError && fileCount > apiTotal;
+  const shelfLabel = fileView ? t.home.allFiles : t.directoryNav?.allWorks || "全部作品";
   const libraryIsEmpty = apiTotal === 0 && !favoritesOnly && !hasActiveFilters;
 
   return (
@@ -1322,6 +1350,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
         secondaryNavigation={accessibleLibraries.length > 0 ? (
           <LibraryTabsBar
             libraries={accessibleLibraries}
+            fileView={fileView}
             selectedIds={selectedLibraryIds}
             onChange={handleLibraryTabsChange}
           />
@@ -1401,6 +1430,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                   totalComics={apiTotal}
                   filteredCount={apiTotal}
                   sortStatus={sortStatus}
+                  unit={fileView ? t.home.fileUnit : t.directoryNav?.workCountUnit}
                 />
               </div>
 
@@ -1613,10 +1643,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                       setUntagged(false);
                       setSelectedCategory(null);
                       setSelectedTags([]);
-                      setSelectedLibraryIds([]);
-                      setDirectoryPath("");
-                      sessionStorage.removeItem("homeFilter:dir");
-                      sessionStorage.removeItem("homeFilter:dirLibId");
+                      handleLibraryTabsChange([]);
                     }}
                     className="motion-button flex h-8 items-center gap-1.5 rounded-lg border border-border/40 px-3 text-xs font-medium text-muted transition-colors hover:text-foreground hover:border-border"
                   >
@@ -1845,19 +1872,36 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
             )}
 
             {/* Library Content Header */}
-            <div className="mt-6 mb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-1">
+            <div className="mt-6 mb-5 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold text-foreground text-balance">
-                  {favoritesOnly
-                    ? "我的收藏"
-                    : activeDirectoryBreadcrumbs.length > 0
-                      ? `${t.directoryNav?.allWorks || "全部作品"} / ${activeDirectoryBreadcrumbs.map((c) => c.name).join(" / ")}`
-                      : t.directoryNav?.allWorks || "全部作品"}
+                  {favoritesOnly ? t.home.favorites : shelfLabel}
+                  {activeDirectoryBreadcrumbs.length > 0 && " / " + activeDirectoryBreadcrumbs.map((c) => c.name).join(" / ")}
                 </h2>
                 <p className="text-[11px] text-muted mt-0.5">
-                  {`${apiTotal} 项作品`}
-                  {activePage > 1 ? ` · 第 ${activePage} 页` : ""}
+                  {apiTotal} {fileView ? t.home.fileUnit : t.directoryNav?.workCountUnit}
+                  {showFileCount && <span className="text-accent"> · {t.home.groupedFiles.replace("{count}", String(fileCount))}</span>}
+                  {activePage > 1 && " · " + t.home.pageNumber.replace("{page}", String(activePage))}
                 </p>
+              </div>
+              <div role="group" aria-label={t.home.grouping} className="inline-flex rounded-lg border border-border bg-card p-0.5">
+                {[false, true].map((files) => (
+                  <button
+                    key={String(files)}
+                    type="button"
+                    aria-pressed={fileView === files}
+                    disabled={batchMode}
+                    onClick={() => {
+                      if (fileView === files) return;
+                      setCurrentPage(1);
+                      setFileView(files);
+                    }}
+                    className={`rounded-md px-3 py-2 text-xs font-medium transition-colors disabled:opacity-50 ${fileView === files
+                      ? "bg-accent/15 text-accent" : "text-muted hover:text-foreground"}`}
+                  >
+                    {files ? t.home.byFile : t.home.byWork}
+                  </button>
+                ))}
               </div>
             </div>
             {/* Comics Grid */}
@@ -1931,9 +1975,8 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                         {t.dataExport?.uploadFiles || "上传文件"}
                       </button>
                       <button
-                        onClick={() => {
-                          fetch(apiPath("/api/sync"), { method: "POST" }).then(() => refetch());
-                        }}
+                        onClick={handleScanLibrary}
+                        disabled={scanningLibrary}
                         className="flex items-center gap-2 rounded-lg border border-border/60 px-4 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-card"
                       >
                         🔄 {t.dataExport?.scanDirs || "扫描目录"}
@@ -1950,7 +1993,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                         setUncategorized(false);
                         setUntagged(false);
                         setSelectedCategory(null);
-                        setSelectedLibraryIds([]);
+                        handleLibraryTabsChange([]);
                       }}
                       className="flex items-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
                     >
@@ -2196,7 +2239,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
             const target = sortedComics.find((c) => c.id === id) || (contextMenu?.comic?.id === id ? contextMenu.comic : null);
             if (!target) return;
             setContextDeleteFiles(false);
-            setContextDeleteEditions(true);
+            setContextDeleteEditions(!fileView);
             setContextDeleteTarget(target);
           }}
         />
@@ -2331,7 +2374,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
         open={uploadDialogOpen}
         onClose={() => setUploadDialogOpen(false)}
         defaultLibraryId={selectedLibraryId}
-        onUploaded={async () => { await refetch(); fetchTags(); }}
+        onUploaded={refreshLibrary}
       />
     </>
   );

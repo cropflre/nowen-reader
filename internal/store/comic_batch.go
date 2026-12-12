@@ -993,35 +993,6 @@ func GetEbookComicsByTypeAndIDs(comicType string, ids []string) ([]struct {
 	return result, rows.Err()
 }
 
-func GetFolderComics() ([]struct {
-	ID       string
-	Filename string
-}, error) {
-	rows, err := db.Query(`
-		SELECT "id", "filename" FROM "Comic"
-		WHERE "filename" LIKE '%/'
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var result []struct {
-		ID       string
-		Filename string
-	}
-	for rows.Next() {
-		var c struct {
-			ID       string
-			Filename string
-		}
-		if rows.Scan(&c.ID, &c.Filename) == nil {
-			result = append(result, c)
-		}
-	}
-	return result, nil
-}
-
 // FixComicTypesBySource reads in parallel with the rest of the app, then funnels
 // only the mutation phase through the single SQLite writer.
 func FixComicTypesBySource(fileSourceMap map[string]string) {

@@ -45,6 +45,14 @@ const zhCN = {
     statusWant: "想读",
     statusReading: "在读",
     statusFinished: "已读完",
+    scanFailed: "扫描失败，请检查书库路径和访问权限后重试。",
+    allFiles: "全部文件",
+    fileUnit: "个文件",
+    groupedFiles: "已合并显示 {count} 个文件",
+    pageNumber: "第 {page} 页",
+    grouping: "书库显示方式",
+    byFile: "按文件",
+    byWork: "按作品",
     randomBook: "随机一本",
     sortByTitle: "按标题",
     sortByAdded: "按添加时间",
@@ -1467,6 +1475,14 @@ export interface Translations {
     statusWant: string;
     statusReading: string;
     statusFinished: string;
+    scanFailed: string;
+    allFiles: string;
+    fileUnit: string;
+    groupedFiles: string;
+    pageNumber: string;
+    grouping: string;
+    byFile: string;
+    byWork: string;
     randomBook: string;
     sortByTitle: string;
     sortByAdded: string;

@@ -26,6 +26,10 @@ func init() {
 	"updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	PRIMARY KEY ("libraryId", "relDir")
 );`,
+	}, Migration{
+		Version:     53,
+		Description: "Invalidate image-folder snapshots that may hide nested books",
+		SQL:         `DELETE FROM "LibraryDirSnapshot" WHERE "hasSubdirs" = 0;`,
 	})
 }
 

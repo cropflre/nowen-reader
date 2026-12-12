@@ -6,6 +6,7 @@ import type { Library as LibraryType } from "@/api/libraries";
 
 interface LibraryTabsBarProps {
   libraries: LibraryType[];
+  fileView?: boolean;
   selectedIds: string[];
   onChange: (ids: string[]) => void;
 }
@@ -67,6 +68,7 @@ function LibraryChip({
 
 export function LibraryTabsBar({
   libraries,
+  fileView = false,
   selectedIds,
   onChange,
 }: LibraryTabsBarProps) {
@@ -82,7 +84,8 @@ export function LibraryTabsBar({
     moved: boolean;
   } | null>(null);
   const suppressClickRef = useRef(false);
-  const totalCount = libraries.reduce((sum, l) => sum + (l.comicCount ?? 0), 0);
+  const countFor = (lib: LibraryType) => (fileView ? lib.rawComicCount : undefined) ?? lib.comicCount ?? 0;
+  const totalCount = libraries.reduce((sum, lib) => sum + countFor(lib), 0);
   const isAll = selectedIds.length === 0;
 
   const handleAllClick = () => {
@@ -250,7 +253,7 @@ export function LibraryTabsBar({
               <LibraryChip
                 key={lib.id}
                 label={lib.name}
-                count={lib.comicCount ?? 0}
+                count={countFor(lib)}
                 icon={Icon}
                 active={active}
                 multiSelected={multiMode && selected}

@@ -56,7 +56,7 @@ function mount(url) {
     readStringArrayFromLocalStorage: () => ["old-library"],
     sessionStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
   });
-  for (const name of ["initialTags", "searchQuery", "selectedTags", "selectedLibraryIds", "directoryPath",
+  for (const name of ["fromRecent", "fileView", "sortBy", "sortOrder", "initialTags", "searchQuery", "selectedTags", "selectedLibraryIds", "directoryPath",
     "directoryLibraryHint", "selectedCategory", "readingStatusFilter", "uncategorized", "untagged", "currentPage"]) {
     context[name] = vm.runInContext(compile(`(${initializers.get(name)})()`), context);
   }
@@ -90,7 +90,25 @@ vm.runInContext(compile(`(${scrollEffect})()`), direct.context);
 assert.deepEqual(direct.scrolls, [[0, 0]], "Tag navigation scrolls to the start instead of restoring the old shelf position");
 vm.runInContext(compile(`(${scrollEffect})()`), explicit.context);
 assert.deepEqual(explicit.scrolls, [[0, 999]], "Explicit page return URLs retain scroll restoration");
+const recent = mount("/books?recent=1");
+assert.equal(recent.context.fileView, true);
+assert.equal(recent.context.sortBy, "addedAt");
+assert.equal(recent.context.sortOrder, "desc");
+assert.equal(recent.context.currentPage, 1);
+assert.equal(recent.context.searchQuery, "");
+assert.equal(recent.context.directoryPath, "");
+assert.equal(recent.context.selectedCategory, null);
+assert.equal(recent.context.readingStatusFilter, "");
+assert.equal(recent.context.untagged, false);
+assert.deepEqual(Array.from(recent.context.selectedLibraryIds), []);
+assert.deepEqual(Array.from(recent.context.selectedTags), []);
+const files = mount("/books?view=files&lib=chosen&dir=child&page=3");
+assert.equal(files.context.fileView, true);
+assert.equal(files.context.directoryPath, "child");
+assert.equal(files.context.currentPage, 3);
+assert.deepEqual(Array.from(files.context.selectedLibraryIds), ["chosen"]);
 const restored = mount("/books");
+assert.equal(restored.context.fileView, false);
 assert.equal(restored.context.currentPage, 18);
 assert.equal(restored.context.searchQuery, "old title");
 assert.equal(restored.context.untagged, true);

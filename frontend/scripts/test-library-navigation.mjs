@@ -21,7 +21,7 @@ function loadComponent(react = React) {
 }
 const LibraryTabsBar = loadComponent();
 const library = (id, name, count = 0) => ({ id, name, type: "mixed", comicCount: count });
-const render = (libraries, selectedIds = []) => renderToStaticMarkup(React.createElement(LibraryTabsBar, { libraries, selectedIds, onChange() {} }));
+const render = (libraries, selectedIds = [], fileView = false) => renderToStaticMarkup(React.createElement(LibraryTabsBar, { libraries, selectedIds, fileView, onChange() {} }));
 const labels = (html) => [...html.matchAll(/<span class="truncate max-w-\[120px\]">(.*?)<\/span>/g)].map((match) => match[1]);
 assert.equal(render([]), "");
 assert.deepEqual(labels(render([library("default", "Default Library", 12)])), ["全部", "Default Library"]);
@@ -30,6 +30,9 @@ assert.deepEqual(labels(render(libraries)), ["全部", ...libraries.map((item) =
 assert.equal((render(libraries, ["b"]).match(/aria-selected="true"/g) || []).length, 1);
 assert.equal((render(libraries, ["b", "c"]).match(/aria-selected="true"/g) || []).length, 2);
 assert.deepEqual(labels(render([{ ...libraries[1], name: "我的小说库" }], ["b"])), ["全部", "我的小说库"]);
+const grouped = [{ ...library("s", "Series", 1), rawComicCount: 17 }];
+assert.equal((render(grouped).match(/>1<\/span>/g) || []).length, 2, "Both tabs count grouped works by default");
+assert.equal((render(grouped, [], true).match(/>17<\/span>/g) || []).length, 2, "File view counts individual files");
 const many = Array.from({ length: 20 }, (_, index) => library(String(index), `书库${index + 1}`));
 assert.equal(labels(render(many)).length, many.length + 1);
 assert.ok(render(many).includes("overflow-x-auto"));
