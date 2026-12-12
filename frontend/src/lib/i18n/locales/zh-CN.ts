@@ -511,6 +511,7 @@ const zhCN = {
     noAccount: "没有账户？去注册",
     registrationInviteOnly: "请联系管理员获取账号",
     registrationClosed: "注册已关闭",
+    adminPasswordRecovery: "管理员忘记密码？",
     showPassword: "显示密码",
     hidePassword: "隐藏密码",
   },
@@ -1899,6 +1900,7 @@ export interface Translations {
     noAccount: string;
     registrationInviteOnly: string;
     registrationClosed: string;
+    adminPasswordRecovery: string;
     showPassword: string;
     hidePassword: string;
   };

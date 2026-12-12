@@ -514,6 +514,7 @@ const en: Translations = {
     noAccount: "Don't have an account? Register",
     registrationInviteOnly: "Contact your administrator for an account",
     registrationClosed: "Registration is closed",
+    adminPasswordRecovery: "Forgot the administrator password?",
     showPassword: "Show password",
     hidePassword: "Hide password",
   },

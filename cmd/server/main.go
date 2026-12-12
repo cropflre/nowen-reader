@@ -31,6 +31,16 @@ var (
 
 func main() {
 	log.SetFlags(log.Ldate | log.Ltime | log.Lshortfile)
+	if len(os.Args) > 1 {
+		if os.Args[1] != "reset-admin-password" {
+			log.Fatalf("unknown command %q; available command: reset-admin-password --help", os.Args[1])
+		}
+		if err := resetAdminPassword(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	startTime := time.Now()
 
 	// ============================================================

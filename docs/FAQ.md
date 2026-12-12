@@ -1,5 +1,39 @@
 # 常见问题（FAQ）
 
+## 管理员忘记密码怎么办
+
+如果还有其他管理员能登录，可在 **设置 → 用户管理** 中重置该账号的密码。
+
+如果所有管理员都无法登录，请由有权限管理应用数据的 NAS 运维人员在本机运行 `reset-admin-password`。该命令需要包含密码恢复功能的版本。如果使用旧版，请备份数据并保留原数据目录或挂载卷，再升级。
+
+恢复前停止弄文阅读并备份现有数据目录。恢复命令只修改选定管理员的密码并注销其旧登录会话，保留现有书库、收藏和阅读进度。新密码在终端输入两次，输入时不会显示。
+
+### Docker 或 Docker 版飞牛应用
+
+以下示例使用现有容器的镜像和挂载卷。请将容器名 `nowen-reader`、用户 `1001:1001` 和数据库路径 `/data/nowen-reader.db` 改为实际配置。用户和组对应部署时的 `PUID` 和 `PGID`。
+
+```bash
+reader_container=nowen-reader
+reader_image=$(docker inspect --format '{{.Image}}' "$reader_container")
+docker stop "$reader_container"
+docker run --rm -it --network none --volumes-from "$reader_container" \
+  --user 1001:1001 --entrypoint /app/nowen-reader "$reader_image" \
+  reset-admin-password --db /data/nowen-reader.db
+docker start "$reader_container"
+```
+
+### 原生飞牛应用或独立二进制
+
+通过应用中心或服务管理器停止应用。用运行应用的系统账号执行以下命令，将两个路径换成部署实际位置。飞牛原生包的程序位于安装目录 `bin/nowen-reader`，数据库位于应用数据目录 `data/nowen-reader.db`。
+
+```bash
+/path/to/nowen-reader reset-admin-password --db /path/to/nowen-reader.db
+```
+
+如果实例有多个管理员，在恢复命令末尾添加 `--username 管理员用户名`。命令成功后启动应用，用新密码登录。
+
+**English.** Another signed-in administrator can reset the password under **Settings → User Management**. If everyone is locked out, stop the service and back up its data directory, then use the appropriate command above from the NAS terminal. Use the existing database path and the application's system user. Enter the new password twice when prompted. Add `--username NAME` if there are multiple administrators. Restart the service and sign in again. The command requires a build that includes `reset-admin-password`.
+
 ## Docker 启动后无法访问
 
 1. 确认端口映射正确（默认 `6680:3000`）

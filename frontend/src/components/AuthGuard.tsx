@@ -327,6 +327,18 @@ function LoginPage() {
             )
           )}
         </div>
+        {!isRegister && (
+          <div className="mt-3 text-center">
+            <a
+              href="https://github.com/cropflre/nowen-reader/blob/main/docs/FAQ.md#管理员忘记密码怎么办"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-sm text-sm text-muted hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              {t.auth.adminPasswordRecovery}
+            </a>
+          </div>
+        )}
       </div>
     </div>
   );
