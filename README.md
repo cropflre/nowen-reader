@@ -21,6 +21,7 @@
 
 <p align="center">
   <a href="#-快速开始">快速开始</a> •
+  <a href="#cloudflare-workers-一键部署">Cloudflare 一键部署</a> •
   <a href="./docs/INSTALL.md">安装指南</a> •
   <a href="./docs/CONFIGURATION.md">配置说明</a> •
   <a href="./docs/API.md">API</a> •
@@ -78,6 +79,20 @@ docker compose -f docker-compose.prod.yml up -d
 > 🔧 需要其他部署方式？参见 [安装指南](./docs/INSTALL.md)（NAS / 源码构建 / 二进制 / Docker Hub）。
 
 需要部署到 `https://example.com/reader/` 时，设置 `BASE_PATH=/reader`，并让反向代理保留 `/reader` 前缀。完整 Docker 与 Nginx 示例见 [子路径部署说明](./docs/INSTALL.md#部署到子路径)。
+
+### Cloudflare Workers 一键部署
+
+轻量自托管版适合个人书库，可部署在 Cloudflare Workers Free，无需服务器或自有域名。登录后可上传自己的 CBZ、ZIP、EPUB 和 TXT，在线阅读、搜索书库和下载原文件。书籍和阅读进度保存在自己账号下的 SQLite Durable Object。
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cropflre/nowen-reader/tree/main/deploy/cloudflare)
+
+1. 点击按钮，登录 Cloudflare 并授权 GitHub，按页面提示创建并部署自己的 Worker。
+2. 在 Worker 的 **Settings → Variables and Secrets** 添加名为 `ADMIN_PASSWORD` 的 **Secret**，设置至少 12 位的密码并部署。
+3. 打开生成的 `*.workers.dev` 地址，用该密码登录，点击 **上传书籍**。
+
+单本上限 64 MiB，书库上限 900 MiB。完整的多用户、NAS 扫描、移动端同步和 AI 功能请使用 Docker 版。也可先浏览 [公开演示站](https://reader.nowen.cn/)。
+
+- [Cloudflare 轻量版部署和使用说明](./deploy/cloudflare/README.md)
 
 ## 📚 文档导航
 

@@ -21,6 +21,7 @@
 
 <p align="center">
   <a href="#-quick-start">Quick Start</a> •
+  <a href="#one-click-cloudflare-workers-deployment">Cloudflare Deployment</a> •
   <a href="./docs/INSTALL.en.md">Installation</a> •
   <a href="./docs/CONFIGURATION.en.md">Configuration</a> •
   <a href="./docs/API.md">API</a> •
@@ -76,6 +77,20 @@ On first visit you'll be prompted to register an admin account. Place manga in `
 > 🔧 Need a different deployment method? See the [Installation Guide](./docs/INSTALL.en.md) (NAS / source build / binary / Docker Hub).
 
 To deploy at `https://example.com/reader/`, set `BASE_PATH=/reader` and configure the reverse proxy to preserve the `/reader` prefix. See the [subpath deployment guide](./docs/INSTALL.en.md#deploy-under-a-subpath) for complete Docker and Nginx examples.
+
+### One-click Cloudflare Workers deployment
+
+The lightweight self-hosted edition runs on Cloudflare Workers Free. Sign in to upload your own CBZ, ZIP, EPUB or TXT books, read them in your browser, search your library or download the originals. Books and reading progress are stored in a SQLite Durable Object in your Cloudflare account.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cropflre/nowen-reader/tree/main/deploy/cloudflare)
+
+1. Click the button, sign in to Cloudflare, authorize GitHub, and deploy your own Worker.
+2. Under **Settings → Variables and Secrets**, add a **Secret** named `ADMIN_PASSWORD` with a password of at least 12 characters, then deploy.
+3. Open the generated `*.workers.dev` URL, sign in, and select **Upload books** (上传书籍). The lightweight interface is in Simplified Chinese.
+
+Each book can be up to 64 MiB, with a 900 MiB library limit. Use the Docker edition for multi-user libraries, NAS scanning, native client sync and AI. Browse the [public demo](https://reader.nowen.cn/) to preview the bookshelf.
+
+- [Cloudflare edition setup and usage](./deploy/cloudflare/README.md)
 
 ## 📚 Documentation
 
