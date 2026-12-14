@@ -777,6 +777,8 @@ class ComicListResponse {
   final int page;
   final int pageSize;
   final int totalPages;
+  final String? nextCursor;
+  final bool? hasMore;
 
   const ComicListResponse({
     required this.comics,
@@ -784,9 +786,12 @@ class ComicListResponse {
     required this.page,
     required this.pageSize,
     required this.totalPages,
+    this.nextCursor,
+    this.hasMore,
   });
 
   factory ComicListResponse.fromJson(Map<String, dynamic> json) {
+    final rawCursor = json['nextCursor']?.toString().trim();
     return ComicListResponse(
       comics: (json['comics'] as List?)
               ?.whereType<Map>()
@@ -797,6 +802,8 @@ class ComicListResponse {
       page: _asInt(json['page'], 1),
       pageSize: _asInt(json['pageSize'], 20),
       totalPages: _asInt(json['totalPages'], 1),
+      nextCursor: (rawCursor != null && rawCursor.isNotEmpty) ? rawCursor : null,
+      hasMore: json['hasMore'] is bool ? json['hasMore'] as bool : null,
     );
   }
 }
@@ -942,6 +949,275 @@ class LibraryDirectoryListResponse {
       page: _asInt(json['page'], 1),
       pageSize: _asInt(json['pageSize'], 50),
       totalPages: _asInt(json['totalPages'], 1),
+    );
+  }
+}
+
+/// 单本磁盘文件原地刷新结果（POST /api/comics/:id/refresh-file）
+class ComicFileRefreshResult {
+  final bool success;
+  final String comicId;
+  final int pageCount;
+  final int prevPageCount;
+  final int fileSize;
+  final int prevFileSize;
+  final bool changed;
+
+  const ComicFileRefreshResult({
+    this.success = true,
+    required this.comicId,
+    this.pageCount = 0,
+    this.prevPageCount = 0,
+    this.fileSize = 0,
+    this.prevFileSize = 0,
+    this.changed = false,
+  });
+
+  factory ComicFileRefreshResult.fromJson(Map<String, dynamic> json) {
+    return ComicFileRefreshResult(
+      success: json['success'] != false,
+      comicId: json['comicId']?.toString() ?? '',
+      pageCount: _asInt(json['pageCount']),
+      prevPageCount: _asInt(json['prevPageCount']),
+      fileSize: _asInt(json['fileSize']),
+      prevFileSize: _asInt(json['prevFileSize']),
+      changed: json['changed'] == true,
+    );
+  }
+}
+
+/// 推荐作品条目（GET /api/recommendations & GET /api/recommendations/similar/:id）
+class RecommendedComic {
+  final String id;
+  final String title;
+  final double score;
+  final List<String> reasons;
+  final String? aiReason;
+  final String coverUrl;
+  final String author;
+  final String genre;
+  final String filename;
+  final List<Tag> tags;
+
+  const RecommendedComic({
+    required this.id,
+    required this.title,
+    this.score = 0,
+    this.reasons = const [],
+    this.aiReason,
+    this.coverUrl = '',
+    this.author = '',
+    this.genre = '',
+    this.filename = '',
+    this.tags = const [],
+  });
+
+  bool get isNovel {
+    final lower = filename.toLowerCase();
+    return lower.endsWith('.txt') ||
+        lower.endsWith('.epub') ||
+        lower.endsWith('.mobi') ||
+        lower.endsWith('.azw3') ||
+        lower.endsWith('.html') ||
+        lower.endsWith('.htm');
+  }
+
+  String resolvedCoverUrl(String serverUrl) {
+    final raw = coverUrl.trim();
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      return raw;
+    }
+    final clean = serverUrl.endsWith('/')
+        ? serverUrl.substring(0, serverUrl.length - 1)
+        : serverUrl;
+    if (raw.startsWith('/')) {
+      return '$clean$raw';
+    }
+    return '$clean/api/comics/$id/thumbnail';
+  }
+
+  factory RecommendedComic.fromJson(Map<String, dynamic> json) {
+    final rawAiReason = json['aiReason']?.toString().trim();
+    return RecommendedComic(
+      id: json['id']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      score: _asDouble(json['score']) ?? 0,
+      reasons: (json['reasons'] as List?)
+              ?.map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList() ??
+          const [],
+      aiReason:
+          (rawAiReason != null && rawAiReason.isNotEmpty) ? rawAiReason : null,
+      coverUrl: json['coverUrl']?.toString() ?? '',
+      author: json['author']?.toString() ?? '',
+      genre: json['genre']?.toString() ?? '',
+      filename: json['filename']?.toString() ?? '',
+      tags: (json['tags'] as List?)
+              ?.whereType<Map>()
+              .map((item) => Tag.fromJson(Map<String, dynamic>.from(item)))
+              .toList() ??
+          const [],
+    );
+  }
+}
+
+/// 漫画页面翻译单个气泡/文字区域
+class TranslatedBubble {
+  final String original;
+  final String translated;
+  final String position;
+  final String type;
+  final String speaker;
+
+  const TranslatedBubble({
+    this.original = '',
+    this.translated = '',
+    this.position = '',
+    this.type = 'dialog',
+    this.speaker = '',
+  });
+
+  factory TranslatedBubble.fromJson(Map<String, dynamic> json) {
+    return TranslatedBubble(
+      original: (json['original']?.toString() ?? '').trim(),
+      translated: (json['translated']?.toString() ?? '').trim(),
+      position: (json['position']?.toString() ?? '').trim(),
+      type: (json['type']?.toString() ?? 'dialog').trim(),
+      speaker: (json['speaker']?.toString() ?? '').trim(),
+    );
+  }
+}
+
+/// AI 漫画页面翻译结果（POST /api/comics/:id/ai-translate-page）
+class PageTranslation {
+  final List<TranslatedBubble> bubbles;
+  final String rawText;
+  final String summary;
+  final bool cached;
+
+  const PageTranslation({
+    this.bubbles = const [],
+    this.rawText = '',
+    this.summary = '',
+    this.cached = false,
+  });
+
+  bool get isEmpty => bubbles.isEmpty && rawText.isEmpty && summary.isEmpty;
+
+  factory PageTranslation.fromJson(
+    Map<String, dynamic> json, {
+    bool cached = false,
+  }) {
+    return PageTranslation(
+      bubbles: (json['bubbles'] as List?)
+              ?.whereType<Map>()
+              .map((item) =>
+                  TranslatedBubble.fromJson(Map<String, dynamic>.from(item)))
+              .toList() ??
+          const [],
+      rawText: (json['rawText']?.toString() ?? '').trim(),
+      summary: (json['summary']?.toString() ?? '').trim(),
+      cached: cached || json['cached'] == true,
+    );
+  }
+}
+
+/// 阅读目标定义（GET/POST /api/goals）
+class ReadingGoal {
+  final int id;
+  final String goalType; // 'daily' | 'weekly'
+  final int targetMins;
+  final int targetBooks;
+  final String createdAt;
+  final String updatedAt;
+
+  const ReadingGoal({
+    this.id = 0,
+    required this.goalType,
+    this.targetMins = 0,
+    this.targetBooks = 0,
+    this.createdAt = '',
+    this.updatedAt = '',
+  });
+
+  factory ReadingGoal.fromJson(Map<String, dynamic> json) {
+    return ReadingGoal(
+      id: _asInt(json['id']),
+      goalType: (json['goalType']?.toString() ?? 'daily').trim(),
+      targetMins: _asInt(json['targetMins']),
+      targetBooks: _asInt(json['targetBooks']),
+      createdAt: json['createdAt']?.toString() ?? '',
+      updatedAt: json['updatedAt']?.toString() ?? '',
+    );
+  }
+}
+
+/// 阅读目标进度（GET /api/goals）
+class ReadingGoalProgress {
+  final ReadingGoal goal;
+  final int currentMins;
+  final int currentBooks;
+  final int progressPct;
+  final int bookProgressPct;
+  final String periodStart;
+  final String periodEnd;
+  final bool achieved;
+
+  const ReadingGoalProgress({
+    required this.goal,
+    this.currentMins = 0,
+    this.currentBooks = 0,
+    this.progressPct = 0,
+    this.bookProgressPct = 0,
+    this.periodStart = '',
+    this.periodEnd = '',
+    this.achieved = false,
+  });
+
+  factory ReadingGoalProgress.fromJson(Map<String, dynamic> json) {
+    final rawGoal = json['goal'];
+    return ReadingGoalProgress(
+      goal: rawGoal is Map
+          ? ReadingGoal.fromJson(Map<String, dynamic>.from(rawGoal))
+          : const ReadingGoal(goalType: 'daily'),
+      currentMins: _asInt(json['currentMins']),
+      currentBooks: _asInt(json['currentBooks']),
+      progressPct: _asInt(json['progressPct']),
+      bookProgressPct: _asInt(json['bookProgressPct']),
+      periodStart: json['periodStart']?.toString() ?? '',
+      periodEnd: json['periodEnd']?.toString() ?? '',
+      achieved: json['achieved'] == true,
+    );
+  }
+}
+
+/// AI 阅读目标推荐结果（POST /api/ai/recommend-goal）
+class AIGoalRecommendation {
+  final int dailyMins;
+  final int dailyBooks;
+  final int weeklyMins;
+  final int weeklyBooks;
+  final String reasoning;
+  final String encouragement;
+
+  const AIGoalRecommendation({
+    this.dailyMins = 0,
+    this.dailyBooks = 0,
+    this.weeklyMins = 0,
+    this.weeklyBooks = 0,
+    this.reasoning = '',
+    this.encouragement = '',
+  });
+
+  factory AIGoalRecommendation.fromJson(Map<String, dynamic> json) {
+    return AIGoalRecommendation(
+      dailyMins: _asInt(json['dailyMins']),
+      dailyBooks: _asInt(json['dailyBooks']),
+      weeklyMins: _asInt(json['weeklyMins']),
+      weeklyBooks: _asInt(json['weeklyBooks']),
+      reasoning: (json['reasoning']?.toString() ?? '').trim(),
+      encouragement: (json['encouragement']?.toString() ?? '').trim(),
     );
   }
 }

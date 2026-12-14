@@ -12,6 +12,7 @@ class _Request {
   final String? search;
   final String? libraryId;
   final String? directoryPath;
+  final String? cursor;
   final result = Completer<Map<String, dynamic>>();
   _Request(
     this.page,
@@ -19,6 +20,7 @@ class _Request {
     this.search, {
     this.libraryId,
     this.directoryPath,
+    this.cursor,
   });
 }
 
@@ -44,6 +46,7 @@ class _Api extends ComicApi {
     bool seriesView = false,
     String? libraryId,
     String? directoryPath,
+    String? cursor,
   }) {
     final request = _Request(
       page,
@@ -51,6 +54,7 @@ class _Api extends ComicApi {
       search,
       libraryId: libraryId,
       directoryPath: directoryPath,
+      cursor: cursor,
     );
     requests.add(request);
     return request.result.future;

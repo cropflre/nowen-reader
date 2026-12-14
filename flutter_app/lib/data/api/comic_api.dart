@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
+import '../models/comic.dart';
 
 class ComicSeriesChapter {
   final String comicId;
@@ -59,13 +60,18 @@ class ComicApi {
     bool seriesView = false,
     String? libraryId,
     String? directoryPath,
+    String? cursor,
   }) async {
     final params = <String, dynamic>{
-      'page': page,
       'pageSize': limit,
       'sortBy': sort,
       'sortOrder': order,
     };
+    if (cursor != null && cursor.isNotEmpty) {
+      params['cursor'] = cursor;
+    } else {
+      params['page'] = page;
+    }
     if (search != null && search.isNotEmpty) params['search'] = search;
     if (tag != null && tag.isNotEmpty) params['tags'] = tag;
     if (category != null && category.isNotEmpty) params['category'] = category;
@@ -90,6 +96,18 @@ class ComicApi {
   Future<Map<String, dynamic>> getComic(String id) async {
     final res = await _dio.get('/comics/$id');
     return res.data;
+  }
+
+  /// 原地重新解析单本磁盘文件（同步最新页数/章节与文件大小）
+  Future<ComicFileRefreshResult> refreshComicFile(String comicId) async {
+    final res = await _dio.post(
+      '/comics/$comicId/refresh-file',
+      options: Options(receiveTimeout: const Duration(minutes: 2)),
+    );
+    final data = res.data is Map
+        ? Map<String, dynamic>.from(res.data as Map)
+        : <String, dynamic>{};
+    return ComicFileRefreshResult.fromJson(data);
   }
 
   /// 获取漫画页面列表
@@ -565,10 +583,111 @@ class ComicApi {
     return res.data;
   }
 
-  /// 获取推荐
-  Future<Map<String, dynamic>> getRecommendations() async {
-    final res = await _dio.get('/recommendations');
-    return res.data;
+  /// 获取推荐（原始 Map，保持向后兼容）
+  Future<Map<String, dynamic>> getRecommendations({
+    int limit = 12,
+    bool excludeRead = false,
+    String? contentType,
+    bool shuffle = false,
+  }) async {
+    final params = <String, dynamic>{
+      'limit': limit,
+      'excludeRead': excludeRead ? 'true' : 'false',
+    };
+    if (contentType != null && contentType.isNotEmpty) {
+      params['contentType'] = contentType;
+    }
+    if (shuffle) {
+      params['shuffle'] = 'true';
+    }
+    final res = await _dio.get('/recommendations', queryParameters: params);
+    return res.data is Map
+        ? Map<String, dynamic>.from(res.data as Map)
+        : <String, dynamic>{};
+  }
+
+  /// 获取个性化推荐作品列表
+  Future<List<RecommendedComic>> listRecommendations({
+    int limit = 12,
+    bool excludeRead = false,
+    String? contentType,
+    bool shuffle = false,
+  }) async {
+    final data = await getRecommendations(
+      limit: limit,
+      excludeRead: excludeRead,
+      contentType: contentType,
+      shuffle: shuffle,
+    );
+    final raw = data['recommendations'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => RecommendedComic.fromJson(Map<String, dynamic>.from(e)))
+        .where((e) => e.id.isNotEmpty)
+        .toList();
+  }
+
+  /// 获取相似作品推荐
+  Future<List<RecommendedComic>> getSimilarComics(
+    String comicId, {
+    int limit = 10,
+  }) async {
+    final res = await _dio.get(
+      '/recommendations/similar/$comicId',
+      queryParameters: {'limit': limit},
+    );
+    final data = res.data;
+    final raw = data is Map ? data['similar'] : null;
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => RecommendedComic.fromJson(Map<String, dynamic>.from(e)))
+        .where((e) => e.id.isNotEmpty)
+        .toList();
+  }
+
+  /// 获取所有阅读目标进度
+  Future<List<ReadingGoalProgress>> getGoalProgress() async {
+    try {
+      final res = await _dio.get('/goals');
+      final data = res.data;
+      final List<dynamic>? rawList = data is List
+          ? data
+          : (data is Map && data['goals'] is List
+              ? data['goals'] as List
+              : null);
+      if (rawList == null) return const [];
+      return rawList
+          .whereType<Map>()
+          .map((e) => ReadingGoalProgress.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) return const [];
+      rethrow;
+    }
+  }
+
+  /// 创建或更新阅读目标
+  Future<ReadingGoal> setReadingGoal({
+    required String goalType,
+    required int targetMins,
+    int targetBooks = 0,
+  }) async {
+    final res = await _dio.post('/goals', data: {
+      'goalType': goalType,
+      'targetMins': targetMins,
+      'targetBooks': targetBooks,
+    });
+    final data = res.data is Map
+        ? Map<String, dynamic>.from(res.data as Map)
+        : <String, dynamic>{};
+    return ReadingGoal.fromJson(data);
+  }
+
+  /// 删除阅读目标
+  Future<void> deleteReadingGoal(String goalType) async {
+    await _dio.delete('/goals/$goalType');
   }
 
   /// 触发扫描文库（管理员）
@@ -658,6 +777,54 @@ class ComicApi {
   Future<Map<String, dynamic>> aiInferTitle(String comicId) async {
     final res = await _dio.post('/comics/$comicId/ai-infer-title');
     return res.data;
+  }
+
+  /// AI 漫画页面翻译（Vision LLM）
+  Future<PageTranslation?> translateComicPage(
+    String comicId, {
+    required int pageIndex,
+    String sourceLang = '',
+    String targetLang = 'zh',
+    CancelToken? cancelToken,
+  }) async {
+    final res = await _dio.post(
+      '/comics/$comicId/ai-translate-page',
+      data: {
+        'pageIndex': pageIndex,
+        'sourceLang': sourceLang,
+        'targetLang': targetLang,
+      },
+      options: Options(receiveTimeout: const Duration(minutes: 3)),
+      cancelToken: cancelToken,
+    );
+    final data = res.data;
+    if (data is Map && data['translation'] is Map) {
+      return PageTranslation.fromJson(
+        Map<String, dynamic>.from(data['translation'] as Map),
+        cached: data['cached'] == true,
+      );
+    }
+    return null;
+  }
+
+  /// AI 阅读目标推荐
+  Future<AIGoalRecommendation?> recommendReadingGoal({
+    String targetLang = 'zh',
+    CancelToken? cancelToken,
+  }) async {
+    final res = await _dio.post(
+      '/ai/recommend-goal',
+      data: {'targetLang': targetLang},
+      options: Options(receiveTimeout: const Duration(minutes: 2)),
+      cancelToken: cancelToken,
+    );
+    final data = res.data;
+    if (data is Map && data['recommendation'] is Map) {
+      return AIGoalRecommendation.fromJson(
+        Map<String, dynamic>.from(data['recommendation'] as Map),
+      );
+    }
+    return null;
   }
 
   // ============================================================

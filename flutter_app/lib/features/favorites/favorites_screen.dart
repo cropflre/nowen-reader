@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -17,6 +18,7 @@ class _FavoritesState {
   final bool isLoading;
   final bool hasMore;
   final int page;
+  final String? nextCursor;
   final String? error;
 
   const _FavoritesState({
@@ -24,6 +26,7 @@ class _FavoritesState {
     this.isLoading = false,
     this.hasMore = true,
     this.page = 1,
+    this.nextCursor,
     this.error,
   });
 }
@@ -81,15 +84,28 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
               ?.map((e) => Comic.fromJson(e))
               .toList() ??
           [];
+      final nextCursor = parseNextCursor(data);
+      final total = (data['total'] as num?)?.toInt();
+      if (!mounted) return;
       setState(() {
         _state = _FavoritesState(
           comics: list,
           isLoading: false,
-          hasMore: list.length >= 20,
+          hasMore: resolveHasMore(
+            data: data,
+            loadedCount: list.length,
+            total: total,
+            nextCursor: nextCursor,
+            usedCursor: false,
+            batchLength: list.length,
+            fallbackPageSize: 20,
+          ),
           page: 1,
+          nextCursor: nextCursor,
         );
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _state = _FavoritesState(
           isLoading: false,
@@ -103,43 +119,82 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
   Future<void> _loadMore() async {
     if (_state.isLoading || !_state.hasMore) return;
     final nextPage = _state.page + 1;
+    final initialCursor = _state.nextCursor;
+    var usedCursor = initialCursor != null && initialCursor.isNotEmpty;
     setState(() {
       _state = _FavoritesState(
         comics: _state.comics,
         isLoading: true,
         hasMore: _state.hasMore,
         page: _state.page,
+        nextCursor: _state.nextCursor,
       );
     });
     try {
       final api = ref.read(comicApiProvider);
-      final data = await api.listComics(
-        page: nextPage,
-        limit: 20,
-        sort: _sortBy,
-        order: _sortOrder,
-        type: _typeFilter,
-        favoritesOnly: true,
-      );
+      Future<Map<String, dynamic>> fetchPage({String? cursor}) =>
+          api.listComics(
+            page: nextPage,
+            limit: 20,
+            sort: _sortBy,
+            order: _sortOrder,
+            type: _typeFilter,
+            favoritesOnly: true,
+            cursor: cursor,
+          );
+
+      Map<String, dynamic> data;
+      try {
+        data = await fetchPage(cursor: usedCursor ? initialCursor : null);
+      } on DioException catch (e) {
+        if (usedCursor && e.response?.statusCode == 400) {
+          usedCursor = false;
+          data = await fetchPage(cursor: null);
+        } else {
+          rethrow;
+        }
+      }
       final newList = (data['comics'] as List<dynamic>?)
               ?.map((e) => Comic.fromJson(e))
               .toList() ??
           [];
+      final seenIds = _state.comics.map((c) => c.id).toSet();
+      final deduped = <Comic>[];
+      for (final item in newList) {
+        if (seenIds.add(item.id)) {
+          deduped.add(item);
+        }
+      }
+      final merged = [..._state.comics, ...deduped];
+      final nextCursor = parseNextCursor(data);
+      final total = (data['total'] as num?)?.toInt();
+      if (!mounted) return;
       setState(() {
         _state = _FavoritesState(
-          comics: [..._state.comics, ...newList],
+          comics: merged,
           isLoading: false,
-          hasMore: newList.length >= 20,
+          hasMore: resolveHasMore(
+            data: data,
+            loadedCount: merged.length,
+            total: total,
+            nextCursor: nextCursor,
+            usedCursor: usedCursor,
+            batchLength: newList.length,
+            fallbackPageSize: 20,
+          ),
           page: nextPage,
+          nextCursor: nextCursor,
         );
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _state = _FavoritesState(
           comics: _state.comics,
           isLoading: false,
           hasMore: _state.hasMore,
           page: _state.page,
+          nextCursor: _state.nextCursor,
           error: AppLocalizations.of(context)
               .format('fav_load_more_failed', {'error': e}),
         );
@@ -158,6 +213,7 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen> {
           isLoading: false,
           hasMore: _state.hasMore,
           page: _state.page,
+          nextCursor: _state.nextCursor,
         );
       });
       if (mounted) {

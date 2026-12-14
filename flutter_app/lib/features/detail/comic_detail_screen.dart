@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../data/api/api_client.dart';
 import '../../widgets/authenticated_image.dart';
+import '../../widgets/home_recommendations.dart';
 import '../../data/api/comic_api.dart';
 import '../../data/models/comic.dart';
 import '../../data/providers/auth_provider.dart';
@@ -14,6 +16,7 @@ import '../../data/providers/comic_provider.dart';
 import '../../data/providers/cache_provider.dart';
 import '../../data/services/cache_service.dart';
 import '../../data/services/offline_library_service.dart';
+import '../../l10n/app_localizations.dart';
 import '../audiobook/offline/offline_audio_ui.dart';
 import '../reader/novel_reader_screen.dart';
 import '../../widgets/animations.dart';
@@ -31,6 +34,8 @@ class ComicDetailScreen extends ConsumerStatefulWidget {
 class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen> {
   Comic? _comic;
   bool _loading = true;
+  bool _refreshingFile = false;
+  List<RecommendedComic> _similarComics = const [];
 
   @override
   void initState() {
@@ -48,8 +53,81 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen> {
         _comic = Comic.fromJson(data);
         _loading = false;
       });
+      unawaited(_loadSimilarComics());
     } catch (_) {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadSimilarComics() async {
+    try {
+      final list = await ref
+          .read(comicApiProvider)
+          .getSimilarComics(widget.comicId, limit: 10);
+      if (!mounted) return;
+      setState(() => _similarComics = list);
+    } catch (_) {
+      // 离线或旧服务端无此接口时静默隐藏
+    }
+  }
+
+  Future<void> _refreshComicFile(Comic comic) async {
+    if (_refreshingFile) return;
+    HapticFeedback.lightImpact();
+    setState(() => _refreshingFile = true);
+    final l10n = AppLocalizations.of(context);
+    final unit = comic.isNovel
+        ? l10n.translate('detail_unit_chapters')
+        : l10n.translate('detail_unit_pages');
+    try {
+      final result =
+          await ref.read(comicApiProvider).refreshComicFile(comic.id);
+      if (!mounted) return;
+      if (result.changed) {
+        final serverUrl = ref.read(authProvider).serverUrl;
+        readerImageLoader
+            .invalidateUrl(getImageUrl(serverUrl, comic.id, thumbnail: true));
+        ref.read(readingProgressRevisionProvider.notifier).state++;
+      }
+      await _loadDetail();
+      if (!mounted) return;
+      final message = result.changed
+          ? l10n.format('detail_refresh_file_updated', {
+              'prev': result.prevPageCount,
+              'next': result.pageCount,
+              'unit': unit,
+            })
+          : l10n.format('detail_refresh_file_up_to_date', {
+              'count': result.pageCount,
+              'unit': unit,
+            });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } on DioException catch (e) {
+      if (!mounted) return;
+      final msg = e.response?.statusCode == 404
+          ? l10n.translate('detail_refresh_file_unsupported')
+          : l10n.translate('detail_refresh_file_failed');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.translate('detail_refresh_file_failed')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _refreshingFile = false);
     }
   }
 
@@ -176,6 +254,7 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen> {
     final serverUrl = authState.serverUrl;
     final isAdmin = authState.user?.isAdmin == true;
     final cs = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context);
 
     if (_loading) {
       return Scaffold(
@@ -604,6 +683,95 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen> {
                 ),
                 const SizedBox(height: 8),
 
+                // ─── 原地刷新磁盘文件（管理员/书库管理员可见） ───
+                if ((comic.canManage || isAdmin) && !comic.isSeriesShelfItem) ...[
+                  SlideAndFade(
+                    delay: const Duration(milliseconds: 575),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).cardTheme.color,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Material(
+                        color: Colors.transparent,
+                        borderRadius: BorderRadius.circular(14),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: _refreshingFile
+                              ? null
+                              : () => _refreshComicFile(comic),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 14),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: Colors.teal.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(9),
+                                  ),
+                                  child: _refreshingFile
+                                      ? const Padding(
+                                          padding: EdgeInsets.all(8),
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.teal,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.sync_rounded,
+                                          size: 18,
+                                          color: Colors.teal,
+                                        ),
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        comic.isNovel
+                                            ? l10n.translate(
+                                                'detail_refresh_chapters')
+                                            : l10n.translate(
+                                                'detail_refresh_pages'),
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w500,
+                                          color: cs.onSurface,
+                                        ),
+                                      ),
+                                      Text(
+                                        l10n.translate(
+                                            'detail_refresh_file_desc'),
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: cs.onSurfaceVariant
+                                              .withValues(alpha: 0.6),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 20,
+                                  color: cs.onSurfaceVariant
+                                      .withValues(alpha: 0.3),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+
                 // ─── 离线缓存 ───
                 SlideAndFade(
                   delay: const Duration(milliseconds: 600),
@@ -664,6 +832,92 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen> {
                       color: cs.onSurfaceVariant.withOpacity(0.7),
                       fontSize: 14,
                       height: 1.6,
+                    ),
+                  ),
+                ],
+
+                // ─── 相似作品 ───
+                if (_similarComics.isNotEmpty) ...[
+                  const SizedBox(height: 24),
+                  Text(
+                    l10n.translate('detail_similar_works'),
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: cs.onSurfaceVariant.withValues(alpha: 0.65),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    height: 204,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: _similarComics.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 12),
+                      itemBuilder: (context, index) {
+                        final item = _similarComics[index];
+                        final reason = localizedRecommendReason(l10n, item);
+                        return GestureDetector(
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            context.push('/comic/${item.id}');
+                          },
+                          child: SizedBox(
+                            width: 112,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Container(
+                                      color: cs.surfaceContainerHighest,
+                                      child: AuthenticatedImage(
+                                        imageUrl:
+                                            item.resolvedCoverUrl(serverUrl),
+                                        comicId: item.id,
+                                        isThumbnail: true,
+                                        fit: BoxFit.cover,
+                                        errorWidget: Center(
+                                          child: Icon(
+                                            Icons.menu_book_rounded,
+                                            size: 24,
+                                            color: cs.onSurfaceVariant
+                                                .withValues(alpha: 0.4),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  item.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: cs.onSurface,
+                                    height: 1.2,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  reason,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: cs.onSurfaceVariant
+                                        .withValues(alpha: 0.65),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ],

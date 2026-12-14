@@ -1,9 +1,13 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/nowen_tokens.dart';
+import '../../data/api/comic_api.dart';
 import '../../data/models/comic.dart';
+import '../../data/providers/ai_provider.dart';
 import '../../data/providers/comic_provider.dart';
 import '../../l10n/app_localizations.dart';
 import '../../widgets/animations.dart';
@@ -96,7 +100,10 @@ class StatsScreen extends ConsumerWidget {
             data: (stats) => RefreshIndicator(
               color: t.primary,
               backgroundColor: t.bgSecondary,
-              onRefresh: () => ref.refresh(statsProvider.future),
+              onRefresh: () async {
+                ref.invalidate(readingGoalsProvider);
+                await ref.refresh(statsProvider.future);
+              },
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(
                     16, 10, 16, AppShell.dockClearance),
@@ -164,6 +171,9 @@ class StatsScreen extends ConsumerWidget {
                   // ─── Bento 总览网格 ───
                   _buildBentoOverview(context, l10n, stats),
                   const SizedBox(height: 24),
+
+                  // ─── 阅读目标 & AI 目标推荐 ───
+                  const _ReadingGoalsSection(),
 
                   // ─── 每日阅读趋势 ───
                   NowenSectionHeader(
@@ -696,5 +706,805 @@ class _RecentSessionTile extends StatelessWidget {
     final h = seconds ~/ 3600;
     final m = (seconds % 3600) ~/ 60;
     return l10n.format('stats_hour_min', {'h': h, 'm': m});
+  }
+}
+
+/// 阅读目标进度区块（支持设置每日/每周目标 + AI 智能推荐）
+class _ReadingGoalsSection extends ConsumerWidget {
+  const _ReadingGoalsSection();
+
+  void _openEditor(
+    BuildContext context,
+    WidgetRef ref,
+    List<ReadingGoalProgress> goals,
+    bool aiConfigured, {
+    String initialGoalType = 'daily',
+    bool autoRecommend = false,
+  }) {
+    HapticFeedback.lightImpact();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _GoalEditorSheet(
+        existingGoals: goals,
+        aiConfigured: aiConfigured,
+        initialGoalType: initialGoalType,
+        autoRecommend: autoRecommend,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final goalsAsync = ref.watch(readingGoalsProvider);
+    final aiConfigured = ref.watch(aiConfiguredProvider).valueOrNull ?? false;
+    final t = NowenTokens.of(context);
+    final l10n = AppLocalizations.of(context);
+
+    return goalsAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, __) => const SizedBox.shrink(),
+      data: (goals) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          NowenSectionHeader(
+            title: l10n.translate('stats_goals'),
+            icon: Icons.flag_rounded,
+            trailing: NowenBouncyTap(
+              onTap: () => _openEditor(context, ref, goals, aiConfigured),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: t.glass,
+                  borderRadius: BorderRadius.circular(NowenRadius.pill),
+                  border: Border.all(color: t.glassBorder),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.tune_rounded, size: 13, color: t.primary),
+                    const SizedBox(width: 4),
+                    Text(
+                      l10n.translate('stats_goal_manage'),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: t.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (goals.isEmpty)
+            NowenGlassCard(
+              radius: NowenRadius.card,
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      l10n.translate('stats_goal_empty_hint'),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: t.textSecondary,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  if (aiConfigured) ...[
+                    NowenBouncyTap(
+                      onTap: () => _openEditor(
+                        context,
+                        ref,
+                        goals,
+                        aiConfigured,
+                        autoRecommend: true,
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 7),
+                        decoration: BoxDecoration(
+                          gradient: t.energyGradient,
+                          borderRadius:
+                              BorderRadius.circular(NowenRadius.pill),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.auto_awesome_rounded,
+                                size: 13, color: Colors.white),
+                            const SizedBox(width: 4),
+                            Text(
+                              l10n.translate('stats_goal_ai_recommend'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ] else
+                    TextButton(
+                      onPressed: () =>
+                          _openEditor(context, ref, goals, aiConfigured),
+                      child: Text(l10n.translate('stats_goal_set_now')),
+                    ),
+                ],
+              ),
+            )
+          else
+            Column(
+              children: goals.map((gp) {
+                final isWeekly = gp.goal.goalType == 'weekly';
+                final title = isWeekly
+                    ? l10n.translate('stats_goal_weekly')
+                    : l10n.translate('stats_goal_daily');
+                final minsRatio = gp.goal.targetMins > 0
+                    ? (gp.progressPct / 100).clamp(0.0, 1.0)
+                    : 0.0;
+                final booksRatio = gp.goal.targetBooks > 0
+                    ? (gp.bookProgressPct / 100).clamp(0.0, 1.0)
+                    : 0.0;
+
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: GestureDetector(
+                    onTap: () => _openEditor(
+                      context,
+                      ref,
+                      goals,
+                      aiConfigured,
+                      initialGoalType: gp.goal.goalType,
+                    ),
+                    child: NowenGlassCard(
+                      radius: NowenRadius.card,
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                isWeekly
+                                    ? Icons.date_range_rounded
+                                    : Icons.today_rounded,
+                                size: 16,
+                                color: t.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  title,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: t.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              if (gp.achieved)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: Colors.green.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(
+                                        NowenRadius.pill),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.check_circle_rounded,
+                                        size: 12,
+                                        color: Colors.green,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        l10n.translate('stats_goal_achieved'),
+                                        style: const TextStyle(
+                                          color: Colors.green,
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                          if (gp.goal.targetMins > 0) ...[
+                            const SizedBox(height: 10),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  l10n.format('stats_goal_mins_progress', {
+                                    'current': gp.currentMins,
+                                    'target': gp.goal.targetMins,
+                                  }),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: t.textSecondary,
+                                  ),
+                                ),
+                                Text(
+                                  '${gp.progressPct}%',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: t.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(99),
+                              child: LinearProgressIndicator(
+                                value: minsRatio,
+                                minHeight: 6,
+                                backgroundColor: t.bgTertiary,
+                                color: gp.achieved ? Colors.green : t.primary,
+                              ),
+                            ),
+                          ],
+                          if (gp.goal.targetBooks > 0) ...[
+                            const SizedBox(height: 10),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  l10n.format('stats_goal_books_progress', {
+                                    'current': gp.currentBooks,
+                                    'target': gp.goal.targetBooks,
+                                  }),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: t.textSecondary,
+                                  ),
+                                ),
+                                Text(
+                                  '${gp.bookProgressPct}%',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: t.accent,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(99),
+                              child: LinearProgressIndicator(
+                                value: booksRatio,
+                                minHeight: 6,
+                                backgroundColor: t.bgTertiary,
+                                color: t.accent,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+}
+
+/// 阅读目标编辑器弹窗（支持 AI 智能推荐一键应用）
+class _GoalEditorSheet extends ConsumerStatefulWidget {
+  final List<ReadingGoalProgress> existingGoals;
+  final bool aiConfigured;
+  final String initialGoalType;
+  final bool autoRecommend;
+
+  const _GoalEditorSheet({
+    required this.existingGoals,
+    required this.aiConfigured,
+    this.initialGoalType = 'daily',
+    this.autoRecommend = false,
+  });
+
+  @override
+  ConsumerState<_GoalEditorSheet> createState() => _GoalEditorSheetState();
+}
+
+class _GoalEditorSheetState extends ConsumerState<_GoalEditorSheet> {
+  late String _goalType;
+  late TextEditingController _minsCtrl;
+  late TextEditingController _booksCtrl;
+  bool _saving = false;
+  bool _recommending = false;
+  AIGoalRecommendation? _aiRec;
+  String? _aiError;
+  CancelToken? _cancelToken;
+  bool _autoTriggered = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _goalType = widget.initialGoalType;
+    _minsCtrl = TextEditingController();
+    _booksCtrl = TextEditingController();
+    _syncControllersForType(_goalType);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (widget.autoRecommend && widget.aiConfigured && !_autoTriggered) {
+      _autoTriggered = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fetchAIRecommendation();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelToken?.cancel();
+    _minsCtrl.dispose();
+    _booksCtrl.dispose();
+    super.dispose();
+  }
+
+  ReadingGoal? _existingFor(String type) {
+    for (final gp in widget.existingGoals) {
+      if (gp.goal.goalType == type) return gp.goal;
+    }
+    return null;
+  }
+
+  void _syncControllersForType(String type) {
+    final existing = _existingFor(type);
+    if (existing != null) {
+      _minsCtrl.text = existing.targetMins > 0 ? '${existing.targetMins}' : '';
+      _booksCtrl.text =
+          existing.targetBooks > 0 ? '${existing.targetBooks}' : '';
+    } else {
+      _minsCtrl.text = type == 'weekly' ? '180' : '30';
+      _booksCtrl.text = '';
+    }
+  }
+
+  Future<void> _fetchAIRecommendation() async {
+    if (_recommending) return;
+    HapticFeedback.selectionClick();
+    final l10n = AppLocalizations.of(context);
+    _cancelToken?.cancel();
+    final token = CancelToken();
+    _cancelToken = token;
+    setState(() {
+      _recommending = true;
+      _aiError = null;
+    });
+    try {
+      final rec = await ref.read(comicApiProvider).recommendReadingGoal(
+            targetLang: l10n.isEnglish ? 'en' : 'zh',
+            cancelToken: token,
+          );
+      if (!mounted || token.isCancelled) return;
+      setState(() {
+        _aiRec = rec;
+        _recommending = false;
+        if (rec == null) {
+          _aiError = l10n.translate('stats_goal_ai_failed');
+        }
+      });
+    } catch (_) {
+      if (!mounted || token.isCancelled) return;
+      setState(() {
+        _recommending = false;
+        _aiError = l10n.translate('stats_goal_ai_failed');
+      });
+    }
+  }
+
+  void _applyRecommendationToCurrent(AIGoalRecommendation rec) {
+    HapticFeedback.selectionClick();
+    final mins = _goalType == 'weekly' ? rec.weeklyMins : rec.dailyMins;
+    final books = _goalType == 'weekly' ? rec.weeklyBooks : rec.dailyBooks;
+    setState(() {
+      _minsCtrl.text = mins > 0 ? '$mins' : '';
+      _booksCtrl.text = books > 0 ? '$books' : '';
+    });
+  }
+
+  Future<void> _saveBothFromRecommendation(AIGoalRecommendation rec) async {
+    if (_saving) return;
+    final l10n = AppLocalizations.of(context);
+    setState(() => _saving = true);
+    try {
+      final api = ref.read(comicApiProvider);
+      if (rec.dailyMins > 0 || rec.dailyBooks > 0) {
+        await api.setReadingGoal(
+          goalType: 'daily',
+          targetMins: rec.dailyMins,
+          targetBooks: rec.dailyBooks,
+        );
+      }
+      if (rec.weeklyMins > 0 || rec.weeklyBooks > 0) {
+        await api.setReadingGoal(
+          goalType: 'weekly',
+          targetMins: rec.weeklyMins,
+          targetBooks: rec.weeklyBooks,
+        );
+      }
+      ref.invalidate(readingGoalsProvider);
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.translate('stats_goal_ai_applied')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.translate('stats_goal_save_failed')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _saveCurrentGoal() async {
+    if (_saving) return;
+    final l10n = AppLocalizations.of(context);
+    final mins = int.tryParse(_minsCtrl.text.trim()) ?? 0;
+    final books = int.tryParse(_booksCtrl.text.trim()) ?? 0;
+    if (mins <= 0 && books <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.translate('stats_goal_invalid')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await ref.read(comicApiProvider).setReadingGoal(
+            goalType: _goalType,
+            targetMins: mins,
+            targetBooks: books,
+          );
+      ref.invalidate(readingGoalsProvider);
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.translate('stats_goal_saved')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.translate('stats_goal_save_failed')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteCurrentGoal() async {
+    if (_saving) return;
+    final l10n = AppLocalizations.of(context);
+    setState(() => _saving = true);
+    try {
+      await ref.read(comicApiProvider).deleteReadingGoal(_goalType);
+      ref.invalidate(readingGoalsProvider);
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.translate('stats_goal_deleted')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.translate('stats_goal_save_failed')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = NowenTokens.of(context);
+    final l10n = AppLocalizations.of(context);
+    final hasExisting = _existingFor(_goalType) != null;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: bottomInset),
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          decoration: BoxDecoration(
+            color: t.bgSecondary,
+            borderRadius: BorderRadius.circular(NowenRadius.shell),
+            border: Border.all(color: t.glassBorder),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: t.textMuted.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Icon(Icons.flag_rounded, color: t.primary, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        l10n.translate('stats_goals'),
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: t.textPrimary,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.close_rounded, color: t.textSecondary),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                NowenSegmentedCapsule(
+                  items: [
+                    NowenSegmentItem(
+                      icon: Icons.today_rounded,
+                      label: l10n.translate('stats_goal_daily'),
+                    ),
+                    NowenSegmentItem(
+                      icon: Icons.date_range_rounded,
+                      label: l10n.translate('stats_goal_weekly'),
+                    ),
+                  ],
+                  selectedIndex: _goalType == 'weekly' ? 1 : 0,
+                  onChanged: (idx) {
+                    final next = idx == 1 ? 'weekly' : 'daily';
+                    if (next == _goalType) return;
+                    setState(() {
+                      _goalType = next;
+                      _syncControllersForType(next);
+                    });
+                  },
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _minsCtrl,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: InputDecoration(
+                    labelText: l10n.translate('stats_goal_target_mins'),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _booksCtrl,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: InputDecoration(
+                    labelText: l10n.translate('stats_goal_target_books'),
+                    hintText: l10n.translate('stats_goal_target_books_hint'),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    isDense: true,
+                  ),
+                ),
+                if (widget.aiConfigured) ...[
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('stats-ai-recommend-goal-button'),
+                      onPressed: _recommending ? null : _fetchAIRecommendation,
+                      icon: _recommending
+                          ? SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: t.primary,
+                              ),
+                            )
+                          : Icon(Icons.auto_awesome_rounded,
+                              size: 16, color: t.primary),
+                      label: Text(
+                        _recommending
+                            ? l10n.translate('stats_goal_ai_loading')
+                            : l10n.translate('stats_goal_ai_recommend'),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_aiError != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _aiError!,
+                      style: TextStyle(fontSize: 12, color: t.danger),
+                    ),
+                  ],
+                  if (_aiRec != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        gradient: t.softEnergyGradient,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: t.primary.withValues(alpha: 0.25),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (_aiRec!.reasoning.isNotEmpty)
+                            Text(
+                              _aiRec!.reasoning,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: t.textPrimary,
+                                height: 1.45,
+                              ),
+                            ),
+                          if (_aiRec!.encouragement.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              _aiRec!.encouragement,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontStyle: FontStyle.italic,
+                                color: t.primary,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 8),
+                          Text(
+                            l10n.format('stats_goal_ai_daily_suggest', {
+                              'mins': _aiRec!.dailyMins,
+                              'books': _aiRec!.dailyBooks,
+                            }),
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: t.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            l10n.format('stats_goal_ai_weekly_suggest', {
+                              'mins': _aiRec!.weeklyMins,
+                              'books': _aiRec!.weeklyBooks,
+                            }),
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: t.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              TextButton(
+                                onPressed: () =>
+                                    _applyRecommendationToCurrent(_aiRec!),
+                                child: Text(
+                                    l10n.translate('stats_goal_ai_apply')),
+                              ),
+                              FilledButton.tonal(
+                                onPressed: _saving
+                                    ? null
+                                    : () =>
+                                        _saveBothFromRecommendation(_aiRec!),
+                                child: Text(l10n
+                                    .translate('stats_goal_ai_apply_both')),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    if (hasExisting) ...[
+                      OutlinedButton.icon(
+                        onPressed: _saving ? null : _deleteCurrentGoal,
+                        icon: Icon(Icons.delete_outline_rounded,
+                            size: 18, color: t.danger),
+                        label: Text(
+                          l10n.translate('stats_goal_delete'),
+                          style: TextStyle(color: t.danger),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: _saving ? null : _saveCurrentGoal,
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Text(l10n.translate('stats_goal_save')),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

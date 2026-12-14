@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,10 +11,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/api/api_client.dart';
 import '../../data/api/comic_api.dart';
+import '../../data/models/comic.dart';
+import '../../data/providers/ai_provider.dart';
 import '../../data/providers/auth_provider.dart';
 import '../../data/providers/comic_provider.dart';
 import '../../data/services/reading_activity_tracker.dart';
 import '../../data/services/reader_warmup_session.dart';
+import '../../l10n/app_localizations.dart';
 import '../../widgets/authenticated_image.dart';
 import '../../widgets/reader_settings_panel.dart';
 import 'novel_reader_screen.dart';
@@ -106,6 +110,10 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
   // 自动翻页
   Timer? _autoPageTimer;
   bool _autoPage = false;
+
+  // AI 页面翻译会话缓存
+  final Map<String, PageTranslation> _pageTranslationCache = {};
+  String _translateSourceLang = '';
 
   @override
   void initState() {
@@ -1202,8 +1210,33 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
     );
   }
 
+  void _showPageTranslationSheet() {
+    if (_autoPage) {
+      _toggleAutoPage();
+    }
+    final pageIndex = _currentPage;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF141418),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _PageTranslationSheet(
+        api: _api,
+        comicId: widget.comicId,
+        pageIndex: pageIndex,
+        initialSourceLang: _translateSourceLang,
+        cache: _pageTranslationCache,
+        onSourceLangChanged: (lang) => _translateSourceLang = lang,
+      ),
+    );
+  }
+
   /// 顶部工具栏
   Widget _buildTopOverlay() {
+    final aiConfigured = ref.watch(aiConfiguredProvider).valueOrNull ?? false;
+    final l10n = AppLocalizations.of(context);
     return Positioned(
       top: 0,
       left: 0,
@@ -1265,6 +1298,13 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
                 tooltip: '书签列表',
                 onPressed: _showBookmarksSheet,
               ),
+              if (aiConfigured)
+                IconButton(
+                  key: const ValueKey('comic-ai-translate-button'),
+                  icon: const Icon(Icons.translate_rounded, color: Colors.white),
+                  tooltip: l10n.translate('ai_translate_page'),
+                  onPressed: _showPageTranslationSheet,
+                ),
               // 设置按钮
               IconButton(
                 icon: const Icon(Icons.settings, color: Colors.white),
@@ -1314,6 +1354,555 @@ class _ComicReaderScreenState extends ConsumerState<ComicReaderScreen> {
                     style: const TextStyle(color: Colors.white)),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 漫画页面 AI 翻译底部弹窗（Vision LLM）
+class _PageTranslationSheet extends StatefulWidget {
+  final ComicApi api;
+  final String comicId;
+  final int pageIndex;
+  final String initialSourceLang;
+  final Map<String, PageTranslation> cache;
+  final ValueChanged<String> onSourceLangChanged;
+
+  const _PageTranslationSheet({
+    required this.api,
+    required this.comicId,
+    required this.pageIndex,
+    required this.initialSourceLang,
+    required this.cache,
+    required this.onSourceLangChanged,
+  });
+
+  @override
+  State<_PageTranslationSheet> createState() => _PageTranslationSheetState();
+}
+
+class _PageTranslationSheetState extends State<_PageTranslationSheet> {
+  late String _sourceLang;
+  PageTranslation? _translation;
+  bool _loading = true;
+  bool _showRawText = false;
+  String? _errorKey;
+  String? _errorDetail;
+  CancelToken? _cancelToken;
+  bool _didInitLoad = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _sourceLang = widget.initialSourceLang;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didInitLoad) {
+      _didInitLoad = true;
+      _loadTranslation(forceRefresh: false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelToken?.cancel();
+    super.dispose();
+  }
+
+  String _targetLang(AppLocalizations l10n) => l10n.isEnglish ? 'en' : 'zh';
+
+  String _cacheKey(String targetLang) =>
+      '${widget.pageIndex}|$_sourceLang|$targetLang';
+
+  Future<void> _loadTranslation({required bool forceRefresh}) async {
+    final l10n = AppLocalizations.of(context);
+    final targetLang = _targetLang(l10n);
+    final key = _cacheKey(targetLang);
+
+    if (!forceRefresh && widget.cache.containsKey(key)) {
+      setState(() {
+        _translation = widget.cache[key];
+        _loading = false;
+        _errorKey = null;
+        _errorDetail = null;
+      });
+      return;
+    }
+
+    _cancelToken?.cancel();
+    final token = CancelToken();
+    _cancelToken = token;
+
+    setState(() {
+      _loading = true;
+      _errorKey = null;
+      _errorDetail = null;
+    });
+
+    try {
+      final result = await widget.api.translateComicPage(
+        widget.comicId,
+        pageIndex: widget.pageIndex,
+        sourceLang: _sourceLang,
+        targetLang: targetLang,
+        cancelToken: token,
+      );
+      if (!mounted || token.isCancelled) return;
+      if (result != null) {
+        widget.cache[key] = result;
+      }
+      setState(() {
+        _translation = result;
+        _loading = false;
+      });
+    } on DioException catch (e) {
+      if (!mounted || CancelToken.isCancel(e)) return;
+      final serverErr = e.response?.data is Map
+          ? (e.response?.data['error']?.toString() ?? '')
+          : '';
+      final lower = serverErr.toLowerCase();
+      setState(() {
+        _loading = false;
+        _errorKey = (lower.contains('vision') || lower.contains('image'))
+            ? 'ai_translate_vision_unsupported'
+            : 'ai_translate_failed';
+        _errorDetail = serverErr.isNotEmpty ? serverErr : null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _errorKey = 'ai_translate_failed';
+      });
+    }
+  }
+
+  String _bubbleTypeLabel(AppLocalizations l10n, String type) {
+    switch (type.toLowerCase()) {
+      case 'narration':
+        return l10n.translate('ai_bubble_narration');
+      case 'sfx':
+        return l10n.translate('ai_bubble_sfx');
+      case 'sign':
+        return l10n.translate('ai_bubble_sign');
+      case 'thought':
+        return l10n.translate('ai_bubble_thought');
+      case 'dialog':
+      default:
+        return l10n.translate('ai_bubble_dialog');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final translation = _translation;
+    final langOptions = <(String, String)>[
+      ('', l10n.translate('ai_translate_source_auto')),
+      ('ja', '日本語'),
+      ('en', 'English'),
+      ('ko', '한국어'),
+    ];
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.62,
+      minChildSize: 0.38,
+      maxChildSize: 0.9,
+      expand: false,
+      builder: (context, scrollController) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.translate_rounded,
+                    color: Colors.amberAccent,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            l10n.translate('ai_translate_page'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.white12,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            'P${widget.pageIndex + 1}',
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        if (translation != null && translation.cached) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.teal.withValues(alpha: 0.25),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              l10n.translate('ai_translate_cached'),
+                              style: const TextStyle(
+                                color: Colors.tealAccent,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: l10n.translate('ai_translate_refresh'),
+                    icon: const Icon(Icons.refresh_rounded,
+                        color: Colors.white70, size: 20),
+                    onPressed: _loading
+                        ? null
+                        : () => _loadTranslation(forceRefresh: true),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: langOptions.map((opt) {
+                    final selected = _sourceLang == opt.$1;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(
+                          opt.$2,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: selected ? Colors.black : Colors.white70,
+                            fontWeight:
+                                selected ? FontWeight.w700 : FontWeight.w500,
+                          ),
+                        ),
+                        selected: selected,
+                        selectedColor: Colors.amberAccent,
+                        backgroundColor: Colors.white10,
+                        side: BorderSide(
+                          color: selected ? Colors.amberAccent : Colors.white12,
+                        ),
+                        onSelected: (v) {
+                          if (!v || _sourceLang == opt.$1) return;
+                          setState(() => _sourceLang = opt.$1);
+                          widget.onSourceLangChanged(opt.$1);
+                          _loadTranslation(forceRefresh: false);
+                        },
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: _loading
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: cs.primary,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              l10n.format('ai_translate_loading', {
+                                'page': widget.pageIndex + 1,
+                              }),
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : _errorKey != null
+                        ? Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.error_outline_rounded,
+                                  color: Colors.redAccent,
+                                  size: 36,
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  l10n.translate(_errorKey!),
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (_errorDetail != null) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    _errorDetail!,
+                                    textAlign: TextAlign.center,
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white54,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: 14),
+                                FilledButton.icon(
+                                  onPressed: () =>
+                                      _loadTranslation(forceRefresh: true),
+                                  icon: const Icon(Icons.refresh_rounded,
+                                      size: 16),
+                                  label:
+                                      Text(l10n.translate('ai_translate_retry')),
+                                ),
+                              ],
+                            ),
+                          )
+                        : (translation == null || translation.isEmpty)
+                            ? Center(
+                                child: Text(
+                                  l10n.translate('ai_translate_empty'),
+                                  style: const TextStyle(
+                                    color: Colors.white60,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                              )
+                            : ListView(
+                                controller: scrollController,
+                                children: [
+                                  if (translation.summary.isNotEmpty) ...[
+                                    Container(
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color:
+                                            Colors.amber.withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: Colors.amber
+                                              .withValues(alpha: 0.25),
+                                        ),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            l10n.translate(
+                                                'ai_translate_summary'),
+                                            style: const TextStyle(
+                                              color: Colors.amberAccent,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            translation.summary,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 13.5,
+                                              height: 1.45,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                  ],
+                                  ...translation.bubbles.map((b) {
+                                    final meta = <String>[
+                                      if (b.speaker.isNotEmpty) b.speaker,
+                                      if (b.position.isNotEmpty) b.position,
+                                    ].join(' · ');
+                                    return Container(
+                                      margin: const EdgeInsets.only(bottom: 10),
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.06),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border:
+                                            Border.all(color: Colors.white12),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 7,
+                                                        vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: cs.primary
+                                                      .withValues(alpha: 0.22),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                ),
+                                                child: Text(
+                                                  _bubbleTypeLabel(l10n, b.type),
+                                                  style: TextStyle(
+                                                    color: cs.primaryContainer,
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (meta.isNotEmpty) ...[
+                                                const SizedBox(width: 8),
+                                                Expanded(
+                                                  child: Text(
+                                                    meta,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      color: Colors.white54,
+                                                      fontSize: 11,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                          if (b.translated.isNotEmpty) ...[
+                                            const SizedBox(height: 8),
+                                            SelectableText(
+                                              b.translated,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 14.5,
+                                                fontWeight: FontWeight.w600,
+                                                height: 1.45,
+                                              ),
+                                            ),
+                                          ],
+                                          if (b.original.isNotEmpty) ...[
+                                            const SizedBox(height: 4),
+                                            SelectableText(
+                                              b.original,
+                                              style: const TextStyle(
+                                                color: Colors.white54,
+                                                fontSize: 12,
+                                                height: 1.35,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    );
+                                  }),
+                                  if (translation.rawText.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(10),
+                                      onTap: () => setState(
+                                          () => _showRawText = !_showRawText),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            vertical: 8, horizontal: 4),
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              _showRawText
+                                                  ? Icons.expand_less_rounded
+                                                  : Icons.expand_more_rounded,
+                                              color: Colors.white60,
+                                              size: 18,
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              l10n.translate(
+                                                  'ai_translate_raw_text'),
+                                              style: const TextStyle(
+                                                color: Colors.white70,
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    if (_showRawText)
+                                      Container(
+                                        width: double.infinity,
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black38,
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          border:
+                                              Border.all(color: Colors.white10),
+                                        ),
+                                        child: SelectableText(
+                                          translation.rawText,
+                                          style: const TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 12,
+                                            height: 1.45,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ],
+                              ),
+              ),
+            ],
           ),
         ),
       ),

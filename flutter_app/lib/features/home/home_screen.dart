@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +10,7 @@ import '../../data/api/api_client.dart';
 import '../../data/api/comic_api.dart';
 import '../../widgets/authenticated_image.dart';
 import '../../widgets/continue_reading.dart';
+import '../../widgets/home_recommendations.dart';
 import '../../widgets/comic_list_tile.dart';
 import '../../widgets/delete_confirm_dialog.dart';
 import '../../widgets/nowen_ui.dart';
@@ -294,6 +297,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             final brandingRefresh =
                 ref.read(serverBrandingProvider.notifier).refresh(force: true);
             ref.read(readingProgressRevisionProvider.notifier).state++;
+            ref.read(recommendationsRevisionProvider.notifier).state++;
             ref.invalidate(accessibleLibrariesProvider);
             ref.invalidate(libraryDirectoriesProvider);
             await ref.read(comicListProvider.notifier).loadComics();
@@ -440,6 +444,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             onTap: () => setState(() => _batchMode = true),
                           ),
                         _ActionIcon(
+                          icon: Icons.casino_outlined,
+                          tooltip: l10n.translate('home_random_pick'),
+                          onTap: () => _showRandomPickSheet(
+                            context,
+                            state,
+                            authState.serverUrl,
+                          ),
+                        ),
+                        _ActionIcon(
                           icon: Icons.collections_bookmark_outlined,
                           tooltip: l10n.translate('collections'),
                           onTap: () => context.push('/collections'),
@@ -569,6 +582,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 child: ContinueReading(),
               ),
 
+              // ─── 猜你喜欢（个性化推荐） ───
+              if (!_batchMode &&
+                  (state.params.search == null ||
+                      state.params.search!.isEmpty) &&
+                  (state.params.directoryPath == null ||
+                      state.params.directoryPath!.isEmpty) &&
+                  state.params.favoritesOnly != true)
+                SliverToBoxAdapter(
+                  child: HomeRecommendations(contentType: state.params.type),
+                ),
+
               // ─── 书架模式：作品 / 文件（弹性滑动胶囊） ───
               SliverToBoxAdapter(
                 child: Padding(
@@ -667,6 +691,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
     context.push('/comic/${comic.id}');
+  }
+
+  void _showRandomPickSheet(
+    BuildContext context,
+    ComicListState state,
+    String serverUrl,
+  ) {
+    HapticFeedback.lightImpact();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => _RandomPickSheet(
+        params: state.params,
+        initialTotal: state.totalCount,
+        serverUrl: serverUrl,
+        onOpen: (comic) {
+          Navigator.of(sheetCtx).pop();
+          _openShelfItem(context, comic);
+        },
+      ),
+    );
   }
 
   Widget _buildLibrarySelector(
@@ -1636,6 +1682,435 @@ class _ComicCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 首页「随机挑书」底部弹窗（对齐 Web 端 `useRandomComic`，按当前筛选范围随机抽 1 本）
+class _RandomPickSheet extends ConsumerStatefulWidget {
+  final ComicListParams params;
+  final int initialTotal;
+  final String serverUrl;
+  final ValueChanged<Comic> onOpen;
+
+  const _RandomPickSheet({
+    required this.params,
+    required this.initialTotal,
+    required this.serverUrl,
+    required this.onOpen,
+  });
+
+  @override
+  ConsumerState<_RandomPickSheet> createState() => _RandomPickSheetState();
+}
+
+class _RandomPickSheetState extends ConsumerState<_RandomPickSheet> {
+  final _random = math.Random();
+  Comic? _picked;
+  int _knownTotal = 0;
+  int? _lastPage;
+  String? _lastId;
+  bool _loading = true;
+  bool _empty = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _knownTotal = widget.initialTotal;
+    _pickRandom();
+  }
+
+  Future<Map<String, dynamic>> _fetchSinglePage(int page) {
+    final p = widget.params;
+    return ref.read(comicApiProvider).listComics(
+          page: page,
+          limit: 1,
+          sort: p.sort,
+          order: p.order,
+          search: p.search,
+          tag: p.tag,
+          category: p.category,
+          type: p.type,
+          readingStatus: p.readingStatus,
+          favoritesOnly: p.favoritesOnly,
+          seriesView: p.seriesView,
+          libraryId: p.libraryId,
+          directoryPath: p.directoryPath,
+        );
+  }
+
+  Future<void> _pickRandom() async {
+    setState(() {
+      _loading = true;
+      _empty = false;
+      _error = null;
+    });
+    try {
+      var total = _knownTotal;
+      if (total <= 0) {
+        final probe = await _fetchSinglePage(1);
+        total = (probe['total'] as num?)?.toInt() ??
+            ((probe['comics'] as List?)?.length ?? 0);
+        _knownTotal = total;
+        if (total <= 0) {
+          if (!mounted) return;
+          setState(() {
+            _picked = null;
+            _loading = false;
+            _empty = true;
+          });
+          return;
+        }
+      }
+
+      Comic? chosen;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        if (total <= 0) break;
+        var candidatePage = _random.nextInt(total) + 1;
+        if (total > 1 && candidatePage == _lastPage) {
+          candidatePage = (candidatePage % total) + 1;
+        }
+        final data = await _fetchSinglePage(candidatePage);
+        final updatedTotal = (data['total'] as num?)?.toInt() ?? total;
+        total = updatedTotal;
+        _knownTotal = updatedTotal;
+        final list = (data['comics'] as List<dynamic>?)
+                ?.whereType<Map>()
+                .map((e) => Comic.fromJson(Map<String, dynamic>.from(e)))
+                .toList() ??
+            const <Comic>[];
+        if (list.isEmpty) {
+          if (updatedTotal <= 0) break;
+          continue;
+        }
+        final item = list.first;
+        _lastPage = candidatePage;
+        if (total > 1 && item.id == _lastId && attempt < 2) {
+          continue;
+        }
+        chosen = item;
+        break;
+      }
+
+      if (!mounted) return;
+      if (chosen == null) {
+        setState(() {
+          _picked = null;
+          _loading = false;
+          _empty = true;
+        });
+        return;
+      }
+      _lastId = chosen.id;
+      setState(() {
+        _picked = chosen;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = NowenTokens.of(context);
+    final l10n = AppLocalizations.of(context);
+    final picked = _picked;
+
+    return SafeArea(
+      top: false,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+        decoration: BoxDecoration(
+          color: t.bgSecondary,
+          borderRadius: BorderRadius.circular(NowenRadius.shell),
+          border: Border.all(color: t.glassBorder),
+          boxShadow: t.cardShadows,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: t.textMuted.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    gradient: t.energyGradient,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.casino_rounded,
+                    color: Colors.white,
+                    size: 18,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l10n.translate('home_random_pick'),
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: t.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        l10n.translate('home_random_subtitle'),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: t.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(Icons.close_rounded, color: t.textSecondary),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            if (_loading)
+              SizedBox(
+                height: 152,
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: t.primary,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        l10n.translate('home_random_picking'),
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: t.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else if (_empty)
+              SizedBox(
+                height: 120,
+                child: Center(
+                  child: Text(
+                    l10n.translate('home_random_empty'),
+                    style: TextStyle(fontSize: 13.5, color: t.textSecondary),
+                  ),
+                ),
+              )
+            else if (_error != null || picked == null)
+              SizedBox(
+                height: 120,
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        l10n.translate('home_random_failed'),
+                        style: TextStyle(fontSize: 13.5, color: t.danger),
+                      ),
+                      const SizedBox(height: 10),
+                      TextButton.icon(
+                        onPressed: _pickRandom,
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        label: Text(l10n.translate('home_random_retry')),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: SizedBox(
+                      width: 96,
+                      height: 136,
+                      child: AuthenticatedImage(
+                        imageUrl: _resolvePickedCoverUrl(picked),
+                        comicId: picked.id,
+                        isThumbnail: true,
+                        fit: BoxFit.cover,
+                        errorWidget: Container(
+                          color: t.bgTertiary,
+                          child: Icon(
+                            Icons.menu_book_rounded,
+                            color: t.textMuted,
+                            size: 28,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          picked.title,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: t.textPrimary,
+                            height: 1.25,
+                          ),
+                        ),
+                        if (picked.author.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            picked.author,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: t.textSecondary,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            _buildMetaChip(t, _countLabel(l10n, picked)),
+                            if (picked.formatBadge.isNotEmpty)
+                              _buildMetaChip(t, picked.formatBadge),
+                            if (picked.hasReadingProgress)
+                              _buildMetaChip(t, '${picked.progress}%'),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        _pickRandom();
+                      },
+                      icon: const Icon(Icons.casino_outlined, size: 18),
+                      label: Text(l10n.translate('home_random_another')),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        widget.onOpen(picked);
+                      },
+                      icon: const Icon(Icons.auto_stories_rounded, size: 18),
+                      label: Text(l10n.translate('home_random_open')),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _resolvePickedCoverUrl(Comic comic) {
+    final raw = (comic.coverImageUrl ?? '').trim();
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      return raw;
+    }
+    if (raw.startsWith('/')) {
+      final clean = widget.serverUrl.endsWith('/')
+          ? widget.serverUrl.substring(0, widget.serverUrl.length - 1)
+          : widget.serverUrl;
+      return '$clean$raw';
+    }
+    return getImageUrl(widget.serverUrl, comic.id, thumbnail: true);
+  }
+
+  String _countLabel(AppLocalizations l10n, Comic comic) {
+    if (comic.isSeriesShelfItem) {
+      return l10n.format(
+        'home_random_series_count',
+        {'count': comic.seriesItemCount},
+      );
+    }
+    if (comic.isNovel) {
+      return l10n.format(
+        'home_random_chapters_count',
+        {'count': comic.pageCount},
+      );
+    }
+    return l10n.format(
+      'home_random_pages_count',
+      {'count': comic.pageCount},
+    );
+  }
+
+  Widget _buildMetaChip(NowenTokens t, String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: t.glass,
+        borderRadius: BorderRadius.circular(NowenRadius.pill),
+        border: Border.all(color: t.glassBorder),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: t.textSecondary,
+        ),
       ),
     );
   }

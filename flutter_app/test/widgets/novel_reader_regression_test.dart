@@ -97,6 +97,7 @@ class _ReaderApi extends ComicApi {
     bool seriesView = false,
     String? libraryId,
     String? directoryPath,
+    String? cursor,
   }) async {
     if (sort == 'lastReadAt') recentFetches++;
     return {

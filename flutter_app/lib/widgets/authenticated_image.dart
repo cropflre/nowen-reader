@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../data/api/api_client.dart';
 import '../data/services/cache_service.dart';
+import '../data/services/reader_image_loader.dart';
 
 /// All reader paths share the same bytes and pending download.
 Future<Uint8List> loadAuthenticatedImageBytes(
@@ -124,6 +126,18 @@ class _AuthenticatedImageState extends State<AuthenticatedImage> {
         _imageBytes = bytes;
         _loading = false;
       });
+      if (widget.isThumbnail ||
+          ReaderImageLoader.isThumbnailUrl(widget.imageUrl)) {
+        unawaited(
+          readerImageLoader
+              .revalidateThumbnailIfStale(widget.imageUrl)
+              .then((updated) {
+            if (updated != null && mounted && generation == _loadGeneration) {
+              setState(() => _imageBytes = updated);
+            }
+          }),
+        );
+      }
     } catch (_) {
       if (!mounted || generation != _loadGeneration) return;
       setState(() {

@@ -8,6 +8,45 @@ import '../models/comic.dart';
 /// 阅读器完成进度同步后，通知仍留在导航栈中的首页和详情页刷新。
 final readingProgressRevisionProvider = StateProvider<int>((ref) => 0);
 
+/// 首页个性化推荐刷新版本号（下拉刷新时递增）。
+final recommendationsRevisionProvider = StateProvider<int>((ref) => 0);
+
+/// 从服务端列表响应提取游标（Go omitempty 省略或空串时返回 null）。
+String? parseNextCursor(Map<String, dynamic> data) {
+  final raw = data['nextCursor']?.toString().trim();
+  if (raw == null || raw.isEmpty) return null;
+  return raw;
+}
+
+/// 统一计算是否还有下一页：
+/// 1) 有非空 nextCursor -> 除非显式 hasMore == false，否则为 true；
+/// 2) 本次请求使用了 cursor 且无 nextCursor -> 遵循 Go omitempty 语义（省略即最后一页）；
+/// 3) 响应显式包含 hasMore 字段 -> 遵循服务端值；
+/// 4) 旧服务端兼容 -> 按 loadedCount < total（无 total 时按 batchLength >= fallbackPageSize）。
+bool resolveHasMore({
+  required Map<String, dynamic> data,
+  required int loadedCount,
+  int? total,
+  required String? nextCursor,
+  required bool usedCursor,
+  int batchLength = 0,
+  int fallbackPageSize = 20,
+}) {
+  if (nextCursor != null && nextCursor.isNotEmpty) {
+    return data['hasMore'] != false;
+  }
+  if (usedCursor) {
+    return data['hasMore'] == true;
+  }
+  if (data.containsKey('hasMore')) {
+    return data['hasMore'] == true;
+  }
+  if (total != null) {
+    return loadedCount < total;
+  }
+  return batchLength >= fallbackPageSize;
+}
+
 void notifyReadingProgress(WidgetRef ref, String comicId) {
   ref.invalidate(comicDetailProvider(comicId));
   ref.invalidate(statsProvider);
@@ -96,6 +135,7 @@ class ComicListState {
   final bool isLoading;
   final bool hasLoaded;
   final bool hasMore;
+  final String? nextCursor;
   final ComicListParams params;
   final String? error;
 
@@ -105,6 +145,7 @@ class ComicListState {
     this.isLoading = false,
     this.hasLoaded = false,
     this.hasMore = true,
+    this.nextCursor,
     this.params = const ComicListParams(),
     this.error,
   });
@@ -115,6 +156,8 @@ class ComicListState {
     bool? isLoading,
     bool? hasLoaded,
     bool? hasMore,
+    String? nextCursor,
+    bool clearNextCursor = false,
     ComicListParams? params,
     String? error,
     bool clearError = false,
@@ -125,6 +168,7 @@ class ComicListState {
       isLoading: isLoading ?? this.isLoading,
       hasLoaded: hasLoaded ?? this.hasLoaded,
       hasMore: hasMore ?? this.hasMore,
+      nextCursor: clearNextCursor ? null : (nextCursor ?? this.nextCursor),
       params: params ?? this.params,
       error: clearError ? null : (error ?? this.error),
     );
@@ -169,13 +213,24 @@ class ComicListNotifier extends StateNotifier<ComicListState> {
               ?.map((e) => Comic.fromJson(e))
               .toList() ??
           [];
-      final total = data['total'] ?? list.length;
+      final total = (data['total'] as num?)?.toInt() ?? list.length;
+      final nextCursor = parseNextCursor(data);
       state = state.copyWith(
         comics: list,
         totalCount: total,
         isLoading: false,
         hasLoaded: true,
-        hasMore: list.length < total,
+        hasMore: resolveHasMore(
+          data: data,
+          loadedCount: list.length,
+          total: total,
+          nextCursor: nextCursor,
+          usedCursor: false,
+          batchLength: list.length,
+          fallbackPageSize: p.limit,
+        ),
+        nextCursor: nextCursor,
+        clearNextCursor: nextCursor == null,
         params: p.copyWith(page: 1),
       );
     } catch (e) {
@@ -214,10 +269,21 @@ class ComicListNotifier extends StateNotifier<ComicListState> {
           [];
       final total = (data['total'] as num?)?.toInt() ?? list.length;
       final pages = (list.length / p.limit).ceil().clamp(1, p.page);
+      final nextCursor = parseNextCursor(data);
       state = state.copyWith(
         comics: list,
         totalCount: total,
-        hasMore: list.length < total,
+        hasMore: resolveHasMore(
+          data: data,
+          loadedCount: list.length,
+          total: total,
+          nextCursor: nextCursor,
+          usedCursor: false,
+          batchLength: list.length,
+          fallbackPageSize: p.limit,
+        ),
+        nextCursor: nextCursor,
+        clearNextCursor: nextCursor == null,
         params: p.copyWith(page: pages),
       );
     } catch (error) {
@@ -237,41 +303,76 @@ class ComicListNotifier extends StateNotifier<ComicListState> {
     }
   }
 
-  /// 加载更多（分页）
+  /// 加载更多（优先使用游标分页，400 失效游标自动降级页码分页）
   Future<void> loadMore() async {
     if (state.isLoading || !state.hasMore) return;
     final p = state.params;
     final version = ++_requestVersion;
     final nextPage = p.page + 1;
+    final initialCursor = state.nextCursor;
+    var usedCursor = initialCursor != null && initialCursor.isNotEmpty;
     state = state.copyWith(isLoading: true);
     try {
       final api = _ref.read(comicApiProvider);
-      final data = await api.listComics(
-        page: nextPage,
-        limit: p.limit,
-        sort: p.sort,
-        order: p.order,
-        search: p.search,
-        tag: p.tag,
-        category: p.category,
-        type: p.type,
-        readingStatus: p.readingStatus,
-        favoritesOnly: p.favoritesOnly,
-        seriesView: p.seriesView,
-        libraryId: p.libraryId,
-        directoryPath: p.directoryPath,
-      );
+      Future<Map<String, dynamic>> fetchPage({String? cursor}) =>
+          api.listComics(
+            page: nextPage,
+            limit: p.limit,
+            sort: p.sort,
+            order: p.order,
+            search: p.search,
+            tag: p.tag,
+            category: p.category,
+            type: p.type,
+            readingStatus: p.readingStatus,
+            favoritesOnly: p.favoritesOnly,
+            seriesView: p.seriesView,
+            libraryId: p.libraryId,
+            directoryPath: p.directoryPath,
+            cursor: cursor,
+          );
+
+      Map<String, dynamic> data;
+      try {
+        data = await fetchPage(cursor: usedCursor ? initialCursor : null);
+      } on DioException catch (e) {
+        if (usedCursor && e.response?.statusCode == 400) {
+          usedCursor = false;
+          data = await fetchPage(cursor: null);
+        } else {
+          rethrow;
+        }
+      }
       if (!mounted || version != _requestVersion) return;
-      final newList = (data['comics'] as List<dynamic>?)
+      final rawList = (data['comics'] as List<dynamic>?)
               ?.map((e) => Comic.fromJson(e))
               .toList() ??
           [];
+      final seenIds = state.comics.map((c) => c.id).toSet();
+      final deduped = <Comic>[];
+      for (final item in rawList) {
+        if (seenIds.add(item.id)) {
+          deduped.add(item);
+        }
+      }
+      final merged = [...state.comics, ...deduped];
+      final total = (data['total'] as num?)?.toInt() ?? state.totalCount;
+      final nextCursor = parseNextCursor(data);
       state = state.copyWith(
-        comics: [...state.comics, ...newList],
+        comics: merged,
         isLoading: false,
-        totalCount: (data['total'] as num?)?.toInt() ?? state.totalCount,
-        hasMore: state.comics.length + newList.length <
-            ((data['total'] as num?)?.toInt() ?? state.totalCount),
+        totalCount: total,
+        hasMore: resolveHasMore(
+          data: data,
+          loadedCount: merged.length,
+          total: total,
+          nextCursor: nextCursor,
+          usedCursor: usedCursor,
+          batchLength: rawList.length,
+          fallbackPageSize: p.limit,
+        ),
+        nextCursor: nextCursor,
+        clearNextCursor: nextCursor == null,
         params: p.copyWith(page: nextPage),
       );
     } catch (e) {
@@ -406,6 +507,14 @@ final statsProvider = FutureProvider<ReadingStats>((ref) async {
   final api = ref.read(comicApiProvider);
   final data = await api.getStats();
   return ReadingStats.fromJson(data);
+});
+
+/// 阅读目标进度 Provider（账号或服务器切换时自动刷新）
+final readingGoalsProvider =
+    FutureProvider<List<ReadingGoalProgress>>((ref) async {
+  ref.watch(comicListScopeProvider);
+  final api = ref.read(comicApiProvider);
+  return api.getGoalProgress();
 });
 
 /// 分组列表 Provider
