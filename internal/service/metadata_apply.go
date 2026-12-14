@@ -3,9 +3,7 @@ package service
 import (
 	"encoding/base64"
 	"fmt"
-	"io"
 	"log"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +15,7 @@ import (
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
 
-const maxCoverDownloadBytes = 20 << 20
+const maxCoverDownloadBytes = MaxExternalCoverBytes
 
 // 合集封面下载去重：同一 groupID 同时只有一个下载任务，其余等待结果
 var groupCoverDownload sync.Map  // groupID -> chan struct{}
@@ -154,31 +152,9 @@ func cacheCoverAsThumbnail(comicID, coverURL string) error {
 		return err
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
-	req, err := http.NewRequest("GET", coverURL, nil)
+	imgData, _, err := FetchSafeExternalImage(coverURL, 30*time.Second)
 	if err != nil {
 		return err
-	}
-	req.Header.Set("User-Agent", "NowenReader/1.0")
-
-	resp, err := client.Do(req)
-	if err != nil || resp.StatusCode != 200 {
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("download cover returned HTTP %d", resp.StatusCode)
-	}
-	defer resp.Body.Close()
-
-	imgData, err := io.ReadAll(io.LimitReader(resp.Body, maxCoverDownloadBytes+1))
-	if err != nil || len(imgData) == 0 {
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("empty cover response")
-	}
-	if len(imgData) > maxCoverDownloadBytes {
-		return fmt.Errorf("cover download too large")
 	}
 
 	webpData, _, err := archive.ResizeImageToWebP(imgData, config.GetThumbnailWidth(), config.GetThumbnailHeight(), 85)
@@ -257,25 +233,9 @@ func downloadGroupCoverToLocal(groupID int, coverURL string) {
 
 // downloadGroupCoverToLocalInternal 执行实际的封面下载和保存逻辑。
 func downloadGroupCoverToLocalInternal(groupID int, coverURL string, thumbDir string, cachePath string) {
-	client := &http.Client{Timeout: 30 * time.Second}
-	req, err := http.NewRequest("GET", coverURL, nil)
+	imgData, _, err := FetchSafeExternalImage(coverURL, 30*time.Second)
 	if err != nil {
-		return
-	}
-	req.Header.Set("User-Agent", "NowenReader/1.0")
-
-	resp, err := client.Do(req)
-	if err != nil || resp.StatusCode != 200 {
-		return
-	}
-	defer resp.Body.Close()
-
-	imgData, err := io.ReadAll(io.LimitReader(resp.Body, maxCoverDownloadBytes+1))
-	if err != nil || len(imgData) == 0 {
-		return
-	}
-	if len(imgData) > maxCoverDownloadBytes {
-		log.Printf("[metadata] Group cover download too large for group %d", groupID)
+		log.Printf("[metadata] Group cover download failed for group %d: %v", groupID, err)
 		return
 	}
 
@@ -354,22 +314,9 @@ func DownloadSeriesCover(seriesID, coverURL string) {
 		seriesCoverDownload.Delete(seriesID)
 	}()
 
-	client := &http.Client{Timeout: 30 * time.Second}
-	req, err := http.NewRequest(http.MethodGet, coverURL, nil)
+	imgData, _, err := FetchSafeExternalImage(coverURL, 30*time.Second)
 	if err != nil {
-		return
-	}
-	req.Header.Set("User-Agent", "NowenReader/1.0")
-	resp, err := client.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		if resp != nil {
-			resp.Body.Close()
-		}
-		return
-	}
-	defer resp.Body.Close()
-	imgData, err := io.ReadAll(io.LimitReader(resp.Body, maxCoverDownloadBytes+1))
-	if err != nil || len(imgData) == 0 || len(imgData) > maxCoverDownloadBytes {
+		log.Printf("[metadata] Series cover download failed for %s: %v", seriesID, err)
 		return
 	}
 	webpData, _, err := archive.ResizeImageToWebP(imgData, config.GetThumbnailWidth(), config.GetThumbnailHeight(), 85)

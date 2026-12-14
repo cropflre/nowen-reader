@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -596,27 +597,18 @@ func (h *ImageHandler) UpdateCover(c *gin.Context) {
 
 	// Fetch from URL
 	if body.URL != "" {
-		// Validate URL scheme to prevent SSRF
-		if !strings.HasPrefix(body.URL, "http://") && !strings.HasPrefix(body.URL, "https://") {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid URL: only http/https schemes are allowed"})
-			return
-		}
-		// Use a client with timeout to prevent hanging on slow/malicious URLs
-		safeClient := &http.Client{Timeout: 15 * time.Second}
-		resp, err := safeClient.Get(body.URL)
-		if err != nil || resp.StatusCode != 200 {
-			status := 0
-			if resp != nil {
-				status = resp.StatusCode
-			}
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Failed to fetch image: %d", status)})
-			return
-		}
-		defer resp.Body.Close()
-
-		imgData, err := io.ReadAll(resp.Body)
+		imgData, status, err := service.FetchSafeExternalImage(body.URL, 15*time.Second)
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to read image"})
+			switch {
+			case errors.Is(err, service.ErrInvalidExternalURL):
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid URL: only http/https schemes are allowed"})
+			case errors.Is(err, service.ErrBlockedExternalURL):
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Blocked URL: private or local network addresses are not allowed"})
+			case errors.Is(err, service.ErrExternalImageTooLarge):
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Image too large (max 20MB)"})
+			default:
+				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Failed to fetch image: %d", status)})
+			}
 			return
 		}
 
