@@ -14,6 +14,7 @@ import (
 type ResolvedFile struct {
 	ContentID    string
 	LibraryID    string
+	LibraryType  string
 	RootPath     string
 	RelativePath string
 	AbsolutePath string
@@ -69,16 +70,16 @@ func (r *defaultFileResolver) ResolveContentPath(contentID string) (ResolvedFile
 		if dir == "" {
 			continue
 		}
-		
+
 		// 强化检测：防止路径逃逸 (cross-library deletion attack)
 		cleanDir := filepath.Clean(dir)
 		cleanFile := filepath.Clean(comic.Filename)
 		if filepath.IsAbs(cleanFile) {
 			continue // 拒绝绝对路径
 		}
-		
+
 		fp := filepath.Join(cleanDir, cleanFile)
-		
+
 		rel, err := filepath.Rel(cleanDir, fp)
 		if err != nil || strings.HasPrefix(rel, "..") || rel == "." {
 			continue
@@ -90,6 +91,7 @@ func (r *defaultFileResolver) ResolveContentPath(contentID string) (ResolvedFile
 				return ResolvedFile{
 					ContentID:    contentID,
 					LibraryID:    comic.LibraryID,
+					LibraryType:  lib.Type,
 					RootPath:     dir,
 					RelativePath: comic.Filename,
 					AbsolutePath: fp,
@@ -101,6 +103,7 @@ func (r *defaultFileResolver) ResolveContentPath(contentID string) (ResolvedFile
 				return ResolvedFile{
 					ContentID:    contentID,
 					LibraryID:    comic.LibraryID,
+					LibraryType:  lib.Type,
 					RootPath:     dir,
 					RelativePath: comic.Filename,
 					AbsolutePath: fp,

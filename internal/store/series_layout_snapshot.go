@@ -387,7 +387,7 @@ func getSeriesSourceItemsFrom(q sqlQueryer, libraryID string) ([]SeriesSourceIte
 		SELECT c."id", c."title", c."filename", COALESCE(NULLIF(c."relativePath", ''), c."filename")
 		FROM "Comic" c
 		JOIN "Library" l ON l."id" = c."libraryId"
-		WHERE c."libraryId" = ? AND l."type" = 'comic'
+		WHERE c."libraryId" = ? AND l."type" = 'comic' AND c."type" = 'comic'
 		ORDER BY c."relativePath", c."filename", c."id"
 	`, libraryID)
 	if err != nil {

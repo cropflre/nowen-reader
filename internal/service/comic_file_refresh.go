@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nowen-reader/nowen-reader/internal/archive"
+	"github.com/nowen-reader/nowen-reader/internal/config"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
 
@@ -67,10 +68,11 @@ func RefreshComicFileContent(comicID string) (*ComicFileRefreshResult, error) {
 		return nil, fmt.Errorf("comic not found")
 	}
 
-	fp, _, err := FindComicFilePath(comicID)
+	resolved, err := GlobalFileResolver.ResolveContentPath(comicID)
 	if err != nil {
 		return nil, err
 	}
+	fp := resolved.AbsolutePath
 
 	newFileSize, _, err := currentContentDiskSize(fp)
 	if err != nil {
@@ -82,7 +84,13 @@ func RefreshComicFileContent(comicID string) (*ComicFileRefreshResult, error) {
 	InvalidateContentFileCaches(comicID, fp)
 	InvalidateConfiguredTxtCache(comicID)
 
-	newPageCount, err := ResolveAuthoritativePageCount(comicID, fp, comic.ComicType)
+	var newPageCount int
+	var kind string
+	if archive.IsEbookType(archive.DetectType(fp)) && resolved.LibraryType != "" {
+		kind, newPageCount, err = inspectEbook(fp, resolved.LibraryType, config.GetSiteConfig().ScannerConfig.EbookAutoDetectMode())
+	} else {
+		newPageCount, err = ResolveAuthoritativePageCount(comicID, fp, comic.ComicType)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -92,8 +100,9 @@ func RefreshComicFileContent(comicID string) (*ComicFileRefreshResult, error) {
 
 	sizeChanged := newFileSize > 0 && newFileSize != comic.FileSize
 	countChanged := newPageCount != comic.PageCount
-	if sizeChanged || countChanged {
-		if err := store.UpdateComicFileSizeAndCount(comicID, newFileSize, newPageCount, sizeChanged); err != nil {
+	changed := sizeChanged || countChanged || (kind != "" && kind != comic.ComicType)
+	if changed {
+		if err := store.UpdateComicFileStats(comicID, newFileSize, newPageCount, sizeChanged, kind); err != nil {
 			return nil, err
 		}
 	}
@@ -104,7 +113,7 @@ func RefreshComicFileContent(comicID string) (*ComicFileRefreshResult, error) {
 		PrevPageCount: comic.PageCount,
 		FileSize:      newFileSize,
 		PrevFileSize:  comic.FileSize,
-		Changed:       sizeChanged || countChanged,
+		Changed:       changed,
 	}, nil
 }
 
@@ -137,7 +146,7 @@ func SyncComicFileStatsAfterParse(comicID string, currentPageCount int, currentF
 	if !sizeChanged && !countChanged {
 		return
 	}
-	if err := store.UpdateComicFileSizeAndCount(comicID, diskSize, totalPages, sizeChanged); err != nil {
+	if err := store.UpdateComicFileStats(comicID, diskSize, totalPages, sizeChanged, ""); err != nil {
 		log.Printf("[pages] Failed to sync updated stats for %s: %v", comicID, err)
 	}
 }

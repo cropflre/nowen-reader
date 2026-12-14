@@ -162,27 +162,7 @@ func MarkComicSeriesBuilt(fingerprint string) error {
 }
 
 func GetSeriesSourceItems(libraryID string) ([]SeriesSourceItem, error) {
-	rows, err := db.Query(`
-		SELECT c."id", c."title", c."filename", COALESCE(NULLIF(c."relativePath", ''), c."filename")
-		FROM "Comic" c
-		JOIN "Library" l ON l."id" = c."libraryId"
-		WHERE c."libraryId" = ? AND l."type" = 'comic'
-		ORDER BY c."relativePath", c."filename"
-	`, libraryID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var result []SeriesSourceItem
-	for rows.Next() {
-		var item SeriesSourceItem
-		if err := rows.Scan(&item.ID, &item.Title, &item.Filename, &item.RelativePath); err != nil {
-			return nil, err
-		}
-		result = append(result, item)
-	}
-	return result, rows.Err()
+	return getSeriesSourceItemsFrom(db, libraryID)
 }
 
 func ReplaceDetectedSeries(libraryID string, detected []DetectedSeries) error {

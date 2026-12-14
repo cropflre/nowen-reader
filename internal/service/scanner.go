@@ -203,7 +203,7 @@ type diskFile struct {
 	Filename  string
 	Title     string
 	FileSize  int64
-	Source    string // "comics" or "novels" — 来源目录类型
+	Source    string // comics, novels, mixed or auto (content-detected ebook)
 	LibraryID string // 书库ID
 }
 
@@ -473,6 +473,7 @@ func quickSyncDetailed() (added, removed, updated int, addedIDs []string) {
 	completeLibraries := make(map[string]bool)
 	libraryByID := make(map[string]model.Library, len(libraries))
 
+	mode := config.GetSiteConfig().ScannerConfig.EbookAutoDetectMode()
 	for _, lib := range libraries {
 		libraryByID[lib.ID] = lib
 		rootPaths := lib.RootPaths
@@ -481,13 +482,6 @@ func quickSyncDetailed() (added, removed, updated int, addedIDs []string) {
 		}
 
 		useFolderComics := lib.Type != "novel"
-		source := "comics"
-		if lib.Type == "novel" {
-			source = "novels"
-		} else if lib.Type == "mixed" {
-			source = "mixed"
-		}
-
 		complete := true
 		for _, rootPath := range rootPaths {
 			if ownership.RootHasExactConflict(rootPath) || !ownership.IsOwnedBy(lib.ID, rootPath) {
@@ -505,7 +499,7 @@ func quickSyncDetailed() (added, removed, updated int, addedIDs []string) {
 				complete = false
 			}
 			for i := range files {
-				files[i].Source = source
+				files[i].Source = scanSource(lib.Type, mode, files[i].Filename)
 				files[i].LibraryID = lib.ID
 			}
 			filesOnDisk = append(filesOnDisk, files...)
@@ -669,8 +663,7 @@ func quickSyncDetailed() (added, removed, updated int, addedIDs []string) {
 		}
 	}
 
-	// 修正已有记录的类型和归属：严格按来源目录决定类型和 libraryId
-	// 漫画库目录的文件 → comic，电子书目录的文件 → novel
+	// 自动识别的电子书保留已解析的类型，其他文件按书库类型修正。
 	store.FixComicTypesBySource(fileSourceMap)
 	// 修正 libraryId 和 relativePath（文件移动后的归属修复）
 	moved, typeFixed := store.FixComicLibraryAssignments(fileLibraryMap, fileSourceMap, fileRelPathMap)
@@ -735,12 +728,14 @@ func fullSync() {
 		return
 	}
 
+	mode := config.GetSiteConfig().ScannerConfig.EbookAutoDetectMode()
 	// 使用 worker pool 并发处理（默认 4 个并发 worker）
 	const numWorkers = 4
 	type workItem struct {
-		ID       string
-		Filename string
-		Path     string
+		ID          string
+		Filename    string
+		Path        string
+		LibraryType string
 	}
 
 	jobs := make(chan workItem, len(comics))
@@ -761,57 +756,33 @@ func fullSync() {
 							_ = store.UpdateComicPageCount(item.ID, -1)
 						}
 					}()
-					// Resolve chapter/page count while respecting per-book TXT chapter rules
-					// and comic-mode ebook overrides.
-					archiveType := archive.DetectType(item.Path)
-					comicType := ""
-					if archive.IsEbookType(archiveType) {
-						if comic, dbErr := store.GetComicByID(item.ID); dbErr == nil && comic != nil {
-							comicType = comic.ComicType
-						}
+					var pageCount int
+					var countErr error
+					kind := ""
+					if archive.IsEbookType(archive.DetectType(item.Path)) {
+						kind, pageCount, countErr = inspectEbook(item.Path, item.LibraryType, mode)
+					} else {
+						pageCount, countErr = ResolveAuthoritativePageCount(item.ID, item.Path, "")
 					}
-					pageCount, countErr := ResolveAuthoritativePageCount(item.ID, item.Path, comicType)
 
 					if countErr != nil || pageCount <= 0 {
 						log.Printf("[full-sync] Failed to parse %s: %v", item.Filename, countErr)
 						_ = store.UpdateComicPageCount(item.ID, -1)
 						return
 					}
-					if err := store.UpdateComicPageCount(item.ID, pageCount); err != nil {
+					var err error
+					if kind != "" {
+						err = store.UpdateEbookLayout(item.ID, kind, pageCount)
+					} else {
+						err = store.UpdateComicPageCount(item.ID, pageCount)
+					}
+					if err != nil {
 						log.Printf("[full-sync] Failed to update %s: %v", item.Filename, err)
 						_ = store.UpdateComicPageCount(item.ID, -1)
 					} else {
 						mu.Lock()
 						processed++
 						mu.Unlock()
-					}
-
-					// 对 epub/mobi/azw3 文件检测内容类型：如果以图片为主则标记为漫画
-					// 注意：默认仅对"漫画目录"中的电子书做该检测，避免图文混排教材
-					// 被错误识别为漫画。可通过 ScannerConfig.EbookTypeAutoDetect 调整。
-					if archive.IsEbookType(archiveType) && shouldAutoDetectEbookType(item.Path) {
-						if archiveType == archive.TypeEpub {
-							if archive.IsImageHeavyEpub(item.Path) {
-								log.Printf("[full-sync] Detected image-heavy EPUB, marking as comic: %s", item.Filename)
-								_ = store.UpdateComicType(item.ID, "comic")
-								// Recalculate page count: ebook page count is chapters,
-								// but comic mode needs image count
-								if imgCount, err := GetArchivePageCount(item.Path, true); err == nil && imgCount > 0 {
-									_ = store.UpdateComicPageCount(item.ID, imgCount)
-								}
-							}
-						} else if archiveType == archive.TypeMobi || archiveType == archive.TypeAzw3 {
-							// mobi/azw3 使用纯 Go 解析器直接检测内容类型（无需 Calibre）
-							if archive.IsMobiImageHeavy(item.Path) {
-								log.Printf("[full-sync] Detected image-heavy %s, marking as comic: %s", archiveType, item.Filename)
-								_ = store.UpdateComicType(item.ID, "comic")
-								// Recalculate page count: ebook page count is chapters,
-								// but comic mode needs image count
-								if imgCount, err := GetArchivePageCount(item.Path, true); err == nil && imgCount > 0 {
-									_ = store.UpdateComicPageCount(item.ID, imgCount)
-								}
-							}
-						}
 					}
 				}()
 			}
@@ -820,14 +791,11 @@ func fullSync() {
 
 	// 分发任务
 	for _, c := range comics {
-		var foundPath string
-		if resolved, err := GlobalFileResolver.ResolveContentPath(c.ID); err == nil {
-			foundPath = resolved.AbsolutePath
-		}
-		if foundPath == "" {
+		resolved, err := GlobalFileResolver.ResolveContentPath(c.ID)
+		if err != nil || resolved.AbsolutePath == "" {
 			continue
 		}
-		jobs <- workItem{ID: c.ID, Filename: c.Filename, Path: foundPath}
+		jobs <- workItem{ID: c.ID, Filename: c.Filename, Path: resolved.AbsolutePath, LibraryType: resolved.LibraryType}
 	}
 	close(jobs)
 	wg.Wait()
@@ -939,187 +907,91 @@ func md5Sync() {
 }
 
 // ============================================================
-// 重新检测 mobi/azw3 文件的内容类型
+// Ebook detection
 // ============================================================
 
-// shouldAutoDetectEbookType 根据 ScannerConfig.EbookTypeAutoDetect 与文件实际所在目录，
-// 决定是否对该电子书做"image-heavy → comic"的自动识别。
-//
-//	mode = "off"     永远不做（严格按目录决定类型）
-//	mode = "comics"  仅对位于"漫画目录"中的文件做（默认；保护小说目录里的图文教材不被误判）
-//	mode = "all"     对所有电子书都做（旧版行为，可能误把图文教材当漫画）
-func shouldAutoDetectEbookType(absPath string) bool {
-	mode := config.GetSiteConfig().ScannerConfig.EbookAutoDetectMode()
-	switch mode {
-	case "off":
-		return false
-	case "all":
-		return true
-	default: // "comics"
-		return config.ClassifyPathSource(absPath) == "comics"
+func detectEbooksInLibrary(libType, mode string) bool {
+	return mode == "all" || (mode == "comics" && libType == "comic")
+}
+
+func scanSource(libType, mode, filename string) string {
+	if detectEbooksInLibrary(libType, mode) {
+		switch strings.ToLower(filepath.Ext(filename)) {
+		case ".epub", ".mobi", ".azw3":
+			return "auto"
+		}
+	}
+	switch libType {
+	case "novel":
+		return "novels"
+	case "mixed":
+		return "mixed"
+	default:
+		return "comics"
 	}
 }
 
-// RedetectEbookTypes 重新核对已入库的电子书（EPUB/MOBI/AZW3）类型：
-//  1. 把"位于小说目录但被标记为 comic"的电子书回滚为 novel —— 解决历史上图文教材
-//     被 image-heavy 检测误识别为漫画的问题（自愈）。
-//  2. 在配置允许的范围内，对位于漫画目录的 mobi/azw3 重新做内容检测，
-//     若图片占比高则升级为 comic。
-//
-// 返回总共修正的记录数。
+// Only commit a layout after successfully parsing the book. A broken or
+// unavailable file must not change the existing reader mode.
+func inspectEbook(fp, libType, mode string) (kind string, count int, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("ebook parser panic: %v", v)
+		}
+	}()
+	if !detectEbooksInLibrary(libType, mode) {
+		if libType == "comic" {
+			kind = "comic"
+		} else {
+			kind = "novel"
+		}
+		count, err = GetArchivePageCount(fp, kind == "comic")
+		return
+	}
+	reader, err := archive.NewReader(fp)
+	if err != nil {
+		return "", 0, err
+	}
+	defer reader.Close()
+	kind, count = archive.DetectEbookLayout(reader)
+	return kind, count, nil
+}
+
 func RedetectEbookTypes() int {
-	return RedetectEbookTypesForIDs(nil)
+	return redetectEbooks(nil)
 }
 
-// RedetectEbookTypesForIDs inspects either all ebook records (when onlyIDs is nil)
-// or only the provided newly-added/changed IDs to keep incremental scans O(delta).
-func RedetectEbookTypesForIDs(onlyIDs map[string]struct{}) int {
-	var idList []string
-	if onlyIDs != nil {
-		if len(onlyIDs) == 0 {
-			return 0
-		}
-		idList = make([]string, 0, len(onlyIDs))
-		for id := range onlyIDs {
-			idList = append(idList, id)
-		}
+func redetectEbooks(ids []string) int {
+	books, err := store.GetEbooksForDetection(ids)
+	if err != nil {
+		log.Printf("[redetect] Query failed: %v", err)
+		return 0
 	}
-
 	mode := config.GetSiteConfig().ScannerConfig.EbookAutoDetectMode()
 	fixed := 0
-
-	// ---------------------------------------------------------
-	// 阶段 1：回滚误判 —— 把"在小说目录里却被标为 comic"的电子书改回 novel
-	// 该阶段在所有 mode 下都执行（包括 off / all），以"目录"作为最高权威修正历史脏数据。
-	// ---------------------------------------------------------
-	comicEbooks, err := store.GetEbookComicsByTypeAndIDs("comic", idList)
-	if err != nil {
-		log.Printf("[redetect] Error querying comic ebooks: %v", err)
-	} else if len(comicEbooks) > 0 {
-		for _, c := range comicEbooks {
-			var foundPath string
-			if resolved, err := GlobalFileResolver.ResolveContentPath(c.ID); err == nil {
-				foundPath = resolved.AbsolutePath
-			}
-			if foundPath == "" {
-				continue
-			}
-			if config.ClassifyPathSource(foundPath) == "novels" {
-				log.Printf("[redetect] ↩ Reverting ebook in novels dir back to novel: %s", c.Filename)
-				if err := store.UpdateComicType(c.ID, "novel"); err == nil {
-					// Recalculate page count: reverting to novel mode, count chapters
-					if novelCount, err := GetArchivePageCount(foundPath); err == nil && novelCount > 0 {
-						_ = store.UpdateComicPageCount(c.ID, novelCount)
-					}
-					fixed++
-				}
-			}
-		}
-	}
-
-	// ---------------------------------------------------------
-	// 阶段 2：把"小说目录的电子书 type=novel，但 mode=all 时仍可升级"——
-	// 仅在 mode != "off" 时进行，并且每个文件还要通过 shouldAutoDetectEbookType 二次校验。
-	// ---------------------------------------------------------
-	if mode == "off" {
-		if fixed > 0 {
-			log.Printf("[redetect] mode=off, only reverted %d misclassified ebook(s)", fixed)
-		}
-		return fixed
-	}
-
-	novelMobi, err := store.GetNovelsNeedingTypeRedetectByIDs(idList)
-	if err != nil {
-		log.Printf("[redetect] Error querying novels: %v", err)
-		return fixed
-	}
-	if len(novelMobi) == 0 {
-		return fixed
-	}
-
-	log.Printf("[redetect] Found %d mobi/azw3 files with type=novel, checking content (mode=%s)...", len(novelMobi), mode)
-
-	reclassified := 0
-	for _, c := range novelMobi {
-		// 查找文件路径
-		var foundPath string
-		if resolved, err := GlobalFileResolver.ResolveContentPath(c.ID); err == nil {
-			foundPath = resolved.AbsolutePath
-		}
-		if foundPath == "" {
-			log.Printf("[redetect] File not found on disk: %s", c.Filename)
+	for _, book := range books {
+		if !detectEbooksInLibrary(book.LibraryType, mode) && (book.LibraryType == book.ComicType || book.LibraryType == "mixed") {
 			continue
 		}
-
-		// 跟随用户配置：默认仅对漫画目录里的电子书升级为 comic
-		if !shouldAutoDetectEbookType(foundPath) {
+		resolved, err := GlobalFileResolver.ResolveContentPath(book.ID)
+		if err != nil {
 			continue
 		}
-
-		archiveType := archive.DetectType(foundPath)
-		if archiveType != archive.TypeMobi && archiveType != archive.TypeAzw3 {
-			log.Printf("[redetect] Skipping %s: detected as %s, not mobi/azw3", c.Filename, archiveType)
+		kind, count, err := inspectEbook(resolved.AbsolutePath, book.LibraryType, mode)
+		if err != nil || count <= 0 {
+			log.Printf("[redetect] Cannot parse %s: %v", book.Filename, err)
 			continue
 		}
-
-		// 使用纯 Go 解析器直接检测内容类型（无需 Calibre）
-		log.Printf("[redetect] Checking mobi/azw3 content type: %s", c.Filename)
-		if archive.IsMobiImageHeavy(foundPath) {
-			log.Printf("[redetect] ✓ Detected image-heavy %s, reclassifying as comic: %s", archiveType, c.Filename)
-			_ = store.UpdateComicType(c.ID, "comic")
-			// Recalculate page count: novel mode counts chapters,
-			// comic mode needs image count
-			if imgCount, err := GetArchivePageCount(foundPath, true); err == nil && imgCount > 0 {
-				_ = store.UpdateComicPageCount(c.ID, imgCount)
-			}
-			reclassified++
-		} else {
-			log.Printf("[redetect] ✗ Not image-heavy, keeping as novel: %s", c.Filename)
-		}
-	}
-
-	if reclassified > 0 {
-		log.Printf("[redetect] Reclassified %d/%d mobi/azw3 files from novel to comic", reclassified, len(novelMobi))
-	} else {
-		log.Printf("[redetect] No files reclassified (checked %d files)", len(novelMobi))
-	}
-
-	// ---------------------------------------------------------
-	// 阶段 3：修正 EPUB 漫画的页数 —— 已标为 comic 的 EPUB 文件可能
-	// pageCount 仍然是章节数（在 fullSync 中被错误计数），需要用图片数覆盖。
-	// 同时修正 MOBI/AZW3 漫画的页数（同理）。
-	// ---------------------------------------------------------
-	comicEbookPageFix, err := store.GetEbookComicsByTypeAndIDs("comic", idList)
-	if err != nil {
-		log.Printf("[redetect] Error querying comic ebooks for page fix: %v", err)
-		return fixed + reclassified
-	}
-	if len(comicEbookPageFix) > 0 {
-		log.Printf("[redetect] Checking %d ebook comic(s) for correct page count...", len(comicEbookPageFix))
-	}
-	pageFixed := 0
-	for _, c := range comicEbookPageFix {
-		var foundPath string
-		resolved, err := GlobalFileResolver.ResolveContentPath(c.ID)
-		if err == nil && resolved.AbsolutePath != "" {
-			foundPath = resolved.AbsolutePath
-		}
-		if foundPath == "" {
+		if book.ComicType == kind && book.PageCount == count {
 			continue
 		}
-		imgCount, err := GetArchivePageCount(foundPath, true)
-		if err != nil || imgCount <= 0 {
+		if err := store.UpdateEbookLayout(book.ID, kind, count); err != nil {
+			log.Printf("[redetect] Failed to update %s: %v", book.Filename, err)
 			continue
 		}
-		// Only update if the stored pageCount differs
-		_ = store.UpdateComicPageCount(c.ID, imgCount)
-		pageFixed++
+		fixed++
 	}
-	if pageFixed > 0 {
-		log.Printf("[redetect] Updated page count for %d ebook comic(s)", pageFixed)
-	}
-
-	return fixed + reclassified + pageFixed
+	return fixed
 }
 
 // ============================================================
@@ -1194,11 +1066,7 @@ func SyncComicsToDatabase() {
 	if isStartupSync {
 		go RedetectEbookTypes()
 	} else if len(addedIDs) > 0 {
-		idSet := make(map[string]struct{}, len(addedIDs))
-		for _, id := range addedIDs {
-			idSet[id] = struct{}{}
-		}
-		go RedetectEbookTypesForIDs(idSet)
+		go redetectEbooks(addedIDs)
 	}
 }
 
@@ -1256,7 +1124,7 @@ func ForceSyncComicsToDatabase() SyncResult {
 		RunScanRulesForNewlyAdded()
 	}
 
-	// 重新检测已入库的 mobi/azw3 文件的内容类型
+	// 重新检测已入库的 EPUB/MOBI/AZW3 文件的内容类型
 	reclassified := RedetectEbookTypes()
 
 	log.Printf("[force-sync] Complete: added=%d, removed=%d, updated=%d, reclassified=%d", added, removed, updated, reclassified)
@@ -1547,8 +1415,8 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 
 	useFolderComics := lib.Type != "novel"
 
-	// 在单书库扫描开始时，如果书库类型非 mixed，则强制同步当前书库下所有历史文件的 type
-	if err := store.UpdateLibraryComicsType(libraryID, lib.Type); err != nil {
+	mode := config.GetSiteConfig().ScannerConfig.EbookAutoDetectMode()
+	if err := store.UpdateLibraryComicsType(libraryID, lib.Type, detectEbooksInLibrary(lib.Type, mode)); err != nil {
 		log.Printf("[WARN] Failed to sync comic types for library %s: %v", libraryID, err)
 	}
 
@@ -1602,14 +1470,9 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 		fmt.Printf("[WARN] Library %s: %d root path(s) not found or not a directory: %v\n", libraryID, len(missingPaths), missingPaths)
 	}
 
+	ebookIDs := make([]string, 0)
 	for i := range allFiles {
-		if lib.Type == "novel" {
-			allFiles[i].Source = "novels"
-		} else if lib.Type == "mixed" {
-			allFiles[i].Source = "mixed"
-		} else {
-			allFiles[i].Source = "comics"
-		}
+		allFiles[i].Source = scanSource(lib.Type, mode, allFiles[i].Filename)
 		allFiles[i].LibraryID = libraryID
 	}
 
@@ -1679,10 +1542,16 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 	var toRefresh []string // 已在当前书库中但磁盘大小发生变化的文件ID
 
 	for id, f := range fileMap {
-		if oldSize, ok := existingSizes[id]; ok {
-			if f.FileSize > 0 && oldSize != f.FileSize {
-				toRefresh = append(toRefresh, id)
-			}
+		oldSize, exists := existingSizes[id]
+		if exists && f.FileSize > 0 && oldSize != f.FileSize {
+			// Refresh already inspects the new contents. Avoid reading large books twice.
+			toRefresh = append(toRefresh, id)
+			continue
+		}
+		if f.Source == "auto" {
+			ebookIDs = append(ebookIDs, id)
+		}
+		if exists {
 			continue
 		}
 		if otherLib, existsInOther := existingInOther[id]; existsInOther && otherLib != "" && otherLib != libraryID {
@@ -1737,6 +1606,7 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 		log.Printf("[library-scan] Removed %d stale records from library %s", len(toRemove), libraryID)
 	}
 
+	reclassified := redetectEbooks(ebookIDs)
 	updated := 0
 	if len(toRefresh) > 0 {
 		updated = refreshModifiedComics(toRefresh)
@@ -1759,7 +1629,7 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 	}
 
 	// 单书库扫描完成后清理缓存
-	if totalAdded > 0 || len(toRemove) > 0 {
+	if totalAdded > 0 || len(toRemove) > 0 || reclassified > 0 {
 		InvalidateAllCaches()
 	}
 

@@ -211,8 +211,8 @@ func UpdateSortOrders(orders []struct {
 	})
 }
 
-// UpdateLibraryComicsType 强制修正某个书库下所有文件的类型（用于书库类型更改后的单库扫描同步）。
-func UpdateLibraryComicsType(libraryID, libType string) error {
+// UpdateLibraryComicsType 按书库类型修正历史记录，保留启用内容识别的电子书类型。
+func UpdateLibraryComicsType(libraryID, libType string, detectEbooks bool) error {
 	if libType == "mixed" {
 		return nil
 	}
@@ -221,7 +221,11 @@ func UpdateLibraryComicsType(libraryID, libType string) error {
 		targetType = "novel"
 	}
 	return runSerializedDBWrite("scanner-update-library-content-type", func() error {
-		_, err := db.Exec(`UPDATE "Comic" SET "type" = ? WHERE "libraryId" = ? AND "type" != ?`, targetType, libraryID, targetType)
+		query := `UPDATE "Comic" SET "type" = ?, "pageCount" = CASE WHEN ` + ebookFilenameSQL + ` THEN 0 ELSE "pageCount" END WHERE "libraryId" = ? AND "type" != ?`
+		if detectEbooks {
+			query += " AND NOT " + ebookFilenameSQL
+		}
+		_, err := db.Exec(query, targetType, libraryID, targetType)
 		return err
 	})
 }
@@ -303,7 +307,8 @@ func detectComicType(filename string) string {
 }
 
 // BulkCreateComicsWithSource 在单个事务中批量插入漫画/电子书，根据来源目录智能识别类型。
-// fileSourceMap: map[fileID] => "comics" | "novels"
+// fileSourceMap: "comics"/"novels" force a type. "auto" and "mixed" start
+// from the extension and preserve subsequent content detection on rescan.
 // fileLibraryMap 必须为每一个待插入项目提供真实书库 ID；禁止再回退到历史
 // "default"，否则删除默认书库后会制造 libraryId 指向不存在书库的孤儿数据。
 func BulkCreateComicsWithSource(comics []struct {
@@ -662,10 +667,10 @@ func UpdateComicPageCount(comicID string, pageCount int) error {
 	})
 }
 
-// UpdateComicFileSizeAndCount updates fileSize and/or pageCount in place for an
+// UpdateComicFileStats updates fileSize, pageCount and optional reader type in place for an
 // existing book whose file changed on disk, without disturbing its ID, reading
 // progress, bookmarks, tags, collections, or custom cover.
-func UpdateComicFileSizeAndCount(comicID string, fileSize int64, pageCount int, clearMD5 bool) error {
+func UpdateComicFileStats(comicID string, fileSize int64, pageCount int, clearMD5 bool, kind string) error {
 	setClauses := make([]string, 0, 4)
 	args := make([]interface{}, 0, 5)
 	if fileSize > 0 {
@@ -675,6 +680,10 @@ func UpdateComicFileSizeAndCount(comicID string, fileSize int64, pageCount int, 
 	if pageCount > 0 {
 		setClauses = append(setClauses, `"pageCount" = ?`)
 		args = append(args, pageCount)
+	}
+	if kind != "" {
+		setClauses = append(setClauses, `"type" = ?`)
+		args = append(args, kind)
 	}
 	if clearMD5 {
 		setClauses = append(setClauses, `"md5Hash" = ''`)
@@ -703,9 +712,10 @@ func UpdateComicPageCountIfStale(comicID string, pageCount int) error {
 	})
 }
 
-func UpdateComicType(comicID string, comicType string) error {
-	return runSerializedDBWrite("scanner-update-content-type", func() error {
-		_, err := db.Exec(`UPDATE "Comic" SET "type" = ? WHERE "id" = ?`, comicType, comicID)
+// UpdateEbookLayout keeps the reading mode and its chapter/image count in sync.
+func UpdateEbookLayout(id, kind string, count int) error {
+	return runSerializedDBWrite("scanner-update-ebook-layout", func() error {
+		_, err := db.Exec(`UPDATE "Comic" SET "type" = ?, "pageCount" = ? WHERE "id" = ? AND ("type" != ? OR "pageCount" != ?)`, kind, count, id, kind, count)
 		return err
 	})
 }
@@ -810,13 +820,6 @@ func GetComicsNeedingMD5(limit int) ([]struct {
 	return result, nil
 }
 
-func GetNovelsNeedingTypeRedetect() ([]struct {
-	ID       string
-	Filename string
-}, error) {
-	return GetNovelsNeedingTypeRedetectByIDs(nil)
-}
-
 func uniqueNonEmptyIDs(ids []string) []string {
 	unique := make([]string, 0, len(ids))
 	seen := make(map[string]struct{}, len(ids))
@@ -833,164 +836,51 @@ func uniqueNonEmptyIDs(ids []string) []string {
 	return unique
 }
 
-// GetNovelsNeedingTypeRedetectByIDs scopes the query to primary-key IN batches when
-// ids is non-nil so incremental scans remain O(delta) instead of full-scanning Comic.
-func GetNovelsNeedingTypeRedetectByIDs(ids []string) ([]struct {
-	ID       string
-	Filename string
-}, error) {
-	var result []struct {
-		ID       string
-		Filename string
-	}
-	if ids != nil {
-		unique := uniqueNonEmptyIDs(ids)
-		if len(unique) == 0 {
-			return result, nil
-		}
-		for start := 0; start < len(unique); start += seriesMembershipBatchSize {
-			end := start + seriesMembershipBatchSize
-			if end > len(unique) {
-				end = len(unique)
-			}
-			batch := unique[start:end]
-			args := make([]interface{}, len(batch))
-			for i, id := range batch {
-				args[i] = id
-			}
-			rows, err := db.Query(`
-				SELECT "id", "filename" FROM "Comic"
-				WHERE "id" IN (`+placeholders(len(batch))+`)
-				AND "type" = 'novel'
-				AND (LOWER("filename") LIKE '%.mobi' OR LOWER("filename") LIKE '%.azw3')
-			`, args...)
-			if err != nil {
-				return nil, err
-			}
-			for rows.Next() {
-				var c struct {
-					ID       string
-					Filename string
-				}
-				if rows.Scan(&c.ID, &c.Filename) == nil {
-					result = append(result, c)
-				}
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			rows.Close()
-		}
-		return result, nil
-	}
+const ebookFilenameSQL = `(LOWER("filename") LIKE '%.epub' OR LOWER("filename") LIKE '%.mobi' OR LOWER("filename") LIKE '%.azw3')`
 
-	rows, err := db.Query(`
-		SELECT "id", "filename" FROM "Comic"
-		WHERE "type" = 'novel'
-		AND (LOWER("filename") LIKE '%.mobi' OR LOWER("filename") LIKE '%.azw3')
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var c struct {
-			ID       string
-			Filename string
-		}
-		if rows.Scan(&c.ID, &c.Filename) == nil {
-			result = append(result, c)
-		}
-	}
-	return result, rows.Err()
+type EbookScanItem struct {
+	ID, Filename, ComicType, LibraryType string
+	PageCount                            int
 }
 
-func GetEbookComicsByType(comicType string) ([]struct {
-	ID       string
-	Filename string
-}, error) {
-	return GetEbookComicsByTypeAndIDs(comicType, nil)
-}
-
-// GetEbookComicsByTypeAndIDs scopes the ebook lookup to primary-key IN batches when
-// ids is non-nil so incremental scans avoid full-table LIKE scans.
-func GetEbookComicsByTypeAndIDs(comicType string, ids []string) ([]struct {
-	ID       string
-	Filename string
-}, error) {
-	var result []struct {
-		ID       string
-		Filename string
-	}
-	if ids != nil {
-		unique := uniqueNonEmptyIDs(ids)
-		if len(unique) == 0 {
-			return result, nil
+// GetEbooksForDetection resolves the owning library in the same query. A nil
+// scope requests a full recheck, an empty scope must never scan the whole DB.
+func GetEbooksForDetection(ids []string) ([]EbookScanItem, error) {
+	var result []EbookScanItem
+	query := `SELECT c."id", c."filename", c."type", l."type", c."pageCount"
+		FROM "Comic" c JOIN "Library" l ON l."id" = c."libraryId"
+		WHERE l."enabled" = 1 AND ` + ebookFilenameSQL
+	load := func(q string, args ...interface{}) error {
+		rows, err := db.Query(q, args...)
+		if err != nil {
+			return err
 		}
-		for start := 0; start < len(unique); start += seriesMembershipBatchSize {
-			end := start + seriesMembershipBatchSize
-			if end > len(unique) {
-				end = len(unique)
+		defer rows.Close()
+		for rows.Next() {
+			var c EbookScanItem
+			if err := rows.Scan(&c.ID, &c.Filename, &c.ComicType, &c.LibraryType, &c.PageCount); err != nil {
+				return err
 			}
-			batch := unique[start:end]
-			args := make([]interface{}, 0, len(batch)+1)
-			args = append(args, comicType)
-			for _, id := range batch {
-				args = append(args, id)
-			}
-			rows, err := db.Query(`
-				SELECT "id", "filename" FROM "Comic"
-				WHERE "type" = ?
-				AND "id" IN (`+placeholders(len(batch))+`)
-				AND (LOWER("filename") LIKE '%.epub'
-					OR LOWER("filename") LIKE '%.mobi'
-					OR LOWER("filename") LIKE '%.azw3')
-			`, args...)
-			if err != nil {
-				return nil, err
-			}
-			for rows.Next() {
-				var c struct {
-					ID       string
-					Filename string
-				}
-				if rows.Scan(&c.ID, &c.Filename) == nil {
-					result = append(result, c)
-				}
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			rows.Close()
-		}
-		return result, nil
-	}
-
-	rows, err := db.Query(`
-		SELECT "id", "filename" FROM "Comic"
-		WHERE "type" = ?
-		AND (LOWER("filename") LIKE '%.epub'
-			OR LOWER("filename") LIKE '%.mobi'
-			OR LOWER("filename") LIKE '%.azw3')
-	`, comicType)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var c struct {
-			ID       string
-			Filename string
-		}
-		if rows.Scan(&c.ID, &c.Filename) == nil {
 			result = append(result, c)
 		}
+		return rows.Err()
 	}
-	return result, rows.Err()
+	if ids == nil {
+		err := load(query)
+		return result, err
+	}
+	unique := uniqueNonEmptyIDs(ids)
+	for start := 0; start < len(unique); start += seriesMembershipBatchSize {
+		batch := unique[start:min(start+seriesMembershipBatchSize, len(unique))]
+		args := make([]interface{}, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		if err := load(query+` AND c."id" IN (`+placeholders(len(batch))+`)`, args...); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
 }
 
 // FixComicTypesBySource reads in parallel with the rest of the app, then funnels
@@ -1046,7 +936,7 @@ func batchUpdateType(ids []string, newType string) error {
 			placeholders[j] = "?"
 			args = append(args, id)
 		}
-		query := fmt.Sprintf(`UPDATE "Comic" SET "type" = ? WHERE "id" IN (%s)`, strings.Join(placeholders, ","))
+		query := `UPDATE "Comic" SET "type" = ?, "pageCount" = CASE WHEN ` + ebookFilenameSQL + ` THEN 0 ELSE "pageCount" END WHERE "id" IN (` + strings.Join(placeholders, ",") + `)`
 		if _, err := db.Exec(query, args...); err != nil {
 			return err
 		}

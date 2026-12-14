@@ -270,7 +270,7 @@ func inspectEpubZip(fp string) (bool, bool) {
 
 // IsNovelType returns true if the archive type is a novel/text format.
 // Note: For EPUB/MOBI/AZW3, this returns true by default, but the actual
-// content type should be determined by IsImageHeavyEpub() for accurate detection.
+// content type should be determined by DetectEbookLayout for accurate detection.
 func IsNovelType(t ArchiveType) bool {
 	return t == TypeTxt || t == TypeEpub || t == TypeMobi || t == TypeAzw3 || t == TypeHtml
 }
@@ -284,6 +284,24 @@ func IsEbookType(t ArchiveType) bool {
 // ============================================================
 // Factory
 // ============================================================
+
+// DetectEbookLayout uses the same parsed data as the reader. Never switch to
+// comic mode unless the reader can actually serve embedded pages.
+func DetectEbookLayout(r Reader) (kind string, count int) {
+	switch reader := r.(type) {
+	case *epubReader:
+		if reader.isImageHeavy() {
+			if images := ListEpubEmbeddedImages(reader); len(images) > 0 {
+				return "comic", len(images)
+			}
+		}
+	case *mobiReader:
+		if reader.isImageHeavy() {
+			return "comic", len(reader.book.images)
+		}
+	}
+	return "novel", len(r.ListEntries())
+}
 
 // NewReader creates a Reader for the given archive file.
 func NewReader(fp string) (Reader, error) {

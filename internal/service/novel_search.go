@@ -66,11 +66,6 @@ func SearchNovelContent(ctx context.Context, comicID, query string, limit int) (
 	if archive.IsEbookType(archiveType) && dbErr == nil && comic != nil && comic.ComicType == "comic" {
 		return nil, ErrNotNovel
 	}
-	if archive.IsEbookType(archiveType) && (archiveType == archive.TypeMobi || archiveType == archive.TypeAzw3) {
-		if archive.IsMobiImageHeavy(fp) {
-			return nil, ErrNotNovel
-		}
-	}
 
 	var reader archive.Reader
 	if archiveType == archive.TypeTxt {

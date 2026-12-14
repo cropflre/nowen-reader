@@ -178,40 +178,12 @@ func newNativeMobiReader(fp string) (*mobiReader, error) {
 		book: book,
 	}
 
-	// 判断是否为漫画模式（图片为主）
-	// 图片数量多于章节数量且图片 >= 5 张时，按图片模式构建条目列表
-	isImageMode := len(book.images) >= 5 && len(book.images) > len(book.chapters)
-
-	if isImageMode {
-		// 漫画模式：每张图片作为一页
-		r.entries = make([]Entry, 0, len(book.images))
-		for _, img := range book.images {
-			ext := ".jpg"
-			switch img.mimeType {
-			case "image/png":
-				ext = ".png"
-			case "image/gif":
-				ext = ".gif"
-			case "image/webp":
-				ext = ".webp"
-			case "image/bmp":
-				ext = ".bmp"
-			}
-			r.entries = append(r.entries, Entry{
-				Name:        fmt.Sprintf("page-%04d%s", img.index+1, ext),
-				IsDirectory: false,
-			})
-		}
-	} else {
-		// 小说模式：每个章节作为一页
-		r.chapters = book.chapters
-		r.entries = make([]Entry, 0, len(r.chapters))
-		for i := range r.chapters {
-			r.entries = append(r.entries, Entry{
-				Name:        fmt.Sprintf("chapter-%04d.html", i+1),
-				IsDirectory: false,
-			})
-		}
+	// ListEntries is always the chapter index. Comic mode uses the separate
+	// embedded image index, so illustrations must never displace chapters.
+	r.chapters = book.chapters
+	r.entries = make([]Entry, len(r.chapters))
+	for i := range r.chapters {
+		r.entries[i].Name = fmt.Sprintf("chapter-%04d.html", i+1)
 	}
 
 	return r, nil
@@ -224,11 +196,6 @@ func (r *mobiReader) ListEntries() []Entry {
 func (r *mobiReader) ExtractEntry(entryName string) ([]byte, error) {
 	for i, e := range r.entries {
 		if e.Name == entryName {
-			// 漫画模式：条目是图片页
-			if strings.HasPrefix(e.Name, "page-") && i < len(r.book.images) {
-				return r.book.images[i].data, nil
-			}
-			// 小说模式：条目是章节
 			if i < len(r.chapters) {
 				ch := r.chapters[i]
 				if ch.htmlContent != "" {
@@ -510,7 +477,7 @@ func (book *mobiBook) parseRecord0() error {
 	if len(rec0) >= mobiStart+92 {
 		fullNameOffset := binary.BigEndian.Uint32(rec0[mobiStart+84 : mobiStart+88])
 		fullNameLength := binary.BigEndian.Uint32(rec0[mobiStart+88 : mobiStart+92])
-		if fullNameOffset > 0 && fullNameLength > 0 && int(fullNameOffset+fullNameLength) <= len(rec0) {
+		if fullNameOffset > 0 && fullNameLength > 0 && uint64(fullNameOffset)+uint64(fullNameLength) <= uint64(len(rec0)) {
 			book.title = string(rec0[fullNameOffset : fullNameOffset+fullNameLength])
 		}
 	}
@@ -671,7 +638,7 @@ func (book *mobiBook) extractText() error {
 	}
 
 	var textBuf bytes.Buffer
-	textBuf.Grow(int(book.textLength))
+	textBuf.Grow(min(int(book.textLength), len(book.fileData)))
 
 	for i := 1; i <= int(book.textRecCount); i++ {
 		recData, err := book.getRecordData(i)
@@ -1055,79 +1022,13 @@ func sanitizeMobiHTML(rawHTML string) string {
 // MOBI 内容类型检测（漫画 vs 小说）
 // ============================================================
 
-// IsMobiImageHeavy 检测 MOBI/AZW3 文件是否以图片为主
-func IsMobiImageHeavy(filePath string) bool {
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		return false
+// Use the images the reader can actually extract. HTML references alone
+// cannot provide readable comic pages.
+func (r *mobiReader) isImageHeavy() bool {
+	imageCount, textLen := len(r.book.images), int(r.book.textLength)
+	if imageCount > 0 && len(r.chapters) == 0 {
+		return true
 	}
-
-	book := &mobiBook{
-		filePath:    filePath,
-		fileData:    data,
-		kf8Boundary: -1,
-	}
-
-	// 解析基本结构
-	if err := book.parsePDBHeader(); err != nil {
-		return false
-	}
-	if err := book.parsePDBRecords(); err != nil {
-		return false
-	}
-	if err := book.parseRecord0(); err != nil {
-		return false
-	}
-
-	// 统计图片记录数量
-	imageCount := 0
-
-	// 确定图片记录的起始索引
-	startIdx := -1
-	if book.firstImageIdx > 0 && int(book.firstImageIdx) < len(book.records) {
-		startIdx = int(book.firstImageIdx)
-	} else if book.firstResIdx > 0 && int(book.firstResIdx) < len(book.records) {
-		// AZW3/KF8: 使用 first non-book record index
-		startIdx = int(book.firstResIdx)
-	} else if book.textRecCount > 0 && int(book.textRecCount)+1 < len(book.records) {
-		// 回退: 文本记录之后即为资源记录
-		startIdx = int(book.textRecCount) + 1
-	}
-
-	if startIdx > 0 {
-		endIdx := len(book.records)
-		if book.kf8Boundary > 0 && book.kf8Boundary < endIdx {
-			endIdx = book.kf8Boundary
-		}
-		for i := startIdx; i < endIdx; i++ {
-			recData, err := book.getRecordData(i)
-			if err != nil {
-				continue
-			}
-			if detectImageType(recData) != "" {
-				imageCount++
-			}
-		}
-	}
-
-	// 提取文本长度
-	textLen := int(book.textLength)
-
-	// 补充检测：如果通过记录扫描未检测到图片，尝试提取 HTML 内容并统计 <img> 标签
-	if imageCount == 0 {
-		if err := book.extractText(); err == nil && book.htmlContent != "" {
-			imgTagCount := strings.Count(strings.ToLower(book.htmlContent), "<img")
-			if imgTagCount > 0 {
-				imageCount = imgTagCount
-				// HTML 中有 <img> 标签但未提取到实际图片数据，
-				// 说明图片确实存在，使用标签数作为图片计数
-			}
-		}
-	}
-
-	log.Printf("[mobi] Image-heavy check for %s: images=%d, textLength=%d (startIdx=%d, firstImageIdx=%d, firstResIdx=%d, textRecCount=%d)",
-		path.Base(filePath), imageCount, textLen, startIdx, book.firstImageIdx, book.firstResIdx, book.textRecCount)
-
 	// textLength 包含 HTML 标记（<div><img src="..."/></div> 等），会大幅膨胀实际文本长度。
 	// 漫画 AZW3 的 HTML 主要是 <img> 标签及少量包裹标签，每张图片约 300-600 字节 HTML；
 	// 小说 AZW3 的 HTML 是大量段落文本，每张配图对应数千字符正文。
@@ -1291,6 +1192,9 @@ func GetMobiCoverImage(r Reader) ([]byte, error) {
 
 // CountMobiEmbeddedImages 返回 MOBI 内嵌图片数量。
 func CountMobiEmbeddedImages(r Reader) int {
+	if _, converted := r.(*epubReader); converted {
+		return len(ListEpubEmbeddedImages(r))
+	}
 	if mr, ok := r.(*mobiReader); ok && mr.book != nil {
 		return len(mr.book.images)
 	}
@@ -1299,6 +1203,13 @@ func CountMobiEmbeddedImages(r Reader) int {
 
 // GetMobiEmbeddedImageData 按索引提取 MOBI 内嵌图片。
 func GetMobiEmbeddedImageData(r Reader, index int) ([]byte, string, error) {
+	if _, converted := r.(*epubReader); converted {
+		images := ListEpubEmbeddedImages(r)
+		if index < 0 || index >= len(images) {
+			return nil, "", fmt.Errorf("converted MOBI image index %d out of range", index)
+		}
+		return GetEpubEmbeddedImageData(r, images[index])
+	}
 	mr, ok := r.(*mobiReader)
 	if !ok || mr.book == nil {
 		return nil, "", fmt.Errorf("not a MOBI reader")
@@ -1317,12 +1228,8 @@ func GetMobiEmbeddedImageData(r Reader, index int) ([]byte, string, error) {
 // ListMobiEmbeddedImages 返回 MOBI 内嵌图片的虚拟 entry 名称列表。
 // MOBI 的图片按索引访问而非路径，这里用 "mobi-img://0", "mobi-img://1" 格式标识。
 func ListMobiEmbeddedImages(r Reader) []string {
-	mr, ok := r.(*mobiReader)
-	if !ok || mr.book == nil {
-		return nil
-	}
-	images := make([]string, len(mr.book.images))
-	for i := range mr.book.images {
+	images := make([]string, CountMobiEmbeddedImages(r))
+	for i := range images {
 		images[i] = fmt.Sprintf("mobi-img://%d", i)
 	}
 	return images

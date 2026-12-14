@@ -647,16 +647,13 @@ func TestScopedEbookRedetectDeduplicatesAcrossBatches(t *testing.T) {
 	}
 	ids = append(ids, "dup-mobi-1") // same ID in second 500-item batch
 
-	novels, err := GetNovelsNeedingTypeRedetectByIDs(ids)
-	if err != nil {
-		t.Fatalf("GetNovelsNeedingTypeRedetectByIDs failed: %v", err)
+	books, err := GetEbooksForDetection([]string{})
+	if err != nil || len(books) != 0 {
+		t.Fatalf("empty scope returned %+v, err=%v", books, err)
 	}
-	if len(novels) != 1 || novels[0].ID != "dup-mobi-1" {
-		t.Fatalf("expected exactly 1 deduplicated novel row, got %+v", novels)
-	}
-	ebooks, err := GetEbookComicsByTypeAndIDs("novel", ids)
+	ebooks, err := GetEbooksForDetection(ids)
 	if err != nil {
-		t.Fatalf("GetEbookComicsByTypeAndIDs failed: %v", err)
+		t.Fatalf("GetEbooksForDetection failed: %v", err)
 	}
 	if len(ebooks) != 1 || ebooks[0].ID != "dup-mobi-1" {
 		t.Fatalf("expected exactly 1 deduplicated ebook row, got %+v", ebooks)

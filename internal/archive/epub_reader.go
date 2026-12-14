@@ -1682,15 +1682,12 @@ var imgTagRegex = regexp.MustCompile(`(?i)<(?:img|image)\s`)
 // svgTagRegex 匹配 SVG 标签（Calibre 转换 mobi 时常用 SVG 包裹图片）
 var svgTagRegex = regexp.MustCompile(`(?i)<svg[\s>]`)
 
-// IsImageHeavyEpub 检测 EPUB 文件是否以图片为主（漫画/画集类型）。
+// isImageHeavy 检测 EPUB 文件是否以图片为主（漫画/画集类型）。
 // 通过分析 manifest 中图片资源占比和章节内容中图片与文字的比例来判断。
 // 返回 true 表示该 EPUB 应被视为漫画而非小说。
-func IsImageHeavyEpub(filePath string) bool {
-	rc, err := zip.OpenReader(filePath)
-	if err != nil {
-		return false
-	}
-	defer rc.Close()
+func (r *epubReader) isImageHeavy() bool {
+	rc := r.rc
+	filePath := r.filepath
 
 	// 方法1：统计 manifest 中图片资源 vs 文本资源的数量和大小
 	var imageCount, textCount int
@@ -1723,102 +1720,17 @@ func IsImageHeavyEpub(filePath string) bool {
 	}
 
 	// 方法2：抽样检查前几个章节的内容，看图片标签 vs 纯文字的比例
-	// 找到 OPF 文件
-	opfPath := ""
-	for _, f := range rc.File {
-		if f.Name == "META-INF/container.xml" {
-			data, err := readZipEntry(f)
-			if err == nil {
-				var container epubContainer
-				if err := xml.Unmarshal(data, &container); err == nil {
-					for _, rf := range container.RootFiles {
-						if rf.MediaType == "application/oebps-package+xml" || strings.HasSuffix(rf.FullPath, ".opf") {
-							opfPath = rf.FullPath
-							break
-						}
-					}
-					if opfPath == "" && len(container.RootFiles) > 0 {
-						opfPath = container.RootFiles[0].FullPath
-					}
-				}
-			}
-			break
-		}
-	}
-
-	if opfPath == "" {
-		// 兜底：直接搜索 .opf 文件
-		for _, f := range rc.File {
-			if strings.HasSuffix(strings.ToLower(f.Name), ".opf") {
-				opfPath = f.Name
-				break
-			}
-		}
-	}
-
-	if opfPath == "" {
-		return false
-	}
-
-	// 解析 OPF 获取 spine 中的章节
-	var opfData []byte
-	for _, f := range rc.File {
-		if f.Name == opfPath {
-			opfData, _ = readZipEntry(f)
-			break
-		}
-	}
-	if opfData == nil {
-		return false
-	}
-
-	opfDir := path.Dir(opfPath)
-	if opfDir == "." {
-		opfDir = ""
-	}
-
-	var pkg opfPackage
-	if err := xml.Unmarshal(opfData, &pkg); err != nil {
-		return false
-	}
-
-	manifestMap := make(map[string]opfItem, len(pkg.Manifest.Items))
-	for _, item := range pkg.Manifest.Items {
-		manifestMap[item.ID] = item
-	}
-
-	// 抽样检查最多 10 个章节
+	// Reuse the resolved spine, including escaped and case-insensitive paths.
 	sampleCount := 0
 	imageHeavyCount := 0
 	maxSamples := 10
 
-	for _, ref := range pkg.Spine.ItemRefs {
+	for _, ref := range r.spineRefs {
 		if sampleCount >= maxSamples {
 			break
 		}
-		item, ok := manifestMap[ref.IDRef]
-		if !ok {
-			continue
-		}
-		if !strings.HasPrefix(item.MediaType, "application/xhtml") &&
-			!strings.HasPrefix(item.MediaType, "text/html") {
-			continue
-		}
-
-		href := item.Href
-		if opfDir != "" {
-			href = opfDir + "/" + href
-		}
-
-		// 读取章节内容
-		var chapterData []byte
-		for _, f := range rc.File {
-			if f.Name == href {
-				chapterData, _ = readZipEntry(f)
-				break
-			}
-		}
-		if chapterData == nil {
+		chapterData, err := r.readZipFile(ref.href)
+		if err != nil {
 			continue
 		}
 

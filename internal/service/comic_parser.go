@@ -302,19 +302,6 @@ func GetComicPagesEx(comicID string) (*PagesResult, error) {
 	if archive.IsEbookType(archiveType) && dbErr == nil && comic != nil {
 		if comic.ComicType == "comic" {
 			isNovel = false // 数据库中标记为漫画，覆盖默认的小说判断
-		} else if comic.ComicType == "novel" && (archiveType == archive.TypeMobi || archiveType == archive.TypeAzw3) {
-			// MOBI/AZW3 文件默认被标记为 novel，但可能实际是图片为主的漫画
-			// 在首次打开时进行实时检测，如果是图片为主则自动修正类型（纯 Go，无需 Calibre）
-			if archive.IsMobiImageHeavy(fp) {
-				log.Printf("[pages] Auto-detected image-heavy %s, reclassifying as comic: %s", archiveType, comic.Filename)
-				_ = store.UpdateComicType(comicID, "comic")
-				// Recalculate page count: novel mode counts chapters,
-				// comic mode needs image count
-				if imgCount, err := GetArchivePageCount(fp, true); err == nil && imgCount > 0 {
-					_ = store.UpdateComicPageCount(comicID, imgCount)
-				}
-				isNovel = false
-			}
 		}
 	}
 
