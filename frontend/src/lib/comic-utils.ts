@@ -4,6 +4,8 @@
  * 这些函数在多个页面中重复使用，提取到此处统一维护。
  */
 
+import { seriesIdFromShelfId } from "@/lib/series-id";
+
 /** 格式化文件大小 */
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -36,6 +38,8 @@ export function isNovelFile(filename?: string): boolean {
 
 /** 获取阅读器 URL（优先使用数据库 type 字段，fallback 到文件后缀） */
 export function getReaderUrl(comic: { id: string; filename?: string; type?: string }): string {
+  const seriesId = seriesIdFromShelfId(comic.id);
+  if (seriesId) return `/series/${seriesId}`;
   if (comic.type === "comic") return `/reader/${comic.id}`;
   if (comic.type === "novel") return `/novel/${comic.id}`;
   return isNovelFile(comic.filename) ? `/novel/${comic.id}` : `/reader/${comic.id}`;
@@ -43,6 +47,8 @@ export function getReaderUrl(comic: { id: string; filename?: string; type?: stri
 
 /** 获取详情页 URL */
 export function getDetailUrl(comic: { id: string; filename?: string; type?: string }): string {
+  const seriesId = seriesIdFromShelfId(comic.id);
+  if (seriesId) return `/series/${seriesId}`;
   if (comic.type === "comic") return `/comic/${comic.id}`;
   if (comic.type === "novel") return `/novel/${comic.id}`;
   return isNovelFile(comic.filename) ? `/novel/${comic.id}` : `/comic/${comic.id}`;

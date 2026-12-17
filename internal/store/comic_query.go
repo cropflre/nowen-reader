@@ -123,6 +123,7 @@ type ComicListItem struct {
 	CanManage               bool                     `json:"canManage,omitempty"`
 	CanDownload             bool                     `json:"canDownload,omitempty"`
 	ComicCount              int                      `json:"comicCount,omitempty"`
+	SeriesID                string                   `json:"seriesId,omitempty"`
 	RelativePath            string                   `json:"relativePath,omitempty"`
 	Format                  string                   `json:"format,omitempty"`
 	EditionLabel            string                   `json:"editionLabel,omitempty"`

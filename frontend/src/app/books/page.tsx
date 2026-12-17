@@ -575,22 +575,22 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
 
   const supportsDirectoryNav = useMemo(() => {
     if (!activeSingleLibrary) return false;
-    return activeSingleLibrary.type === "comic" && (activeSingleLibrary.seriesDepth ?? 1) > 1;
+    return (activeSingleLibrary.type === "comic" || Boolean(activeSingleLibrary.seriesEnabled)) && (activeSingleLibrary.seriesDepth ?? 1) > 1;
   }, [activeSingleLibrary]);
 
   const multiDepthComicLibraries = useMemo(
-    () => accessibleLibraries.filter((lib) => lib.type === "comic" && (lib.seriesDepth ?? 1) > 1),
+    () => accessibleLibraries.filter((lib) => (lib.type === "comic" || Boolean(lib.seriesEnabled)) && (lib.seriesDepth ?? 1) > 1),
     [accessibleLibraries]
   );
 
-  // 当可访问书库加载完成后，校验 directoryPath（深度导航仅在 comic depth>1 下裁剪深度，普通书库保留详情页跳入的 dir 筛选）
+  // 当可访问书库加载完成后，校验 directoryPath（深度导航仅在支持目录作品且 depth>1 下裁剪深度，普通书库保留详情页跳入的 dir 筛选）
   useEffect(() => {
     if (!accessibleLibrariesLoaded || !directoryPath) return;
     if (!activeSingleLibrary) {
       setDirectoryPath("");
       return;
     }
-    if (activeSingleLibrary.type === "comic" && (activeSingleLibrary.seriesDepth ?? 1) > 1) {
+    if ((activeSingleLibrary.type === "comic" || Boolean(activeSingleLibrary.seriesEnabled)) && (activeSingleLibrary.seriesDepth ?? 1) > 1) {
       const maxDirDepth = (activeSingleLibrary.seriesDepth ?? 1) - 1;
       const segments = directoryPath.split("/").filter(Boolean);
       if (segments.length > maxDirDepth) {

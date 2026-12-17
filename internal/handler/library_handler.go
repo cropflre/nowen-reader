@@ -104,6 +104,7 @@ func (h *LibraryHandler) CreateLibrary(c *gin.Context) {
 	var req struct {
 		Name              string              `json:"name" binding:"required"`
 		Type              string              `json:"type" binding:"required"`
+		SeriesEnabled     *bool               `json:"seriesEnabled"`
 		SeriesDepth       optionalSeriesDepth `json:"seriesDepth"`
 		EditionMergeScope *string             `json:"editionMergeScope"`
 		RootPath          string              `json:"rootPath"`
@@ -125,6 +126,11 @@ func (h *LibraryHandler) CreateLibrary(c *gin.Context) {
 		return
 	}
 
+	seriesEnabled := req.Type == "comic"
+	if req.Type == "novel" && req.SeriesEnabled != nil {
+		seriesEnabled = *req.SeriesEnabled
+	}
+
 	seriesDepth := store.DefaultLibrarySeriesDepth
 	if req.SeriesDepth.Set {
 		if !req.SeriesDepth.Valid {
@@ -133,7 +139,7 @@ func (h *LibraryHandler) CreateLibrary(c *gin.Context) {
 		}
 		seriesDepth = req.SeriesDepth.Value
 	}
-	if req.Type == "novel" && seriesDepth != store.DefaultLibrarySeriesDepth {
+	if req.Type == "novel" && !seriesEnabled && seriesDepth != store.DefaultLibrarySeriesDepth {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Novel libraries only support seriesDepth = 1"})
 		return
 	}
@@ -216,6 +222,7 @@ func (h *LibraryHandler) CreateLibrary(c *gin.Context) {
 	lib := &model.Library{
 		Name:              req.Name,
 		Type:              req.Type,
+		SeriesEnabled:     seriesEnabled,
 		SeriesDepth:       seriesDepth,
 		EditionMergeScope: editionMergeScope,
 		RootPath:          rootPath,
@@ -254,6 +261,7 @@ func (h *LibraryHandler) UpdateLibrary(c *gin.Context) {
 	var req struct {
 		Name                   *string             `json:"name"`
 		Type                   *string             `json:"type"`
+		SeriesEnabled          *bool               `json:"seriesEnabled"`
 		SeriesDepth            optionalSeriesDepth `json:"seriesDepth"`
 		EditionMergeScope      *string             `json:"editionMergeScope"`
 		ExpectedSourceRevision *string             `json:"expectedSourceRevision"`
@@ -281,6 +289,7 @@ func (h *LibraryHandler) UpdateLibrary(c *gin.Context) {
 
 	previousDepth := store.NormalizeSeriesDepth(existing.SeriesDepth)
 	previousType := existing.Type
+	previousSeriesEnabled := store.LibrarySupportsSeries(existing.Type, existing.SeriesEnabled)
 
 	if req.Name != nil {
 		existing.Name = *req.Name
@@ -292,13 +301,26 @@ func (h *LibraryHandler) UpdateLibrary(c *gin.Context) {
 		}
 		existing.Type = *req.Type
 	}
+	if existing.Type == "comic" {
+		existing.SeriesEnabled = true
+	} else if existing.Type == "novel" {
+		if req.SeriesEnabled != nil {
+			existing.SeriesEnabled = *req.SeriesEnabled
+		} else if previousType != "novel" {
+			existing.SeriesEnabled = false
+		}
+	} else {
+		existing.SeriesEnabled = false
+	}
 	if req.SeriesDepth.Set {
 		existing.SeriesDepth = req.SeriesDepth.Value
+	} else if !store.LibrarySupportsSeries(existing.Type, existing.SeriesEnabled) {
+		existing.SeriesDepth = store.DefaultLibrarySeriesDepth
 	}
 	if req.EditionMergeScope != nil {
 		existing.EditionMergeScope = strings.TrimSpace(*req.EditionMergeScope)
 	}
-	if existing.Type == "novel" && existing.SeriesDepth != store.DefaultLibrarySeriesDepth {
+	if existing.Type == "novel" && !existing.SeriesEnabled && existing.SeriesDepth != store.DefaultLibrarySeriesDepth {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Novel libraries only support seriesDepth = 1"})
 		return
 	}
@@ -363,7 +385,8 @@ func (h *LibraryHandler) UpdateLibrary(c *gin.Context) {
 		existing.ScanEnabled = *req.ScanEnabled
 	}
 
-	if existing.Type == "comic" && (existing.SeriesDepth != previousDepth || previousType != "comic") {
+	nextSeriesEnabled := store.LibrarySupportsSeries(existing.Type, existing.SeriesEnabled)
+	if nextSeriesEnabled && (existing.SeriesDepth != previousDepth || existing.Type != previousType || !previousSeriesEnabled) {
 		expectedRev := ""
 		if req.ExpectedSourceRevision != nil {
 			expectedRev = strings.TrimSpace(*req.ExpectedSourceRevision)
@@ -391,6 +414,10 @@ func (h *LibraryHandler) UpdateLibrary(c *gin.Context) {
 	if err := store.UpdateLibrary(existing); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update library"})
 		return
+	}
+
+	if previousSeriesEnabled && !nextSeriesEnabled {
+		_ = service.RebuildComicSeriesForLibrary(existing.ID)
 	}
 
 	// 路径变更后清理服务端缓存，防止 readerPool/pageListCache 指向旧路径

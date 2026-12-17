@@ -56,6 +56,7 @@ type Library struct {
 	ID                string     `json:"id"`
 	Name              string     `json:"name"`
 	Type              string     `json:"type"` // "comic" | "novel" | "mixed"
+	SeriesEnabled     bool       `json:"seriesEnabled"`
 	SeriesDepth       int        `json:"seriesDepth"`
 	EditionMergeScope string     `json:"editionMergeScope"` // "directory" | "library" | "global"
 	RootPath          string     `json:"rootPath"`

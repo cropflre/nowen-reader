@@ -16,6 +16,7 @@ export interface Library {
   id: string;
   name: string;
   type: "comic" | "novel" | "mixed";
+  seriesEnabled?: boolean;
   seriesDepth?: number;
   editionMergeScope?: EditionMergeScope;
   rootPath: string;
@@ -241,6 +242,7 @@ export async function fetchLibraries(): Promise<Library[]> {
 export async function createLibrary(library: {
   name: string;
   type: "comic" | "novel" | "mixed";
+  seriesEnabled?: boolean;
   seriesDepth?: number;
   editionMergeScope?: EditionMergeScope;
   rootPath?: string;
@@ -266,6 +268,7 @@ export async function updateLibrary(
   updates: Partial<{
     name: string;
     type: "comic" | "novel" | "mixed";
+    seriesEnabled: boolean;
     seriesDepth: number;
     editionMergeScope: EditionMergeScope;
     expectedSourceRevision: string;
@@ -290,12 +293,15 @@ export async function updateLibrary(
 export async function previewLibrarySeriesLayout(
   id: string,
   seriesDepth: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  seriesEnabled?: boolean
 ): Promise<SeriesLayoutPreview> {
   const res = await fetch(apiPath(`/api/admin/libraries/${id}/series-layout-preview`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ seriesDepth }),
+    body: JSON.stringify(
+      seriesEnabled === undefined ? { seriesDepth } : { seriesDepth, seriesEnabled }
+    ),
     signal,
   });
   return safeJson<SeriesLayoutPreview>(res);
@@ -444,6 +450,7 @@ export async function fetchAccessibleLibraries(): Promise<Library[]> {
   const data = await safeJson<{ libraries: Library[] }>(res);
   return (data.libraries || []).map((library) => ({
     ...library,
+    seriesEnabled: library.seriesEnabled ?? library.type === "comic",
     seriesDepth: library.seriesDepth ?? 1,
     rawComicCount: library.comicCount,
     comicCount: library.shelfCount ?? library.comicCount,

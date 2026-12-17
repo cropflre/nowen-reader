@@ -331,7 +331,7 @@ func computeLibraryCountCacheForIDs(libraryIDs []string) (map[string]libraryCoun
 			JOIN "Library" l ON l."id" = s."libraryId"
 			JOIN "ComicSeriesItem" si ON si."seriesId" = s."id"
 			CROSS JOIN "Comic" c ON c."id" = si."comicId" AND c."libraryId" = s."libraryId"
-			WHERE c."type" = 'comic' AND s."libraryId" IN (%[1]s)
+			WHERE %[3]s AND s."libraryId" IN (%[1]s)
 			GROUP BY s."id" HAVING COUNT(*) >= %[2]s
 		), active_series_flag AS (
 			SELECT "libraryId", 1 AS flag FROM valid_series GROUP BY "libraryId"
@@ -351,7 +351,7 @@ func computeLibraryCountCacheForIDs(libraryIDs []string) (map[string]libraryCoun
 			SELECT c."libraryId", COUNT(DISTINCT bei."comicId") - 1 AS saving
 			FROM "BookEditionItem" bei
 			JOIN "Comic" c ON c."id" = bei."comicId"
-			LEFT JOIN "ComicSeriesItem" si ON si."comicId" = c."id" AND c."type" = 'comic'
+			LEFT JOIN "ComicSeriesItem" si ON si."comicId" = c."id"
 			LEFT JOIN valid_series vs ON vs."id" = si."seriesId" AND vs."libraryId" = c."libraryId"
 			WHERE vs."id" IS NULL AND c."libraryId" IN (%[1]s)
 			GROUP BY c."libraryId", bei."groupId"
@@ -378,7 +378,7 @@ func computeLibraryCountCacheForIDs(libraryIDs []string) (map[string]libraryCoun
 		LEFT JOIN active_series_flag asf ON asf."libraryId" = l."id"
 		LEFT JOIN any_series_flag ans ON ans."libraryId" = l."id"
 		LEFT JOIN any_edition_flag ane ON ane."libraryId" = l."id"
-		WHERE l."id" IN (%[1]s)`, inClause, effectiveSeriesMinMembersSQL("l"))
+		WHERE l."id" IN (%[1]s)`, inClause, effectiveSeriesMinMembersSQL("l"), librarySeriesContentMatchSQL("l", "c"))
 
 		args := make([]interface{}, 0, len(batchArgs)*6)
 		for k := 0; k < 6; k++ {

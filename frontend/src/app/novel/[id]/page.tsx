@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   useComicPages,
   useComicDetail,
@@ -13,15 +14,28 @@ import {
 } from "@/hooks/useComics";
 import TextReaderView from "@/components/reader/TextReaderView";
 import NovelToolbar from "@/components/reader/NovelToolbar";
-import { Heart, Star, Tag, X, Plus, Trash2 } from "lucide-react";
+import { Heart, Star, Tag, X, Plus, Trash2, Layers, ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslation, useLocale } from "@/lib/i18n";
 import ForbiddenPage from "@/components/ForbiddenPage";
-import { calculateReadingProgress } from "@/lib/progress";
+import { calculateReadingProgress, calculateStoredReadingProgress } from "@/lib/progress";
 import { useTheme } from "@/lib/theme-context";
 import type { ReaderTheme } from "@/components/reader/ReaderToolbar";
 import AIChatPanel from "@/components/reader/AIChatPanel";
 import { useAIStatus } from "@/hooks/useAIStatus";
 import { useReadingActivity } from "@/hooks/useReadingActivity";
+import { fetchSeriesDetail } from "@/api/series";
+import { fetchGroupedComicMap, fetchGroupDetail } from "@/api/groups";
+
+interface NovelVolumeItem {
+  comicId: string;
+  title: string;
+  sectionTitle?: string;
+  pageCount: number;
+  lastReadPage: number;
+  lastReadAt?: string | null;
+  readingStatus?: string;
+  volumeIndex: number;
+}
 
 export default function NovelReaderPage() {
   const params = useParams();
@@ -80,6 +94,11 @@ export default function NovelReaderPage() {
   // TOC 和 Settings 的外部控制状态
   const [showTOC, setShowTOC] = useState(false);
   const [showSettingsPanel, setShowSettingsPanel] = useState(false);
+  const [showVolumeDrawer, setShowVolumeDrawer] = useState(false);
+  // 跨卷导航（优先读取所属目录作品 ComicSeries，回退到合集 ComicGroup）
+  const [seriesName, setSeriesName] = useState("");
+  const [seriesHref, setSeriesHref] = useState<string | null>(null);
+  const [seriesVolumes, setSeriesVolumes] = useState<NovelVolumeItem[]>([]);
   // TTS 和 自动翻页状态（仅用于工具栏按钮状态同步）
   const [isTTSPlaying, setIsTTSPlaying] = useState(false);
   const [isAutoScrolling, setIsAutoScrolling] = useState(false);
@@ -148,6 +167,118 @@ export default function NovelReaderPage() {
     }
   }, [comicDetail, comicId, totalChapters, updatePositionRatio]);
 
+  // 加载所属目录作品或合集的跨卷列表（用于「上一卷 / 下一卷」切换）
+  useEffect(() => {
+    if (!comicDetail) return;
+    let cancelled = false;
+
+    const loadVolumes = async () => {
+      if (comicDetail.seriesId) {
+        try {
+          const detail = await fetchSeriesDetail(comicDetail.seriesId);
+          if (cancelled) return;
+          const ordered: NovelVolumeItem[] = [];
+          const sortedSections = [...(detail.sections || [])].sort((a, b) => a.sortIndex - b.sortIndex);
+          for (const sec of sortedSections) {
+            const secItems = [...(sec.items || [])].sort((a, b) => a.sortIndex - b.sortIndex);
+            for (const item of secItems) {
+              ordered.push({
+                comicId: item.comic.id,
+                title: item.displayLabel || item.comic.title,
+                sectionTitle: sec.title,
+                pageCount: item.comic.pageCount || 0,
+                lastReadPage: item.comic.lastReadPage || 0,
+                lastReadAt: item.comic.lastReadAt,
+                readingStatus: item.comic.readingStatus,
+                volumeIndex: ordered.length + 1,
+              });
+            }
+          }
+          const sortedUnsectioned = [...(detail.unsectioned || [])].sort((a, b) => a.sortIndex - b.sortIndex);
+          for (const item of sortedUnsectioned) {
+            ordered.push({
+              comicId: item.comic.id,
+              title: item.displayLabel || item.comic.title,
+              pageCount: item.comic.pageCount || 0,
+              lastReadPage: item.comic.lastReadPage || 0,
+              lastReadAt: item.comic.lastReadAt,
+              readingStatus: item.comic.readingStatus,
+              volumeIndex: ordered.length + 1,
+            });
+          }
+          if (ordered.length > 1) {
+            setSeriesName(detail.series.title);
+            setSeriesHref(`/series/${encodeURIComponent(detail.series.id)}`);
+            setSeriesVolumes(ordered);
+            return;
+          }
+        } catch {
+          // fall through to group lookup
+        }
+      }
+
+      try {
+        const gmap = await fetchGroupedComicMap();
+        if (cancelled) return;
+        const groupIds = gmap[comicId];
+        if (groupIds && groupIds.length > 0) {
+          const gid = groupIds[0];
+          const detail = await fetchGroupDetail(gid);
+          if (cancelled) return;
+          if (detail && detail.comics.length > 1) {
+            setSeriesName(detail.name);
+            setSeriesHref(`/group/${gid}`);
+            setSeriesVolumes(
+              detail.comics.map((c, idx) => ({
+                comicId: c.id,
+                title: c.title,
+                pageCount: c.pageCount || 0,
+                lastReadPage: c.lastReadPage || 0,
+                lastReadAt: c.lastReadAt,
+                readingStatus: c.readingStatus,
+                volumeIndex: idx + 1,
+              }))
+            );
+            return;
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      if (!cancelled) {
+        setSeriesName("");
+        setSeriesHref(null);
+        setSeriesVolumes([]);
+      }
+    };
+
+    void loadVolumes();
+    return () => {
+      cancelled = true;
+    };
+  }, [comicDetail, comicId]);
+
+  const currentVolumeIdx = useMemo(
+    () => seriesVolumes.findIndex((v) => v.comicId === comicId),
+    [seriesVolumes, comicId]
+  );
+  const prevVolume = currentVolumeIdx > 0 ? seriesVolumes[currentVolumeIdx - 1] : null;
+  const nextVolume =
+    currentVolumeIdx >= 0 && currentVolumeIdx < seriesVolumes.length - 1
+      ? seriesVolumes[currentVolumeIdx + 1]
+      : null;
+
+  const handleSwitchVolume = useCallback(
+    async (targetComicId: string) => {
+      if (!targetComicId || targetComicId === comicId) return;
+      setShowVolumeDrawer(false);
+      await finishReadingActivity();
+      router.push(`/novel/${encodeURIComponent(targetComicId)}`);
+    },
+    [comicId, finishReadingActivity, router]
+  );
+
   // 从 TextReaderView 已加载的章节内容中惰性提取纯文本（仅在打开 AI Chat 后计算）
   const extractChapterContext = useCallback((raw: string) => {
     if (!raw) return "";
@@ -201,10 +332,10 @@ export default function NovelReaderPage() {
   useEffect(() => {
     if (!toolbarVisible) return;
     // 如果有面板处于打开状态，不自动隐藏工具栏
-    if (showTOC || showSettingsPanel || showInfoPanel) return;
+    if (showTOC || showSettingsPanel || showInfoPanel || showVolumeDrawer) return;
     const timer = setTimeout(() => setToolbarVisible(false), 4000);
     return () => clearTimeout(timer);
-  }, [toolbarVisible, currentPage, showTOC, showSettingsPanel, showInfoPanel]);
+  }, [toolbarVisible, currentPage, showTOC, showSettingsPanel, showInfoPanel, showVolumeDrawer]);
 
   // Keyboard navigation (Escape, F, I)
   const handleKeyDown = useCallback(
@@ -258,12 +389,13 @@ export default function NovelReaderPage() {
     }
     const handlePopState = (e: PopStateEvent) => {
       // 如果有面板打开，先关闭面板而不是返回
-      if (showTOC || showSettingsPanel || showInfoPanel) {
+      if (showTOC || showSettingsPanel || showInfoPanel || showVolumeDrawer) {
         // 重新 push state 以保持历史栈
         window.history.pushState({ novelReader: true }, "");
         setShowTOC(false);
         setShowSettingsPanel(false);
         setShowInfoPanel(false);
+        setShowVolumeDrawer(false);
         return;
       }
       // 否则返回上一页
@@ -271,7 +403,7 @@ export default function NovelReaderPage() {
     };
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, [handleBack, showTOC, showSettingsPanel, showInfoPanel]);
+  }, [handleBack, showTOC, showSettingsPanel, showInfoPanel, showVolumeDrawer]);
 
   const handleTapCenter = useCallback(() => {
     setToolbarVisible((v) => !v);
@@ -405,7 +537,125 @@ export default function NovelReaderPage() {
         onPositionRatioChange={updatePositionRatio}
         onReaderThemeChange={setReaderTheme}
         onChapterContentLoaded={handleChapterContentLoaded}
+        prevVolume={prevVolume ? { comicId: prevVolume.comicId, title: prevVolume.title } : null}
+        nextVolume={nextVolume ? { comicId: nextVolume.comicId, title: nextVolume.title } : null}
+        onSwitchVolume={(targetId) => { void handleSwitchVolume(targetId); }}
       />
+
+      {/* Series Cross-Volume Navigation Bar (shown below top bar when toolbar is visible) */}
+      {seriesVolumes.length > 1 && toolbarVisible && (
+        <div className="fixed top-14 left-1/2 z-40 mt-2 flex max-w-[94vw] -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/10 bg-zinc-900/90 px-3 py-1.5 text-xs text-white/85 shadow-lg backdrop-blur-xl">
+          <button
+            onClick={() => prevVolume && void handleSwitchVolume(prevVolume.comicId)}
+            disabled={!prevVolume}
+            title={prevVolume ? `${t.series?.prevVolume || "上一卷"}: ${prevVolume.title}` : undefined}
+            className="flex items-center gap-0.5 rounded-full px-2 py-0.5 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-35 disabled:hover:bg-transparent"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{t.series?.prevVolume || "上一卷"}</span>
+          </button>
+          <button
+            onClick={() => setShowVolumeDrawer(true)}
+            className="flex min-w-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-white/95 transition-colors hover:bg-white/10"
+            title={t.series?.volumes || "分卷列表"}
+          >
+            <Layers className="h-3.5 w-3.5 shrink-0 text-accent" />
+            <span className="max-w-[160px] truncate font-medium">{seriesName}</span>
+            {currentVolumeIdx >= 0 && (
+              <span className="shrink-0 text-white/55">
+                ({currentVolumeIdx + 1}/{seriesVolumes.length})
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => nextVolume && void handleSwitchVolume(nextVolume.comicId)}
+            disabled={!nextVolume}
+            title={nextVolume ? `${t.series?.nextVolume || "下一卷"}: ${nextVolume.title}` : undefined}
+            className="flex items-center gap-0.5 rounded-full px-2 py-0.5 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-35 disabled:hover:bg-transparent"
+          >
+            <span className="hidden sm:inline">{t.series?.nextVolume || "下一卷"}</span>
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Volume Drawer */}
+      {showVolumeDrawer && seriesVolumes.length > 1 && (
+        <>
+          <div
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs"
+            onClick={() => setShowVolumeDrawer(false)}
+          />
+          <div className="fixed top-0 left-0 z-50 flex h-full w-80 max-w-[85vw] flex-col bg-zinc-900/95 text-white shadow-2xl backdrop-blur-xl">
+            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3.5">
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-semibold">{seriesName}</h3>
+                <p className="text-xs text-white/50">
+                  {seriesVolumes.length} {locale === "en" ? "volumes" : "卷"}
+                  {currentVolumeIdx >= 0 ? ` · ${currentVolumeIdx + 1}/${seriesVolumes.length}` : ""}
+                </p>
+              </div>
+              <div className="flex items-center gap-1">
+                {seriesHref && (
+                  <Link
+                    href={seriesHref}
+                    onClick={() => { void finishReadingActivity(); }}
+                    className="rounded-lg px-2 py-1 text-xs text-accent hover:bg-white/10"
+                  >
+                    {locale === "en" ? "Details" : "详情"}
+                  </Link>
+                )}
+                <button
+                  onClick={() => setShowVolumeDrawer(false)}
+                  className="rounded-lg p-1.5 text-white/60 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {seriesVolumes.map((vol) => {
+                const isCurrent = vol.comicId === comicId;
+                const volProgress =
+                  vol.pageCount > 0
+                    ? calculateStoredReadingProgress(
+                        vol.lastReadPage,
+                        vol.pageCount,
+                        vol.lastReadAt,
+                        vol.readingStatus
+                      )
+                    : 0;
+                return (
+                  <button
+                    key={vol.comicId}
+                    onClick={() => void handleSwitchVolume(vol.comicId)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs transition-colors ${
+                      isCurrent
+                        ? "bg-accent/20 text-accent font-medium"
+                        : "text-white/80 hover:bg-white/10"
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      {vol.sectionTitle && (
+                        <div className="truncate text-[10px] text-white/45">{vol.sectionTitle}</div>
+                      )}
+                      <div className="truncate">
+                        <span className="mr-1.5 text-white/45">#{vol.volumeIndex}</span>
+                        {vol.title}
+                      </div>
+                    </div>
+                    {vol.pageCount > 0 && (
+                      <span className="shrink-0 text-[10px] text-white/50">
+                        {volProgress > 0 ? `${volProgress}%` : `${vol.pageCount}${locale === "en" ? "ch" : "章"}`}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Novel Toolbar */}
       <NovelToolbar

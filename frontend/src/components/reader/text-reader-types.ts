@@ -43,6 +43,11 @@ export interface ChapterInfo {
   hasChildren?: boolean;
 }
 
+export interface NovelVolumeLink {
+  comicId: string;
+  title: string;
+}
+
 export interface TextReaderViewProps {
   chapters: ChapterInfo[];
   currentPage: number;
@@ -59,4 +64,7 @@ export interface TextReaderViewProps {
   onReaderThemeChange?: (
     theme: import("@/components/reader/ReaderToolbar").ReaderTheme
   ) => void;
+  prevVolume?: NovelVolumeLink | null;
+  nextVolume?: NovelVolumeLink | null;
+  onSwitchVolume?: (comicId: string) => void;
 }

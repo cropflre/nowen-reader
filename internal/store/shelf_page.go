@@ -91,7 +91,7 @@ func shelfKeysSQL(opts ComicListOptions) (string, []interface{}) {
         JOIN "Comic" ec ON ec."id" = bei."comicId"
         JOIN "Library" el ON el."id" = ec."libraryId" AND el."enabled" = 1
         %[4]s
-        LEFT JOIN "ComicSeriesItem" esi ON esi."comicId" = ec."id" AND ec."type" = 'comic'
+        LEFT JOIN "ComicSeriesItem" esi ON esi."comicId" = ec."id"
         LEFT JOIN valid_series evs ON evs."id" = esi."seriesId" AND evs."libraryId" = ec."libraryId"
         WHERE %[5]s
     ), edition_winners AS (
@@ -116,13 +116,13 @@ func shelfKeysSQL(opts ComicListOptions) (string, []interface{}) {
         JOIN "Library" l ON l."id" = s."libraryId"
         JOIN "ComicSeriesItem" si ON si."seriesId" = s."id"
         CROSS JOIN "Comic" c ON c."id" = si."comicId" AND c."libraryId" = s."libraryId"
-        WHERE c."type" = 'comic'` + vsWhere + `
+        WHERE ` + librarySeriesContentMatchSQL("l", "c") + vsWhere + `
         GROUP BY s."id" HAVING COUNT(*) >= ` + effectiveSeriesMinMembersSQL("l") + `
     )` + editionCTE + `, matched AS (
         SELECT CASE WHEN vs."id" IS NULL AND ve."repComicId" IS NOT NULL THEN ve."repComicId" ELSE c."id" END AS "id",
                vs."id" AS "seriesId"
         FROM "Comic" c ` + join + `
-        LEFT JOIN "ComicSeriesItem" si ON si."comicId" = c."id" AND c."type" = 'comic'
+        LEFT JOIN "ComicSeriesItem" si ON si."comicId" = c."id"
         LEFT JOIN valid_series vs ON vs."id" = si."seriesId" AND vs."libraryId" = c."libraryId"
         LEFT JOIN valid_editions ve ON ve."id" = c."id"
         ` + where + `
@@ -356,10 +356,18 @@ func seriesShelfItem(summary SeriesSummary) ComicListItem {
 	for _, tag := range summary.Tags {
 		tags = append(tags, ComicTagInfo{Name: tag.Name, Color: tag.Color})
 	}
+	contentType := summary.ContentType
+	if contentType != "novel" {
+		contentType = "comic"
+	}
+	filename := "__series__.cbz"
+	if contentType == "novel" {
+		filename = "__series__.txt"
+	}
 	return ComicListItem{
-		ID: SeriesShelfIDPrefix + summary.ID, Filename: "__series__.cbz", Title: summary.Title, TitleSortKey: BuildTitleSortKey(summary.Title),
+		ID: SeriesShelfIDPrefix + summary.ID, Filename: filename, Title: summary.Title, TitleSortKey: BuildTitleSortKey(summary.Title),
 		PageCount: summary.ItemCount, ComicCount: summary.ItemCount, FileSize: summary.FileSize, AddedAt: summary.CreatedAt, UpdatedAt: summary.UpdatedAt,
 		LastReadPage: summary.CompletedItemCount, LastReadAt: summary.LastReadAt, IsFavorite: summary.IsFavorite, TotalReadTime: summary.TotalReadTime,
-		CoverURL: summary.CoverURL, ComicType: "comic", LibraryID: summary.LibraryID, Tags: tags, Categories: summary.Categories,
+		CoverURL: summary.CoverURL, ComicType: contentType, LibraryID: summary.LibraryID, Tags: tags, Categories: summary.Categories,
 	}
 }

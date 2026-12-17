@@ -27,6 +27,31 @@ func NormalizeSeriesDepth(depth int) int {
 	return depth
 }
 
+// LibrarySupportsSeries reports whether a library participates in directory
+// series detection (ComicSeries). Comic libraries always have directory series
+// enabled; novel libraries opt in per library via seriesEnabled.
+func LibrarySupportsSeries(libType string, seriesEnabled bool) bool {
+	return libType == "comic" || (libType == "novel" && seriesEnabled)
+}
+
+func normalizeLibrarySeriesConfig(libType string, seriesEnabled bool, seriesDepth int) (bool, int) {
+	if libType == "comic" {
+		return true, NormalizeSeriesDepth(seriesDepth)
+	}
+	if libType == "novel" && seriesEnabled {
+		return true, NormalizeSeriesDepth(seriesDepth)
+	}
+	return false, DefaultLibrarySeriesDepth
+}
+
+func librarySeriesEnabledSQL(libAlias string) string {
+	return fmt.Sprintf(`(%[1]s."type" = 'comic' OR (%[1]s."type" = 'novel' AND COALESCE(%[1]s."seriesEnabled", 0) = 1))`, libAlias)
+}
+
+func librarySeriesContentMatchSQL(libAlias, comicAlias string) string {
+	return fmt.Sprintf(`((%[1]s."type" = 'comic' AND %[2]s."type" = 'comic') OR (%[1]s."type" = 'novel' AND COALESCE(%[1]s."seriesEnabled", 0) = 1 AND %[2]s."type" = 'novel'))`, libAlias, comicAlias)
+}
+
 func MinEffectiveSeriesMembers(seriesDepth int) int {
 	if NormalizeSeriesDepth(seriesDepth) > 1 {
 		return 1
@@ -80,6 +105,7 @@ type DetectedSeriesItem struct {
 type SeriesSummary struct {
 	ID                      string              `json:"id"`
 	LibraryID               string              `json:"libraryId"`
+	seriesEnabled           bool
 	SeriesDepth             int                 `json:"seriesDepth"`
 	ContentType             string              `json:"contentType"`
 	RootRelativePath        string              `json:"rootRelativePath"`
@@ -163,6 +189,48 @@ func MarkComicSeriesBuilt(fingerprint string) error {
 
 func GetSeriesSourceItems(libraryID string) ([]SeriesSourceItem, error) {
 	return getSeriesSourceItemsFrom(db, libraryID)
+}
+
+// DeleteAutoDetectedSeriesIfAny clears non-locked ComicSeries rows for a
+// library when directory series support is disabled (e.g. a novel library
+// turning off seriesEnabled), avoiding unnecessary writes when no rows exist.
+func DeleteAutoDetectedSeriesIfAny(libraryID string) error {
+	var exists int
+	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM "ComicSeries" WHERE "libraryId" = ? LIMIT 1)`, libraryID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		return nil
+	}
+	return ReplaceDetectedSeries(libraryID, nil)
+}
+
+// GetActiveSeriesIDForComic returns the active ComicSeries ID containing comicID
+// when its library has directory series enabled and the series meets the minimum
+// member threshold, or "" otherwise.
+func GetActiveSeriesIDForComic(comicID string) (string, error) {
+	if strings.TrimSpace(comicID) == "" {
+		return "", nil
+	}
+	query := fmt.Sprintf(`
+		SELECT s."id"
+		FROM "ComicSeriesItem" si_self
+		JOIN "ComicSeries" s ON s."id" = si_self."seriesId"
+		JOIN "Library" l ON l."id" = s."libraryId"
+		JOIN "ComicSeriesItem" si ON si."seriesId" = s."id"
+		JOIN "Comic" c ON c."id" = si."comicId" AND c."libraryId" = s."libraryId"
+		WHERE si_self."comicId" = ?
+		  AND %s
+		GROUP BY s."id"
+		HAVING COUNT(DISTINCT c."id") >= %s
+		LIMIT 1
+	`, librarySeriesContentMatchSQL("l", "c"), effectiveSeriesMinMembersSQL("l"))
+	var seriesID string
+	err := db.QueryRow(query, comicID).Scan(&seriesID)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return seriesID, err
 }
 
 func ReplaceDetectedSeries(libraryID string, detected []DetectedSeries) error {
@@ -448,7 +516,9 @@ func seriesSummariesByIDs(ids []string, userID string) (map[string]SeriesSummary
 			stateReadTime = `COALESCE(ucs."totalReadTime", 0)`
 		}
 		query := fmt.Sprintf(`
-		SELECT s."id", s."libraryId", COALESCE(MAX(l."seriesDepth"), 1),
+		SELECT s."id", s."libraryId",
+		       CASE WHEN MAX(l."type") = 'comic' OR COALESCE(MAX(l."seriesEnabled"), 0) = 1 THEN 1 ELSE 0 END,
+		       COALESCE(MAX(l."seriesDepth"), 1),
 		       CASE
 		         WHEN MAX(l."type") = 'novel' THEN 'novel'
 		         WHEN MAX(l."type") = 'comic' THEN 'comic'
@@ -484,7 +554,7 @@ func seriesSummariesByIDs(ids []string, userID string) (map[string]SeriesSummary
 			var storedCoverURL string
 			var createdAt, updatedAt time.Time
 			if err := rows.Scan(
-				&summary.ID, &summary.LibraryID, &summary.SeriesDepth, &summary.ContentType, &summary.RootRelativePath, &summary.Title, &summary.SortTitle,
+				&summary.ID, &summary.LibraryID, &summary.seriesEnabled, &summary.SeriesDepth, &summary.ContentType, &summary.RootRelativePath, &summary.Title, &summary.SortTitle,
 				&summary.CoverComicID, &storedCoverURL, &summary.Author, &summary.Description, &summary.Year,
 				&summary.Publisher, &summary.Language, &summary.Genre, &summary.Status,
 				&summary.ExternalRating, &summary.ExternalRatingMax, &summary.ExternalRatingSource, &summary.ExternalRatingUpdatedAt,
@@ -608,7 +678,7 @@ func CollapseComicListIntoSeries(items []ComicListItem, userID string) ([]ComicL
 	}
 	effectiveSeries := make(map[string]SeriesSummary, len(summaries))
 	for seriesID, summary := range summaries {
-		if summary.ContentType == "comic" && IsEffectiveSeriesCount(summary.ItemCount, summary.SeriesDepth) {
+		if summary.seriesEnabled && IsEffectiveSeriesCount(summary.ItemCount, summary.SeriesDepth) {
 			effectiveSeries[seriesID] = summary
 		}
 	}
@@ -620,7 +690,7 @@ func CollapseComicListIntoSeries(items []ComicListItem, userID string) ([]ComicL
 	for _, item := range items {
 		seriesID, grouped := memberToSeries[item.ID]
 		if grouped {
-			if summary, ok := effectiveSeries[seriesID]; ok && item.ComicType != "novel" && (item.LibraryID == "" || item.LibraryID == summary.LibraryID) {
+			if summary, ok := effectiveSeries[seriesID]; ok && (item.LibraryID == "" || item.LibraryID == summary.LibraryID) {
 				continue
 			}
 		}

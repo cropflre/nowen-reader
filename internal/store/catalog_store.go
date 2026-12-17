@@ -68,14 +68,19 @@ func GetCatalogItems(opts CatalogItemQueryOptions) (*CatalogItemResult, error) {
 		return emptyCatalogItemResult(page, pageSize), nil
 	}
 	if opts.ContentType == "novel" {
-		return getNovelCatalogItems(opts, page, pageSize, sortOrder)
+		return getCatalogItemsByType(opts, "novel", page, pageSize, sortOrder)
 	}
-	return getComicCatalogItems(opts, page, pageSize, sortOrder)
+	return getCatalogItemsByType(opts, "comic", page, pageSize, sortOrder)
 }
 
-func getComicCatalogItems(opts CatalogItemQueryOptions, page, pageSize int, sortOrder string) (*CatalogItemResult, error) {
-	seriesConditions := []string{`c_series."type" = 'comic'`, `c_series."libraryId" = s."libraryId"`}
-	seriesArgs := make([]interface{}, 0, len(opts.LibraryIDs))
+func getCatalogItemsByType(opts CatalogItemQueryOptions, contentType string, page, pageSize int, sortOrder string) (*CatalogItemResult, error) {
+	seriesConditions := []string{
+		`c_series."type" = ?`,
+		`c_series."libraryId" = s."libraryId"`,
+		librarySeriesContentMatchSQL("l", "c_series"),
+	}
+	seriesArgs := make([]interface{}, 0, 1+len(opts.LibraryIDs))
+	seriesArgs = append(seriesArgs, contentType)
 	if len(opts.LibraryIDs) > 0 {
 		seriesConditions = append(seriesConditions, `s."libraryId" IN (`+placeholders(len(opts.LibraryIDs))+`)`)
 		for _, libraryID := range opts.LibraryIDs {
@@ -108,10 +113,10 @@ func getComicCatalogItems(opts CatalogItemQueryOptions, page, pageSize int, sort
 			FROM "ComicSeriesItem" csi_match
 			JOIN "Comic" c_match ON c_match."id" = csi_match."comicId" AND c_match."libraryId" = vs."libraryId"
 			WHERE csi_match."seriesId" = vs."id"
-			  AND c_match."type" = 'comic'
+			  AND c_match."type" = ?
 			  AND (c_match."title" LIKE ? ESCAPE '\' COLLATE NOCASE OR c_match."filename" LIKE ? ESCAPE '\' COLLATE NOCASE)
 		))`
-		catalogArgs = append(catalogArgs, pattern, pattern, pattern)
+		catalogArgs = append(catalogArgs, pattern, contentType, pattern, pattern)
 	}
 
 	cte += `
@@ -124,7 +129,8 @@ func getComicCatalogItems(opts CatalogItemQueryOptions, page, pageSize int, sort
 		       1 AS "itemCount", c."libraryId",
 		       COALESCE(NULLIF(c."titleSortKey", ''), title_sort_key(c."title")) AS "sortKey"
 		FROM "Comic" c
-		WHERE c."type" = 'comic'`
+		WHERE c."type" = ?`
+	catalogArgs = append(catalogArgs, contentType)
 
 	if len(opts.LibraryIDs) > 0 {
 		cte += ` AND c."libraryId" IN (` + placeholders(len(opts.LibraryIDs)) + `)`
@@ -145,31 +151,6 @@ func getComicCatalogItems(opts CatalogItemQueryOptions, page, pageSize int, sort
 	))`
 
 	return queryCatalogItems(cte, catalogArgs, page, pageSize, sortOrder)
-}
-
-func getNovelCatalogItems(opts CatalogItemQueryOptions, page, pageSize int, sortOrder string) (*CatalogItemResult, error) {
-	conditions := []string{`c."type" = 'novel'`}
-	args := make([]interface{}, 0, len(opts.LibraryIDs)+2)
-	if len(opts.LibraryIDs) > 0 {
-		conditions = append(conditions, `c."libraryId" IN (`+placeholders(len(opts.LibraryIDs))+`)`)
-		for _, libraryID := range opts.LibraryIDs {
-			args = append(args, libraryID)
-		}
-	}
-	if search := strings.TrimSpace(opts.Search); search != "" {
-		pattern := catalogSearchPattern(search)
-		conditions = append(conditions, `(c."title" LIKE ? ESCAPE '\' COLLATE NOCASE OR c."filename" LIKE ? ESCAPE '\' COLLATE NOCASE)`)
-		args = append(args, pattern, pattern)
-	}
-
-	cte := `WITH "CatalogItems" AS (
-		SELECT 'comic' AS "kind", c."id", c."title", c."id" AS "coverComicId",
-		       1 AS "itemCount", c."libraryId",
-		       COALESCE(NULLIF(c."titleSortKey", ''), title_sort_key(c."title")) AS "sortKey"
-		FROM "Comic" c
-		WHERE ` + strings.Join(conditions, " AND ") + `
-	)`
-	return queryCatalogItems(cte, args, page, pageSize, sortOrder)
 }
 
 func queryCatalogItems(cte string, args []interface{}, page, pageSize int, sortOrder string) (*CatalogItemResult, error) {

@@ -41,7 +41,7 @@ func AutoGroupByDirectory() (int, error) {
 		SELECT c."id", c."title", c."filename", COALESCE(NULLIF(c."relativePath", ''), c."filename")
 		FROM "Comic" c
 		JOIN "Library" l ON l."id" = c."libraryId"
-		WHERE l."type" = 'novel' AND c."type" = 'novel'
+		WHERE l."type" = 'novel' AND COALESCE(l."seriesEnabled", 0) = 0 AND c."type" = 'novel'
 	` + TitleSortOrderSQL("c", "ASC"))
 	if err != nil {
 		return 0, err

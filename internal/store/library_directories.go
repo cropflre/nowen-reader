@@ -116,7 +116,7 @@ func ListLibraryDirectories(opts LibraryDirectoryQueryOptions) (*LibraryDirector
 
 	seriesDepth := NormalizeSeriesDepth(lib.SeriesDepth)
 	maxDirectoryDepth := 0
-	if lib.Type == "comic" && seriesDepth > 1 {
+	if LibrarySupportsSeries(lib.Type, lib.SeriesEnabled) && seriesDepth > 1 {
 		maxDirectoryDepth = seriesDepth - 1
 	}
 
@@ -164,18 +164,22 @@ func ListLibraryDirectories(opts LibraryDirectoryQueryOptions) (*LibraryDirector
 	}
 
 	childDepth := parentDepth + 1
-	args := []interface{}{lib.ID}
+	itemType := "comic"
+	if lib.Type == "novel" {
+		itemType = "novel"
+	}
+	args := []interface{}{lib.ID, itemType}
 
 	restExpr := `RTRIM(c."relativePath", '/')`
-	pathWhere := `c."libraryId" != '' AND c."relativePath" != '' AND c."libraryId" = ? AND c."type" = 'comic'`
+	pathWhere := `c."libraryId" != '' AND c."relativePath" != '' AND c."libraryId" = ? AND c."type" = ?`
 	if cleanParent != "" {
 		lower, upper := DirectoryPrefixRange(cleanParent)
 		restExpr = `SUBSTR(RTRIM(c."relativePath", '/'), LENGTH(?) + 1)`
 		args = append(args, lower)
 		pathWhere += ` AND c."relativePath" > ? AND c."relativePath" < ?`
-		args = append(args, lib.ID, lower, upper)
+		args = append(args, lib.ID, itemType, lower, upper)
 	} else {
-		args = append(args, lib.ID)
+		args = append(args, lib.ID, itemType)
 	}
 
 	query := fmt.Sprintf(`
@@ -186,7 +190,7 @@ func ListLibraryDirectories(opts LibraryDirectoryQueryOptions) (*LibraryDirector
 			JOIN "Library" l ON l."id" = s."libraryId"
 			JOIN "ComicSeriesItem" si ON si."seriesId" = s."id"
 			CROSS JOIN "Comic" c ON c."id" = si."comicId" AND c."libraryId" = s."libraryId"
-			WHERE s."libraryId" = ? AND c."type" = 'comic'
+			WHERE s."libraryId" = ? AND c."type" = ? AND %s
 			GROUP BY s."id"
 			HAVING COUNT(*) >= %s
 		),
@@ -221,7 +225,7 @@ func ListLibraryDirectories(opts LibraryDirectoryQueryOptions) (*LibraryDirector
 		       MIN("cleanRel" || char(31) || "coverToken") AS "firstCover"
 		FROM categorized
 		GROUP BY "dirName"
-	`, effectiveSeriesMinMembersSQL("l"), restExpr, pathWhere)
+	`, librarySeriesEnabledSQL("l"), effectiveSeriesMinMembersSQL("l"), restExpr, pathWhere)
 
 	rows, err := db.Query(query, args...)
 	if err != nil {

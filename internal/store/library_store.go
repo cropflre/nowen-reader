@@ -17,7 +17,7 @@ import (
 
 // GetAllLibraries 获取所有书库
 func GetAllLibraries() ([]model.Library, error) {
-	rows, err := db.Query(`SELECT "id", "name", "type", COALESCE("seriesDepth", 1), COALESCE("editionMergeScope", 'directory'), "rootPath", "enabled", "sortOrder", COALESCE("defaultAccess", "private"), "lastScanAt", "lastScanAdded", "lastScanTotal", "scanEnabled", "createdAt", "updatedAt" FROM "Library" ORDER BY "sortOrder", "name"`)
+	rows, err := db.Query(`SELECT "id", "name", "type", COALESCE("seriesEnabled", 0), COALESCE("seriesDepth", 1), COALESCE("editionMergeScope", 'directory'), "rootPath", "enabled", "sortOrder", COALESCE("defaultAccess", "private"), "lastScanAt", "lastScanAdded", "lastScanTotal", "scanEnabled", "createdAt", "updatedAt" FROM "Library" ORDER BY "sortOrder", "name"`)
 	if err != nil {
 		return nil, err
 	}
@@ -26,10 +26,10 @@ func GetAllLibraries() ([]model.Library, error) {
 	for rows.Next() {
 		var lib model.Library
 		var createdAt, updatedAt time.Time
-		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.SeriesDepth, &lib.EditionMergeScope, &lib.RootPath, &lib.Enabled, &lib.SortOrder, &lib.DefaultAccess, &lib.LastScanAt, &lib.LastScanAdded, &lib.LastScanTotal, &lib.ScanEnabled, &createdAt, &updatedAt); err != nil {
+		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.SeriesEnabled, &lib.SeriesDepth, &lib.EditionMergeScope, &lib.RootPath, &lib.Enabled, &lib.SortOrder, &lib.DefaultAccess, &lib.LastScanAt, &lib.LastScanAdded, &lib.LastScanTotal, &lib.ScanEnabled, &createdAt, &updatedAt); err != nil {
 			continue
 		}
-		lib.SeriesDepth = NormalizeSeriesDepth(lib.SeriesDepth)
+		lib.SeriesEnabled, lib.SeriesDepth = normalizeLibrarySeriesConfig(lib.Type, lib.SeriesEnabled, lib.SeriesDepth)
 		lib.EditionMergeScope = NormalizeEditionMergeScope(lib.EditionMergeScope)
 		lib.CreatedAt = createdAt
 		lib.UpdatedAt = updatedAt
@@ -49,7 +49,7 @@ func GetAllLibraries() ([]model.Library, error) {
 
 // GetScannableLibraries 获取所有启用且允许扫描的书库
 func GetScannableLibraries() ([]model.Library, error) {
-	rows, err := db.Query(`SELECT "id", "name", "type", COALESCE("seriesDepth", 1), COALESCE("editionMergeScope", 'directory'), "rootPath", "enabled", "sortOrder", COALESCE("defaultAccess", "private"), "lastScanAt", "lastScanAdded", "lastScanTotal", "scanEnabled", "createdAt", "updatedAt" FROM "Library" WHERE "enabled" = 1 AND "scanEnabled" = 1 ORDER BY "sortOrder", "name"`)
+	rows, err := db.Query(`SELECT "id", "name", "type", COALESCE("seriesEnabled", 0), COALESCE("seriesDepth", 1), COALESCE("editionMergeScope", 'directory'), "rootPath", "enabled", "sortOrder", COALESCE("defaultAccess", "private"), "lastScanAt", "lastScanAdded", "lastScanTotal", "scanEnabled", "createdAt", "updatedAt" FROM "Library" WHERE "enabled" = 1 AND "scanEnabled" = 1 ORDER BY "sortOrder", "name"`)
 	if err != nil {
 		return nil, err
 	}
@@ -58,10 +58,10 @@ func GetScannableLibraries() ([]model.Library, error) {
 	for rows.Next() {
 		var lib model.Library
 		var createdAt, updatedAt time.Time
-		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.SeriesDepth, &lib.EditionMergeScope, &lib.RootPath, &lib.Enabled, &lib.SortOrder, &lib.DefaultAccess, &lib.LastScanAt, &lib.LastScanAdded, &lib.LastScanTotal, &lib.ScanEnabled, &createdAt, &updatedAt); err != nil {
+		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.SeriesEnabled, &lib.SeriesDepth, &lib.EditionMergeScope, &lib.RootPath, &lib.Enabled, &lib.SortOrder, &lib.DefaultAccess, &lib.LastScanAt, &lib.LastScanAdded, &lib.LastScanTotal, &lib.ScanEnabled, &createdAt, &updatedAt); err != nil {
 			continue
 		}
-		lib.SeriesDepth = NormalizeSeriesDepth(lib.SeriesDepth)
+		lib.SeriesEnabled, lib.SeriesDepth = normalizeLibrarySeriesConfig(lib.Type, lib.SeriesEnabled, lib.SeriesDepth)
 		lib.EditionMergeScope = NormalizeEditionMergeScope(lib.EditionMergeScope)
 		lib.CreatedAt = createdAt
 		lib.UpdatedAt = updatedAt
@@ -117,8 +117,8 @@ func attachLibraryRootPaths(libraries []model.Library) error {
 func GetLibraryByID(id string) (*model.Library, error) {
 	var lib model.Library
 	var createdAt, updatedAt time.Time
-	err := db.QueryRow(`SELECT "id", "name", "type", COALESCE("seriesDepth", 1), COALESCE("editionMergeScope", 'directory'), "rootPath", "enabled", "sortOrder", COALESCE("defaultAccess", "private"), "lastScanAt", "lastScanAdded", "lastScanTotal", "scanEnabled", "createdAt", "updatedAt" FROM "Library" WHERE "id" = ?`, id).Scan(
-		&lib.ID, &lib.Name, &lib.Type, &lib.SeriesDepth, &lib.EditionMergeScope, &lib.RootPath, &lib.Enabled, &lib.SortOrder, &lib.DefaultAccess, &lib.LastScanAt, &lib.LastScanAdded, &lib.LastScanTotal, &lib.ScanEnabled, &createdAt, &updatedAt,
+	err := db.QueryRow(`SELECT "id", "name", "type", COALESCE("seriesEnabled", 0), COALESCE("seriesDepth", 1), COALESCE("editionMergeScope", 'directory'), "rootPath", "enabled", "sortOrder", COALESCE("defaultAccess", "private"), "lastScanAt", "lastScanAdded", "lastScanTotal", "scanEnabled", "createdAt", "updatedAt" FROM "Library" WHERE "id" = ?`, id).Scan(
+		&lib.ID, &lib.Name, &lib.Type, &lib.SeriesEnabled, &lib.SeriesDepth, &lib.EditionMergeScope, &lib.RootPath, &lib.Enabled, &lib.SortOrder, &lib.DefaultAccess, &lib.LastScanAt, &lib.LastScanAdded, &lib.LastScanTotal, &lib.ScanEnabled, &createdAt, &updatedAt,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -126,7 +126,7 @@ func GetLibraryByID(id string) (*model.Library, error) {
 	if err != nil {
 		return nil, err
 	}
-	lib.SeriesDepth = NormalizeSeriesDepth(lib.SeriesDepth)
+	lib.SeriesEnabled, lib.SeriesDepth = normalizeLibrarySeriesConfig(lib.Type, lib.SeriesEnabled, lib.SeriesDepth)
 	lib.EditionMergeScope = NormalizeEditionMergeScope(lib.EditionMergeScope)
 	lib.CreatedAt = createdAt
 	lib.UpdatedAt = updatedAt
@@ -144,17 +144,15 @@ func CreateLibrary(lib *model.Library) error {
 	if lib.ID == "" {
 		lib.ID = fmt.Sprintf("lib_%d", time.Now().UnixNano())
 	}
-	if lib.SeriesDepth == 0 {
-		lib.SeriesDepth = DefaultLibrarySeriesDepth
-	}
+	lib.SeriesEnabled, lib.SeriesDepth = normalizeLibrarySeriesConfig(lib.Type, lib.SeriesEnabled, lib.SeriesDepth)
 	lib.EditionMergeScope = NormalizeEditionMergeScope(lib.EditionMergeScope)
 	now := time.Now().UTC()
 	lib.CreatedAt = now
 	lib.UpdatedAt = now
 
-	_, err := db.Exec(`INSERT INTO "Library" ("id", "name", "type", "seriesDepth", "editionMergeScope", "rootPath", "enabled", "sortOrder", "defaultAccess", "lastScanAt", "lastScanAdded", "lastScanTotal", "scanEnabled", "createdAt", "updatedAt")
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		lib.ID, lib.Name, lib.Type, lib.SeriesDepth, lib.EditionMergeScope, lib.RootPath, lib.Enabled, lib.SortOrder, lib.DefaultAccess, lib.LastScanAt, lib.LastScanAdded, lib.LastScanTotal, lib.ScanEnabled, lib.CreatedAt, lib.UpdatedAt)
+	_, err := db.Exec(`INSERT INTO "Library" ("id", "name", "type", "seriesEnabled", "seriesDepth", "editionMergeScope", "rootPath", "enabled", "sortOrder", "defaultAccess", "lastScanAt", "lastScanAdded", "lastScanTotal", "scanEnabled", "createdAt", "updatedAt")
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		lib.ID, lib.Name, lib.Type, lib.SeriesEnabled, lib.SeriesDepth, lib.EditionMergeScope, lib.RootPath, lib.Enabled, lib.SortOrder, lib.DefaultAccess, lib.LastScanAt, lib.LastScanAdded, lib.LastScanTotal, lib.ScanEnabled, lib.CreatedAt, lib.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -168,14 +166,12 @@ func CreateLibrary(lib *model.Library) error {
 
 // UpdateLibrary 更新书库信息
 func UpdateLibrary(lib *model.Library) error {
-	if lib.SeriesDepth == 0 {
-		lib.SeriesDepth = DefaultLibrarySeriesDepth
-	}
+	lib.SeriesEnabled, lib.SeriesDepth = normalizeLibrarySeriesConfig(lib.Type, lib.SeriesEnabled, lib.SeriesDepth)
 	lib.EditionMergeScope = NormalizeEditionMergeScope(lib.EditionMergeScope)
 	lib.UpdatedAt = time.Now().UTC()
-	_, err := db.Exec(`UPDATE "Library" SET "name" = ?, "type" = ?, "seriesDepth" = ?, "editionMergeScope" = ?, "rootPath" = ?, "enabled" = ?, "sortOrder" = ?, "defaultAccess" = ?, "lastScanAt" = ?, "lastScanAdded" = ?, "lastScanTotal" = ?, "scanEnabled" = ?, "updatedAt" = ?
+	_, err := db.Exec(`UPDATE "Library" SET "name" = ?, "type" = ?, "seriesEnabled" = ?, "seriesDepth" = ?, "editionMergeScope" = ?, "rootPath" = ?, "enabled" = ?, "sortOrder" = ?, "defaultAccess" = ?, "lastScanAt" = ?, "lastScanAdded" = ?, "lastScanTotal" = ?, "scanEnabled" = ?, "updatedAt" = ?
 		WHERE "id" = ?`,
-		lib.Name, lib.Type, lib.SeriesDepth, lib.EditionMergeScope, lib.RootPath, lib.Enabled, lib.SortOrder, lib.DefaultAccess, lib.LastScanAt, lib.LastScanAdded, lib.LastScanTotal, lib.ScanEnabled, lib.UpdatedAt, lib.ID)
+		lib.Name, lib.Type, lib.SeriesEnabled, lib.SeriesDepth, lib.EditionMergeScope, lib.RootPath, lib.Enabled, lib.SortOrder, lib.DefaultAccess, lib.LastScanAt, lib.LastScanAdded, lib.LastScanTotal, lib.ScanEnabled, lib.UpdatedAt, lib.ID)
 	if err != nil {
 		return err
 	}
@@ -277,10 +273,10 @@ func DeleteLibrary(id string) error {
 func FindOrCreateLibrary(rootPath string, libType string) (*model.Library, error) {
 	// 先按主路径 rootPath 查找
 	var lib model.Library
-	err := db.QueryRow(`SELECT "id", "name", "type", COALESCE("seriesDepth", 1), COALESCE("editionMergeScope", 'directory'), "rootPath", "enabled", "sortOrder", COALESCE("defaultAccess", "private"), "lastScanAt", "lastScanAdded", "lastScanTotal", "scanEnabled", "createdAt", "updatedAt" FROM "Library" WHERE "rootPath" = ?`, rootPath).Scan(
-		&lib.ID, &lib.Name, &lib.Type, &lib.SeriesDepth, &lib.EditionMergeScope, &lib.RootPath, &lib.Enabled, &lib.SortOrder, &lib.DefaultAccess, &lib.LastScanAt, &lib.LastScanAdded, &lib.LastScanTotal, &lib.ScanEnabled, &lib.CreatedAt, &lib.UpdatedAt)
+	err := db.QueryRow(`SELECT "id", "name", "type", COALESCE("seriesEnabled", 0), COALESCE("seriesDepth", 1), COALESCE("editionMergeScope", 'directory'), "rootPath", "enabled", "sortOrder", COALESCE("defaultAccess", "private"), "lastScanAt", "lastScanAdded", "lastScanTotal", "scanEnabled", "createdAt", "updatedAt" FROM "Library" WHERE "rootPath" = ?`, rootPath).Scan(
+		&lib.ID, &lib.Name, &lib.Type, &lib.SeriesEnabled, &lib.SeriesDepth, &lib.EditionMergeScope, &lib.RootPath, &lib.Enabled, &lib.SortOrder, &lib.DefaultAccess, &lib.LastScanAt, &lib.LastScanAdded, &lib.LastScanTotal, &lib.ScanEnabled, &lib.CreatedAt, &lib.UpdatedAt)
 	if err == nil {
-		lib.SeriesDepth = NormalizeSeriesDepth(lib.SeriesDepth)
+		lib.SeriesEnabled, lib.SeriesDepth = normalizeLibrarySeriesConfig(lib.Type, lib.SeriesEnabled, lib.SeriesDepth)
 		lib.EditionMergeScope = NormalizeEditionMergeScope(lib.EditionMergeScope)
 		extraPaths, pathErr := GetLibraryRootPaths(lib.ID)
 		if pathErr != nil {
@@ -754,6 +750,7 @@ type AccessibleLibrary struct {
 	ID                string `json:"id"`
 	Name              string `json:"name"`
 	Type              string `json:"type"`
+	SeriesEnabled     bool   `json:"seriesEnabled"`
 	SeriesDepth       int    `json:"seriesDepth"`
 	EditionMergeScope string `json:"editionMergeScope"`
 	Enabled           bool   `json:"enabled"`
@@ -778,13 +775,13 @@ func libraryCountsCTESQL() string {
         JOIN "Library" l ON l."id" = s."libraryId"
         JOIN "ComicSeriesItem" si ON si."seriesId" = s."id"
         CROSS JOIN "Comic" c ON c."id" = si."comicId" AND c."libraryId" = s."libraryId"
-        WHERE c."type" = 'comic'
+        WHERE ` + librarySeriesContentMatchSQL("l", "c") + `
         GROUP BY s."id" HAVING COUNT(*) >= ` + effectiveSeriesMinMembersSQL("l") + `
     ), edition_grouped AS (
         SELECT c."libraryId", COUNT(DISTINCT bei."comicId") - 1 AS saving
         FROM "BookEditionItem" bei
         JOIN "Comic" c ON c."id" = bei."comicId"
-        LEFT JOIN "ComicSeriesItem" si ON si."comicId" = c."id" AND c."type" = 'comic'
+        LEFT JOIN "ComicSeriesItem" si ON si."comicId" = c."id"
         LEFT JOIN valid_series vs ON vs."id" = si."seriesId" AND vs."libraryId" = c."libraryId"
         WHERE vs."id" IS NULL
         GROUP BY c."libraryId", bei."groupId"
@@ -858,7 +855,7 @@ func GetAccessibleLibrariesWithCount(userID string) ([]AccessibleLibrary, error)
 	}
 
 	if cached, ok, cacheErr := ensureLibraryCountCacheFresh(ids); cacheErr == nil && ok {
-		rows, err := db.Query(`SELECT l."id", l."name", l."type", COALESCE(l."seriesDepth", 1), COALESCE(l."editionMergeScope", 'directory'), l."enabled", COALESCE(l."defaultAccess", 'private')
+		rows, err := db.Query(`SELECT l."id", l."name", l."type", COALESCE(l."seriesEnabled", 0), COALESCE(l."seriesDepth", 1), COALESCE(l."editionMergeScope", 'directory'), l."enabled", COALESCE(l."defaultAccess", 'private')
 			FROM "Library" l
 			WHERE l."id" IN (`+in+`) ORDER BY l."sortOrder", l."name"`, args...)
 		if err != nil {
@@ -869,14 +866,14 @@ func GetAccessibleLibrariesWithCount(userID string) ([]AccessibleLibrary, error)
 		var result []AccessibleLibrary
 		for rows.Next() {
 			var lib AccessibleLibrary
-			if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.SeriesDepth, &lib.EditionMergeScope, &lib.Enabled, &lib.DefaultAccess); err != nil {
+			if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.SeriesEnabled, &lib.SeriesDepth, &lib.EditionMergeScope, &lib.Enabled, &lib.DefaultAccess); err != nil {
 				return nil, err
 			}
 			if stats, exists := cached[lib.ID]; exists {
 				lib.ComicCount = stats.ComicCount
 				lib.ShelfCount = stats.ShelfCount
 			}
-			lib.SeriesDepth = NormalizeSeriesDepth(lib.SeriesDepth)
+			lib.SeriesEnabled, lib.SeriesDepth = normalizeLibrarySeriesConfig(lib.Type, lib.SeriesEnabled, lib.SeriesDepth)
 			lib.EditionMergeScope = NormalizeEditionMergeScope(lib.EditionMergeScope)
 			lib.CanManage = manageable[lib.ID]
 			result = append(result, lib)
@@ -887,7 +884,7 @@ func GetAccessibleLibrariesWithCount(userID string) ([]AccessibleLibrary, error)
 		return result, rows.Err()
 	}
 
-	rows, err := db.Query(libraryCountsCTESQL()+` SELECT l."id", l."name", l."type", COALESCE(l."seriesDepth", 1), COALESCE(l."editionMergeScope", 'directory'), l."enabled", COALESCE(l."defaultAccess", 'private'),
+	rows, err := db.Query(libraryCountsCTESQL()+` SELECT l."id", l."name", l."type", COALESCE(l."seriesEnabled", 0), COALESCE(l."seriesDepth", 1), COALESCE(l."editionMergeScope", 'directory'), l."enabled", COALESCE(l."defaultAccess", 'private'),
         COALESCE(c.n, 0), COALESCE(c.n, 0) - COALESCE(s.n, 0)
         FROM "Library" l LEFT JOIN counts c ON c."libraryId" = l."id"
         LEFT JOIN savings s ON s."libraryId" = l."id"
@@ -900,10 +897,10 @@ func GetAccessibleLibrariesWithCount(userID string) ([]AccessibleLibrary, error)
 	var result []AccessibleLibrary
 	for rows.Next() {
 		var lib AccessibleLibrary
-		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.SeriesDepth, &lib.EditionMergeScope, &lib.Enabled, &lib.DefaultAccess, &lib.ComicCount, &lib.ShelfCount); err != nil {
+		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.SeriesEnabled, &lib.SeriesDepth, &lib.EditionMergeScope, &lib.Enabled, &lib.DefaultAccess, &lib.ComicCount, &lib.ShelfCount); err != nil {
 			return nil, err
 		}
-		lib.SeriesDepth = NormalizeSeriesDepth(lib.SeriesDepth)
+		lib.SeriesEnabled, lib.SeriesDepth = normalizeLibrarySeriesConfig(lib.Type, lib.SeriesEnabled, lib.SeriesDepth)
 		lib.EditionMergeScope = NormalizeEditionMergeScope(lib.EditionMergeScope)
 		lib.CanManage = manageable[lib.ID]
 		result = append(result, lib)

@@ -26,7 +26,8 @@ func (h *LibraryHandler) SeriesLayoutPreview(c *gin.Context) {
 	}
 
 	var req struct {
-		SeriesDepth optionalSeriesDepth `json:"seriesDepth"`
+		SeriesDepth   optionalSeriesDepth `json:"seriesDepth"`
+		SeriesEnabled *bool               `json:"seriesEnabled"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
@@ -40,16 +41,17 @@ func (h *LibraryHandler) SeriesLayoutPreview(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": msg})
 		return
 	}
-	if existing.Type != "comic" {
+	enableSeriesOverride := req.SeriesEnabled != nil && *req.SeriesEnabled
+	if !store.LibrarySupportsSeries(existing.Type, existing.SeriesEnabled || enableSeriesOverride) {
 		if req.SeriesDepth.Value != store.DefaultLibrarySeriesDepth {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Novel libraries only support seriesDepth = 1"})
 			return
 		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Series layout preview is only supported for comic libraries"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Series layout preview is only supported for comic libraries or novel libraries with directory series enabled"})
 		return
 	}
 
-	preview, err := service.PreviewLibrarySeriesLayout(libraryID, req.SeriesDepth.Value)
+	preview, err := service.PreviewLibrarySeriesLayoutWithEnable(libraryID, req.SeriesDepth.Value, enableSeriesOverride)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to preview series layout"})
 		return

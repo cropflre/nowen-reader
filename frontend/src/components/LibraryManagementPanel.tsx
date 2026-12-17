@@ -164,64 +164,103 @@ function getSeriesDepthOptionLabel(depth: number): string {
   return `${depth}（${depth - 1} 层分类 / 作品名 / 章节文件）`;
 }
 
-function getSeriesDepthExample(depth: number): { path: string; hint: string } {
+function getSeriesDepthExample(depth: number, libraryType: "comic" | "novel" | "mixed" = "comic"): { path: string; hint: string } {
+  const sampleFile = libraryType === "novel" ? "01.碧血剑.txt" : "第01话.cbz";
+  const sampleWork = libraryType === "novel" ? "碧血剑" : "作品名";
+  const sampleCat = libraryType === "novel" ? "分类目录（如：武侠）" : "分类目录（如：韩漫）";
+  const unit = libraryType === "novel" ? "卷/文件" : "话";
   if (depth <= 1) {
     return {
-      path: "<书库根目录> / 作品名 / 第01话.cbz",
-      hint: "同作品目录下至少 2 个可读文件（或章节目录）聚合为一部作品；单个文件保持独立条目。",
+      path: `<书库根目录> / ${sampleWork} / ${sampleFile}`,
+      hint: `同作品目录下至少 2 个可读文件（或章节目录）聚合为一部目录作品；单个文件保持独立条目。`,
     };
   }
   if (depth === 2) {
     return {
-      path: "<书库根目录> / 分类目录（如：韩漫） / 作品名 / 第01话.cbz",
-      hint: "第 1 层作为“目录分类”导航，第 2 层作为作品目录（即使只有 1 话也生成作品）；浅于第 2 层的文件保持独立可读。",
+      path: `<书库根目录> / ${sampleCat} / ${sampleWork} / ${sampleFile}`,
+      hint: `第 1 层作为“目录分类”导航，第 2 层作为作品目录（即使只有 1 ${unit}也生成作品）；浅于第 2 层的文件保持独立可读。`,
     };
   }
   const categories = Array.from({ length: depth - 1 }, (_, idx) => `分类${idx + 1}`).join(" / ");
   return {
-    path: `<书库根目录> / ${categories} / 作品名 / 第01话.cbz`,
-    hint: `前 ${depth - 1} 层作为“目录分类”逐层导航，第 ${depth} 层作为作品目录（支持单章节作品）；路径层数不足的文件保持独立可读。`,
+    path: `<书库根目录> / ${categories} / ${sampleWork} / ${sampleFile}`,
+    hint: `前 ${depth - 1} 层作为“目录分类”逐层导航，第 ${depth} 层作为作品目录（支持单文件作品）；路径层数不足的文件保持独立可读。`,
   };
 }
 
 function SeriesDepthSelector({
   libraryType,
+  seriesEnabled,
+  onSeriesEnabledChange,
   value,
   onChange,
 }: {
   libraryType: "comic" | "novel" | "mixed";
+  seriesEnabled: boolean;
+  onSeriesEnabledChange?: (enabled: boolean) => void;
   value: number;
   onChange: (depth: number) => void;
 }) {
-  if (libraryType !== "comic") {
+  if (libraryType === "mixed") {
     return (
       <div className="md:col-span-2 rounded-xl border border-border/60 bg-card/50 px-3.5 py-3 text-xs text-muted">
         <span className="font-medium text-foreground">作品目录深度：</span>
-        小说与非漫画书库保持默认深度 1，作品目录深度与目录分类仅对漫画书库生效。
+        混合书库保持默认深度 1，目录作品与目录分类仅对漫画书库或已启用目录作品的小说书库生效。
       </div>
     );
   }
-  const example = getSeriesDepthExample(value);
+
+  const isNovel = libraryType === "novel";
+  const effectiveEnabled = isNovel ? seriesEnabled : true;
+  const example = getSeriesDepthExample(value, libraryType);
+
   return (
-    <div className="md:col-span-2 space-y-2">
-      <label className="block text-sm font-medium text-muted">
-        作品目录深度（seriesDepth）
-      </label>
-      <select
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-      >
-        {SERIES_DEPTH_OPTIONS.map((d) => (
-          <option key={d} value={d}>
-            {getSeriesDepthOptionLabel(d)}
-          </option>
-        ))}
-      </select>
-      <div className="rounded-xl border border-border/60 bg-background/60 px-3.5 py-2.5 text-xs">
-        <div className="font-mono text-foreground">{example.path}</div>
-        <p className="mt-1 text-muted">{example.hint}</p>
-      </div>
+    <div className="md:col-span-2 space-y-2.5">
+      {isNovel && (
+        <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border/70 bg-card/60 px-3.5 py-3 transition-colors hover:border-accent/40">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 rounded border-border text-accent focus:ring-accent"
+            checked={seriesEnabled}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              onSeriesEnabledChange?.(checked);
+              if (!checked) onChange(1);
+            }}
+          />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-medium text-foreground">
+              启用小说目录作品（按文件夹折叠分卷 / 分回小说）
+            </div>
+            <p className="mt-0.5 text-xs text-muted">
+              适合「碧血剑 / 01.碧血剑.txt、02.碧血剑.txt」这类多文件分卷存放的小说库：书架自动折叠为单张目录作品卡片，支持作品页管理、整体刮削与阅读器内切卷。若按作者/分类目录混放不同独立小说，建议保持关闭。
+            </p>
+          </div>
+        </label>
+      )}
+
+      {effectiveEnabled && (
+        <div className="space-y-2">
+          <label className="block text-sm font-medium text-muted">
+            作品目录深度（seriesDepth）
+          </label>
+          <select
+            value={value}
+            onChange={(e) => onChange(Number(e.target.value))}
+            className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
+          >
+            {SERIES_DEPTH_OPTIONS.map((d) => (
+              <option key={d} value={d}>
+                {getSeriesDepthOptionLabel(d)}
+              </option>
+            ))}
+          </select>
+          <div className="rounded-xl border border-border/60 bg-background/60 px-3.5 py-2.5 text-xs">
+            <div className="font-mono text-foreground">{example.path}</div>
+            <p className="mt-1 text-muted">{example.hint}</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -455,6 +494,7 @@ export function LibraryManagementPanel() {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newName, setNewName] = useState("");
   const [newType, setNewType] = useState<"comic" | "novel" | "mixed">("comic");
+  const [newSeriesEnabled, setNewSeriesEnabled] = useState<boolean>(false);
   const [newSeriesDepth, setNewSeriesDepth] = useState<number>(1);
   const [newEditionMergeScope, setNewEditionMergeScope] = useState<EditionMergeScope>("directory");
   const [newRootPaths, setNewRootPaths] = useState<string[]>([]);
@@ -463,6 +503,7 @@ export function LibraryManagementPanel() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editType, setEditType] = useState<"comic" | "novel" | "mixed">("comic");
+  const [editSeriesEnabled, setEditSeriesEnabled] = useState<boolean>(false);
   const [editSeriesDepth, setEditSeriesDepth] = useState<number>(1);
   const [editEditionMergeScope, setEditEditionMergeScope] = useState<EditionMergeScope>("directory");
   const [editRootPaths, setEditRootPaths] = useState<string[]>([]);
@@ -542,17 +583,19 @@ export function LibraryManagementPanel() {
     [editingId, libraries]
   );
 
-  // 自动预览：仅在编辑已有漫画书库且目标深度与当前配置不同时请求预览
+  // 自动预览：在编辑支持目录作品的书库（漫画库，或开启了目录作品的小说库）且开关或深度变化时请求预览
   useEffect(() => {
-    if (!editingLib || editingLib.type !== "comic" || editType !== "comic") {
+    const nextSupportsSeries = editType === "comic" || (editType === "novel" && editSeriesEnabled);
+    if (!editingLib || !nextSupportsSeries || editingLib.type !== editType) {
       setLayoutPreview(null);
       setLayoutPreviewLoading(false);
       setLayoutPreviewError("");
       setSaveLockConflicts([]);
       return;
     }
+    const currentEnabled = editingLib.type === "comic" || Boolean(editingLib.seriesEnabled);
     const currentDepth = editingLib.seriesDepth ?? 1;
-    if (editSeriesDepth === currentDepth) {
+    if (editSeriesDepth === currentDepth && nextSupportsSeries === currentEnabled) {
       setLayoutPreview(null);
       setLayoutPreviewLoading(false);
       setLayoutPreviewError("");
@@ -565,7 +608,12 @@ export function LibraryManagementPanel() {
     setLayoutPreviewError("");
     setSaveLockConflicts([]);
 
-    previewLibrarySeriesLayout(editingLib.id, editSeriesDepth, controller.signal)
+    previewLibrarySeriesLayout(
+      editingLib.id,
+      editSeriesDepth,
+      controller.signal,
+      editType === "novel" ? editSeriesEnabled : undefined
+    )
       .then((preview) => {
         if (controller.signal.aborted) return;
         setLayoutPreview(preview);
@@ -583,7 +631,7 @@ export function LibraryManagementPanel() {
       });
 
     return () => controller.abort();
-  }, [editingLib, editType, editSeriesDepth, previewNonce]);
+  }, [editingLib, editType, editSeriesEnabled, editSeriesDepth, previewNonce]);
 
   const filteredLibraries = useMemo(() => {
     if (!searchQuery.trim()) return libraries;
@@ -630,10 +678,12 @@ export function LibraryManagementPanel() {
 
     setCreating(true);
     try {
+      const targetSeriesEnabled = newType === "comic" ? true : newType === "novel" ? newSeriesEnabled : false;
       const lib = await createLibrary({
         name: newName.trim(),
         type: newType,
-        seriesDepth: newType === "comic" ? newSeriesDepth : 1,
+        seriesEnabled: targetSeriesEnabled,
+        seriesDepth: targetSeriesEnabled ? newSeriesDepth : 1,
         editionMergeScope: newEditionMergeScope,
         rootPaths: validPaths,
         defaultAccess: newDefaultAccess,
@@ -642,6 +692,7 @@ export function LibraryManagementPanel() {
       showMessage("书库创建成功");
       setShowCreateForm(false);
       setNewName("");
+      setNewSeriesEnabled(false);
       setNewSeriesDepth(1);
       setNewEditionMergeScope("directory");
       setNewRootPaths([]);
@@ -673,7 +724,9 @@ export function LibraryManagementPanel() {
     setEditingId(lib.id);
     setEditName(lib.name);
     setEditType(lib.type);
-    setEditSeriesDepth(lib.type === "comic" ? (lib.seriesDepth ?? 1) : 1);
+    const libSeriesEnabled = lib.type === "comic" ? true : Boolean(lib.seriesEnabled);
+    setEditSeriesEnabled(libSeriesEnabled);
+    setEditSeriesDepth(libSeriesEnabled ? (lib.seriesDepth ?? 1) : 1);
     setEditEditionMergeScope(lib.editionMergeScope || "directory");
     // 优先使用 rootPaths，如果没有则使用 [rootPath]
     setEditRootPaths(lib.rootPaths && lib.rootPaths.length > 0 ? lib.rootPaths : [lib.rootPath]);
@@ -700,12 +753,16 @@ export function LibraryManagementPanel() {
     }
 
     const currentLib = libraries.find((item) => item.id === id);
-    const targetDepth = editType === "comic" ? editSeriesDepth : 1;
+    const targetSeriesEnabled = editType === "comic" ? true : editType === "novel" ? editSeriesEnabled : false;
+    const targetDepth = targetSeriesEnabled ? editSeriesDepth : 1;
+    const currentSeriesEnabled = currentLib?.type === "comic" || Boolean(currentLib?.seriesEnabled);
     const currentDepth = currentLib?.seriesDepth ?? 1;
-    const isComicDepthChange =
-      currentLib?.type === "comic" && editType === "comic" && targetDepth !== currentDepth;
+    const isSeriesLayoutChange =
+      targetSeriesEnabled &&
+      currentLib?.type === editType &&
+      (targetDepth !== currentDepth || targetSeriesEnabled !== currentSeriesEnabled);
 
-    if (isComicDepthChange && (layoutPreview?.hasLockConflicts || saveLockConflicts.length > 0)) {
+    if (isSeriesLayoutChange && (layoutPreview?.hasLockConflicts || saveLockConflicts.length > 0)) {
       showMessage("存在人工结构锁冲突，请先解锁对应作品或分季后再保存深度变更", true);
       return;
     }
@@ -715,15 +772,16 @@ export function LibraryManagementPanel() {
       await updateLibrary(id, {
         name: editName.trim(),
         type: editType,
+        seriesEnabled: targetSeriesEnabled,
         seriesDepth: targetDepth,
         editionMergeScope: editEditionMergeScope,
-        expectedSourceRevision: isComicDepthChange ? layoutPreview?.sourceRevision : undefined,
+        expectedSourceRevision: isSeriesLayoutChange ? layoutPreview?.sourceRevision : undefined,
         rootPaths: validPaths,
         scanEnabled: editScanEnabled,
         defaultAccess: editDefaultAccess,
         enabled: editEnabledState,
       });
-      showMessage(isComicDepthChange ? "书库及作品结构已原子更新，旧结构快照已归档" : "书库更新成功");
+      showMessage(isSeriesLayoutChange ? "书库及作品结构已原子更新，旧结构快照已归档" : "书库更新成功");
       setEditingId(null);
       setLayoutPreview(null);
       setSaveLockConflicts([]);
@@ -1012,7 +1070,12 @@ export function LibraryManagementPanel() {
                   onChange={(e) => {
                     const nextType = e.target.value as "comic" | "novel" | "mixed";
                     setNewType(nextType);
-                    if (nextType !== "comic") setNewSeriesDepth(1);
+                    if (nextType === "comic") {
+                      setNewSeriesEnabled(true);
+                    } else {
+                      setNewSeriesEnabled(false);
+                      setNewSeriesDepth(1);
+                    }
                   }}
                   className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
                 >
@@ -1023,6 +1086,8 @@ export function LibraryManagementPanel() {
               </div>
               <SeriesDepthSelector
                 libraryType={newType}
+                seriesEnabled={newSeriesEnabled}
+                onSeriesEnabledChange={setNewSeriesEnabled}
                 value={newSeriesDepth}
                 onChange={setNewSeriesDepth}
               />
@@ -1243,7 +1308,15 @@ export function LibraryManagementPanel() {
                           onChange={(e) => {
                             const nextType = e.target.value as "comic" | "novel" | "mixed";
                             setEditType(nextType);
-                            if (nextType !== "comic") setEditSeriesDepth(1);
+                            if (nextType === "comic") {
+                              setEditSeriesEnabled(true);
+                            } else if (nextType === "novel") {
+                              setEditSeriesEnabled(lib.type === "novel" ? Boolean(lib.seriesEnabled) : false);
+                              if (lib.type !== "novel" || !lib.seriesEnabled) setEditSeriesDepth(1);
+                            } else {
+                              setEditSeriesEnabled(false);
+                              setEditSeriesDepth(1);
+                            }
                           }}
                           className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
                         >
@@ -1254,6 +1327,8 @@ export function LibraryManagementPanel() {
                       </div>
                       <SeriesDepthSelector
                         libraryType={editType}
+                        seriesEnabled={editSeriesEnabled}
+                        onSeriesEnabledChange={setEditSeriesEnabled}
                         value={editSeriesDepth}
                         onChange={setEditSeriesDepth}
                       />
@@ -1324,7 +1399,10 @@ export function LibraryManagementPanel() {
                       </div>
                     </div>
 
-                    {lib.type === "comic" && editType === "comic" && editSeriesDepth !== (lib.seriesDepth ?? 1) && (
+                    {(editType === "comic" || (editType === "novel" && editSeriesEnabled)) &&
+                      lib.type === editType &&
+                      (editSeriesDepth !== (lib.seriesDepth ?? 1) ||
+                        (editType === "novel" && editSeriesEnabled !== Boolean(lib.seriesEnabled))) && (
                       <SeriesLayoutPreviewCard
                         preview={layoutPreview}
                         loading={layoutPreviewLoading}
@@ -1340,9 +1418,10 @@ export function LibraryManagementPanel() {
                         onClick={() => handleSave(lib.id)}
                         disabled={
                           saving ||
-                          (lib.type === "comic" &&
-                            editType === "comic" &&
-                            editSeriesDepth !== (lib.seriesDepth ?? 1) &&
+                          ((editType === "comic" || (editType === "novel" && editSeriesEnabled)) &&
+                            lib.type === editType &&
+                            (editSeriesDepth !== (lib.seriesDepth ?? 1) ||
+                              (editType === "novel" && editSeriesEnabled !== Boolean(lib.seriesEnabled))) &&
                             (layoutPreviewLoading ||
                               Boolean(layoutPreview?.hasLockConflicts) ||
                               saveLockConflicts.length > 0))
@@ -1366,10 +1445,10 @@ export function LibraryManagementPanel() {
                           <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${useTypePalette(lib.type).tag}`}>
                             {getTypeName(lib.type)}
                           </span>
-                          {lib.type === "comic" && (
+                          {(lib.type === "comic" || (lib.type === "novel" && lib.seriesEnabled)) && (
                             <span className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-background/70 px-2.5 py-0.5 text-xs font-medium text-muted">
                               <Layers className="h-3 w-3 text-accent" />
-                              作品深度 {lib.seriesDepth ?? 1}
+                              {lib.type === "novel" ? `目录作品 · 深度 ${lib.seriesDepth ?? 1}` : `作品深度 ${lib.seriesDepth ?? 1}`}
                             </span>
                           )}
                           {lib.editionMergeScope && lib.editionMergeScope !== "directory" && (

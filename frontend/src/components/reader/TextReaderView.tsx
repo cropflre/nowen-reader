@@ -50,6 +50,9 @@ export default function TextReaderView({
   onPositionRatioChange,
   onReaderThemeChange,
   onChapterContentLoaded,
+  prevVolume,
+  nextVolume,
+  onSwitchVolume,
 }: TextReaderViewProps & {
   onChapterContentLoaded?: (content: string) => void;
 }) {
@@ -2519,41 +2522,67 @@ export default function TextReaderView({
               )}
 
               {/* Chapter navigation at bottom */}
-              <div className="mt-12 flex items-center justify-between border-t border-current/10 pt-6 pb-8">
-                <button
-                  onClick={() => currentPage > 0 && onPageChange(currentPage - 1)}
-                  disabled={currentPage === 0}
-                  className={`flex items-center gap-1 rounded-lg px-4 py-2 text-sm transition-colors ${
-                    currentPage === 0
-                      ? "opacity-30 cursor-not-allowed"
-                      : `${theme.navBtnBg} ${theme.navBtnText} ${theme.navBtnHoverBg}`
-                  }`}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                  {t.reader.prevChapter}
-                </button>
+              <div className="mt-12 flex items-center justify-between gap-2 border-t border-current/10 pt-6 pb-8">
+                {currentPage === 0 && prevVolume && onSwitchVolume ? (
+                  <button
+                    onClick={() => onSwitchVolume(prevVolume.comicId)}
+                    title={prevVolume.title}
+                    className={`flex max-w-[44%] items-center gap-1 rounded-lg px-4 py-2 text-sm transition-colors ${theme.navBtnBg} ${theme.navBtnText} ${theme.navBtnHoverBg}`}
+                  >
+                    <ChevronLeft className="h-4 w-4 shrink-0" />
+                    <span className="truncate">
+                      {t.series?.prevVolume || "上一卷"}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => currentPage > 0 && onPageChange(currentPage - 1)}
+                    disabled={currentPage === 0}
+                    className={`flex items-center gap-1 rounded-lg px-4 py-2 text-sm transition-colors ${
+                      currentPage === 0
+                        ? "opacity-30 cursor-not-allowed"
+                        : `${theme.navBtnBg} ${theme.navBtnText} ${theme.navBtnHoverBg}`
+                    }`}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    {t.reader.prevChapter}
+                  </button>
+                )}
 
                 <span
-                  className={`text-xs ${theme.statusBarText}`}
+                  className={`shrink-0 text-xs ${theme.statusBarText}`}
                 >
                   {currentPage + 1} / {chapters.length}
                 </span>
 
-                <button
-                  onClick={() =>
-                    currentPage < chapters.length - 1 &&
-                    onPageChange(currentPage + 1)
-                  }
-                  disabled={currentPage >= chapters.length - 1}
-                  className={`flex items-center gap-1 rounded-lg px-4 py-2 text-sm transition-colors ${
-                    currentPage >= chapters.length - 1
-                      ? "opacity-30 cursor-not-allowed"
-                      : `${theme.navBtnBg} ${theme.navBtnText} ${theme.navBtnHoverBg}`
-                  }`}
-                >
-                  {t.reader.nextChapter}
-                  <ChevronRight className="h-4 w-4" />
-                </button>
+                {currentPage >= chapters.length - 1 && nextVolume && onSwitchVolume ? (
+                  <button
+                    onClick={() => onSwitchVolume(nextVolume.comicId)}
+                    title={nextVolume.title}
+                    className={`flex max-w-[44%] items-center gap-1 rounded-lg px-4 py-2 text-sm transition-colors ${theme.navBtnBg} ${theme.navBtnText} ${theme.navBtnHoverBg}`}
+                  >
+                    <span className="truncate">
+                      {`${t.series?.nextVolume || "下一卷"}: ${nextVolume.title}`}
+                    </span>
+                    <ChevronRight className="h-4 w-4 shrink-0" />
+                  </button>
+                ) : (
+                  <button
+                    onClick={() =>
+                      currentPage < chapters.length - 1 &&
+                      onPageChange(currentPage + 1)
+                    }
+                    disabled={currentPage >= chapters.length - 1}
+                    className={`flex items-center gap-1 rounded-lg px-4 py-2 text-sm transition-colors ${
+                      currentPage >= chapters.length - 1
+                        ? "opacity-30 cursor-not-allowed"
+                        : `${theme.navBtnBg} ${theme.navBtnText} ${theme.navBtnHoverBg}`
+                    }`}
+                  >
+                    {t.reader.nextChapter}
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             </>
           )}

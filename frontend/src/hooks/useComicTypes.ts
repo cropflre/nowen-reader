@@ -49,6 +49,7 @@ export interface ApiComic {
   // Library & Multi-format Editions
   libraryId?: string;
   comicCount?: number;
+  seriesId?: string;
   canManage?: boolean;
   canDownload?: boolean;
   relativePath?: string;

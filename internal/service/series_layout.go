@@ -79,6 +79,13 @@ type computedSeriesLayoutPlan struct {
 
 // PreviewLibrarySeriesLayout computes a bounded preview for switching libraryID to targetDepth.
 func PreviewLibrarySeriesLayout(libraryID string, targetDepth int) (*SeriesLayoutPreview, error) {
+	return PreviewLibrarySeriesLayoutWithEnable(libraryID, targetDepth, false)
+}
+
+// PreviewLibrarySeriesLayoutWithEnable previews a library's series layout,
+// optionally assuming seriesEnabled=true when previewing enabling directory
+// series on a novel library before saving.
+func PreviewLibrarySeriesLayoutWithEnable(libraryID string, targetDepth int, enableSeries bool) (*SeriesLayoutPreview, error) {
 	if err := EnsureComicSeriesFresh(); err != nil {
 		return nil, err
 	}
@@ -89,8 +96,8 @@ func PreviewLibrarySeriesLayout(libraryID string, targetDepth int) (*SeriesLayou
 	if lib == nil {
 		return nil, nil
 	}
-	if lib.Type != "comic" {
-		return nil, fmt.Errorf("only comic libraries support series layout preview")
+	if !store.LibrarySupportsSeries(lib.Type, lib.SeriesEnabled || enableSeries) {
+		return nil, fmt.Errorf("series layout preview requires a comic library or a novel library with directory series enabled")
 	}
 
 	targetDepth = store.NormalizeSeriesDepth(targetDepth)

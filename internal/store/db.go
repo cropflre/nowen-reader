@@ -630,6 +630,7 @@ func createTables() error {
 			"id"                TEXT NOT NULL PRIMARY KEY,
 			"name"              TEXT NOT NULL,
 			"type"              TEXT NOT NULL DEFAULT "comic",
+			"seriesEnabled"     BOOLEAN NOT NULL DEFAULT 0,
 			"seriesDepth"       INTEGER NOT NULL DEFAULT 1,
 			"editionMergeScope" TEXT NOT NULL DEFAULT "directory",
 			"rootPath"          TEXT NOT NULL,

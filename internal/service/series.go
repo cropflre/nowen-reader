@@ -74,7 +74,13 @@ func rebuildAllComicSeriesLocked() error {
 		return err
 	}
 	for _, library := range libraries {
-		if !library.Enabled || library.Type != "comic" {
+		if !library.Enabled {
+			continue
+		}
+		if !store.LibrarySupportsSeries(library.Type, library.SeriesEnabled) {
+			if err := store.DeleteAutoDetectedSeriesIfAny(library.ID); err != nil {
+				return fmt.Errorf("clear series for library %s: %w", library.ID, err)
+			}
 			continue
 		}
 		if err := rebuildComicSeriesForLibraryLocked(library.ID); err != nil {
@@ -104,10 +110,10 @@ func rebuildComicSeriesForLibraryLocked(libraryID string) error {
 	if err != nil {
 		return err
 	}
-	seriesDepth := store.DefaultLibrarySeriesDepth
-	if lib != nil {
-		seriesDepth = store.NormalizeSeriesDepth(lib.SeriesDepth)
+	if lib == nil || !store.LibrarySupportsSeries(lib.Type, lib.SeriesEnabled) {
+		return store.DeleteAutoDetectedSeriesIfAny(libraryID)
 	}
+	seriesDepth := store.NormalizeSeriesDepth(lib.SeriesDepth)
 	items, err := store.GetSeriesSourceItems(libraryID)
 	if err != nil {
 		return err

@@ -387,7 +387,8 @@ func getSeriesSourceItemsFrom(q sqlQueryer, libraryID string) ([]SeriesSourceIte
 		SELECT c."id", c."title", c."filename", COALESCE(NULLIF(c."relativePath", ''), c."filename")
 		FROM "Comic" c
 		JOIN "Library" l ON l."id" = c."libraryId"
-		WHERE c."libraryId" = ? AND l."type" = 'comic' AND c."type" = 'comic'
+		WHERE c."libraryId" = ?
+		  AND ((l."type" = 'comic' AND c."type" = 'comic') OR (l."type" = 'novel' AND c."type" = 'novel'))
 		ORDER BY c."relativePath", c."filename", c."id"
 	`, libraryID)
 	if err != nil {
@@ -576,18 +577,16 @@ func GetLibrarySeriesSnapshotExport(libraryID, snapshotID string) (*SeriesLayout
 }
 
 func updateLibraryTx(tx *sql.Tx, lib *model.Library) error {
-	if lib.SeriesDepth == 0 {
-		lib.SeriesDepth = DefaultLibrarySeriesDepth
-	}
+	lib.SeriesEnabled, lib.SeriesDepth = normalizeLibrarySeriesConfig(lib.Type, lib.SeriesEnabled, lib.SeriesDepth)
 	lib.UpdatedAt = time.Now().UTC()
 	if _, err := tx.Exec(`
 		UPDATE "Library"
-		SET "name" = ?, "type" = ?, "seriesDepth" = ?, "rootPath" = ?, "enabled" = ?,
+		SET "name" = ?, "type" = ?, "seriesEnabled" = ?, "seriesDepth" = ?, "rootPath" = ?, "enabled" = ?,
 		    "sortOrder" = ?, "defaultAccess" = ?, "lastScanAt" = ?, "lastScanAdded" = ?,
 		    "lastScanTotal" = ?, "scanEnabled" = ?, "updatedAt" = ?
 		WHERE "id" = ?
 	`,
-		lib.Name, lib.Type, lib.SeriesDepth, lib.RootPath, lib.Enabled,
+		lib.Name, lib.Type, lib.SeriesEnabled, lib.SeriesDepth, lib.RootPath, lib.Enabled,
 		lib.SortOrder, lib.DefaultAccess, lib.LastScanAt, lib.LastScanAdded,
 		lib.LastScanTotal, lib.ScanEnabled, lib.UpdatedAt, lib.ID,
 	); err != nil {
@@ -1101,12 +1100,12 @@ func ExecuteRestoreLibrarySeriesSnapshot(libraryID, snapshotID, userID string) (
 		var lib model.Library
 		var createdAt, updatedAt time.Time
 		if err := tx.QueryRow(`
-			SELECT "id", "name", "type", COALESCE("seriesDepth", 1), "rootPath", "enabled",
+			SELECT "id", "name", "type", COALESCE("seriesEnabled", 0), COALESCE("seriesDepth", 1), "rootPath", "enabled",
 			       "sortOrder", COALESCE("defaultAccess", 'private'), "lastScanAt", "lastScanAdded",
 			       "lastScanTotal", "scanEnabled", "createdAt", "updatedAt"
 			FROM "Library" WHERE "id" = ?
 		`, libraryID).Scan(
-			&lib.ID, &lib.Name, &lib.Type, &lib.SeriesDepth, &lib.RootPath, &lib.Enabled,
+			&lib.ID, &lib.Name, &lib.Type, &lib.SeriesEnabled, &lib.SeriesDepth, &lib.RootPath, &lib.Enabled,
 			&lib.SortOrder, &lib.DefaultAccess, &lib.LastScanAt, &lib.LastScanAdded,
 			&lib.LastScanTotal, &lib.ScanEnabled, &createdAt, &updatedAt,
 		); err != nil {

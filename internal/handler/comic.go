@@ -137,6 +137,9 @@ func (h *ComicHandler) GetComic(c *gin.Context) {
 	canDownload := canDownloadFromLibrary(c, comic.LibraryID)
 	comic.CanManage = canManage
 	comic.CanDownload = canDownload
+	if activeSeriesID, sErr := store.GetActiveSeriesIDForComic(comic.ID); sErr == nil && activeSeriesID != "" {
+		comic.SeriesID = activeSeriesID
+	}
 	comic.FileLocation = service.BuildComicFileLocation(
 		comic.ID, comic.LibraryID, "", comic.Filename, comic.RelativePath, comic.EditionLabel,
 		canDownload, canManage,
