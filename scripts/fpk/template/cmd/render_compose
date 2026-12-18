@@ -77,6 +77,22 @@ elif [ -n "${STATE_FILE}" ] && [ -r "${STATE_FILE}" ]; then
   raw_accessible="$(cat "${STATE_FILE}")"
 fi
 
+# Optional IPv6 listening (default OFF). Selected by the user in the install/config
+# wizard (wizard_enable_ipv6=true); persisted so upgrades keep the choice.
+ENABLE_IPV6_STATE=""
+if [ -n "${TRIM_PKGVAR:-}" ]; then ENABLE_IPV6_STATE="${TRIM_PKGVAR}/enable_ipv6"; fi
+enable_ipv6="false"
+if [ "${wizard_enable_ipv6+x}" = "x" ]; then
+  case "${wizard_enable_ipv6}" in
+    true|TRUE|True|1|yes|on) enable_ipv6="true" ;;
+  esac
+  if [ -n "${ENABLE_IPV6_STATE}" ] && [ -d "${TRIM_PKGVAR}" ] && [ -w "${TRIM_PKGVAR}" ]; then
+    printf '%s' "${enable_ipv6}" > "${ENABLE_IPV6_STATE}"
+  fi
+elif [ -n "${ENABLE_IPV6_STATE}" ] && [ -r "${ENABLE_IPV6_STATE}" ]; then
+  if [ "$(cat "${ENABLE_IPV6_STATE}")" = "true" ]; then enable_ipv6="true"; fi
+fi
+
 # Collect normalized built-in share paths already mounted at /library.
 share_paths=()
 if [ -n "${TRIM_DATA_SHARE_PATHS:-}" ]; then
@@ -154,6 +170,10 @@ while IFS= read -r line || [ -n "${line}" ]; do
         printf '      - "%s:%s"\n' "${entry}" "${entry}"
       done
     fi
+  elif [ "${enable_ipv6}" = "true" ] && [[ "${line}" == *'"0.0.0.0:${TRIM_SERVICE_PORT'* ]]; then
+    printf '%s\n' "${line/\"0.0.0.0:/\"}"
+  elif [ "${enable_ipv6}" = "true" ] && [ "${line}" = '      ENABLE_IPV6: "false"' ]; then
+    printf '%s\n' '      ENABLE_IPV6: "true"'
   else
     printf '%s\n' "${line}"
   fi

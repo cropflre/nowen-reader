@@ -1,0 +1,17 @@
+[
+  {
+    "stepTitle": "网络安全设置",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "安全提示：默认仅监听 IPv4，不对公网 IPv6 暴露 6680 端口。开启 IPv6 监听后，若路由器/防火墙放行，服务将可能被公网 IPv6 直接访问，存在被扫描、未授权访问和攻击的风险。除非确有需要，请保持关闭。"
+      },
+      {
+        "type": "switch",
+        "field": "wizard_enable_ipv6",
+        "label": "开启 IPv6 监听（不推荐，存在公网暴露风险）",
+        "initValue": false
+      }
+    ]
+  }
+]

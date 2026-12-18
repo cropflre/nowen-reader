@@ -32,7 +32,7 @@ services:
     container_name: nowen-reader
     restart: unless-stopped
     ports:
-      - "6680:3000"
+      - "0.0.0.0:6680:3000"
     privileged: true
     volumes:
       # 数据库持久化（不要删除，否则丢失所有数据）

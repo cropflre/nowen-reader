@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -159,6 +160,14 @@ func main() {
 	}
 	addr := fmt.Sprintf(":%s", port)
 
+	// Security: by default listen on IPv4 only, so the service is not directly
+	// exposed on public IPv6 addresses. Set ENABLE_IPV6=true to opt in.
+	listenNetwork := "tcp4"
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("ENABLE_IPV6"))); v == "1" || v == "true" || v == "yes" || v == "on" {
+		listenNetwork = "tcp"
+		log.Printf("[Main] WARNING: IPv6 listening enabled (ENABLE_IPV6); the service may be exposed on public IPv6 addresses")
+	}
+
 	// ============================================================
 	// HTTP Server with timeouts
 	// ============================================================
@@ -183,7 +192,11 @@ func main() {
 		basePath := config.BasePath()
 		entryURL := fmt.Sprintf("http://localhost%s%s", addr, config.JoinBasePath(""))
 		log.Printf("[Main] Server started on %s (Base Path: %s, startup: %v)", entryURL, basePath, startupDuration)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		ln, err := net.Listen(listenNetwork, addr)
+		if err != nil {
+			log.Fatalf("[Main] Listen failed: %v", err)
+		}
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("[Main] Server failed: %v", err)
 		}
 	}()
