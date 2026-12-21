@@ -1391,18 +1391,25 @@ func sanitizeEpubHTML(rawHTML string, chapterDir string) string {
 	return strings.TrimSpace(html)
 }
 
-// GetEpubResourceData extracts a resource (image, etc.) from an EPUB Reader.
+// GetEpubResourceData extracts a resource (image, etc.) from an EPUB or MOBI/AZW3 Reader.
 func GetEpubResourceData(r Reader, resourcePath string) ([]byte, string, error) {
 	if er, ok := r.(*epubReader); ok {
 		return er.GetResourceData(resourcePath)
 	}
-	return nil, "", fmt.Errorf("not an EPUB reader")
+	if mr, ok := r.(*mobiReader); ok {
+		return mr.GetResourceData(resourcePath)
+	}
+	return nil, "", fmt.Errorf("not an EPUB/MOBI reader")
 }
 
-// SetEpubComicID sets the comic ID on an EPUB reader for image URL rewriting.
+// SetEpubComicID sets the comic ID on an EPUB or MOBI/AZW3 reader for image URL rewriting.
 func SetEpubComicID(r Reader, comicID string) {
 	if er, ok := r.(*epubReader); ok {
 		er.SetComicID(comicID)
+		return
+	}
+	if mr, ok := r.(*mobiReader); ok {
+		mr.SetComicID(comicID)
 	}
 }
 

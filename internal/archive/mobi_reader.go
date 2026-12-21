@@ -10,8 +10,12 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
+
+	"github.com/nowen-reader/nowen-reader/internal/config"
 )
 
 // ============================================================
@@ -46,14 +50,18 @@ const (
 	exthISBN        = 104
 	exthSubject     = 105
 	exthDate        = 106
+	exthKF8Boundary = 121 // KF8 boundary record index
+	exthCoverOffset = 201 // Cover image offset from firstImageIdx
+	exthThumbOffset = 202 // Thumbnail image offset from firstImageIdx
 	exthTitle       = 503
 	exthLanguage    = 524
-	exthKF8Boundary = 121 // KF8 boundary record index
 
 	// KF8 资源记录标识
 	kf8ResourceMagicFDST = "FDST"
 	kf8ResourceMagicSKEL = "SKEL"
 	kf8ResourceMagicFRAG = "FRAG"
+	mobiMagicHUFF        = "HUFF"
+	mobiMagicCDIC        = "CDIC"
 )
 
 // palmDBHeader PalmDB 文件头（78 字节）
@@ -121,7 +129,14 @@ type mobiBook struct {
 	isKF8          bool   // whether this is a KF8/AZW3 file
 	firstImageIdx  uint32
 	firstResIdx    uint32 // first non-book record index
+	huffRecordIdx  uint32 // first HUFF/CDIC record index
+	huffRecordCnt  uint32 // total HUFF + CDIC record count
+	fdstOffset     uint32 // KF8 FDST record index
+	fdstCount      uint32 // KF8 FDST flow count
+	extraDataFlags uint16 // trailing data entry flags (MOBI header offset 242)
 	kf8Boundary    int    // KF8 boundary record index (-1 if not KF8 dual)
+	coverOffset    int    // EXTH 201 cover offset relative to firstImageIdx (-1 if unset)
+	thumbOffset    int    // EXTH 202 thumbnail offset relative to firstImageIdx (-1 if unset)
 
 	// EXTH 元数据
 	title       string
@@ -141,9 +156,10 @@ type mobiBook struct {
 
 // mobiImage MOBI 中的图片资源
 type mobiImage struct {
-	index    int
-	data     []byte
-	mimeType string
+	index        int // 顺序索引（0, 1, 2, ...，供漫画页表使用）
+	recordOffset int // 相对 firstImageIdx 的记录偏移（0-based，供 recindex/kindle:embed/coverOffset 使用）
+	data         []byte
+	mimeType     string
 }
 
 // mobiChapter MOBI 中的章节
@@ -161,6 +177,21 @@ type mobiReader struct {
 	book     *mobiBook
 	entries  []Entry
 	chapters []mobiChapter
+	mu       sync.RWMutex
+	comicID  string
+}
+
+func (r *mobiReader) SetComicID(id string) {
+	r.mu.Lock()
+	r.comicID = id
+	r.mu.Unlock()
+}
+
+func (r *mobiReader) getComicID() string {
+	r.mu.RLock()
+	id := r.comicID
+	r.mu.RUnlock()
+	return id
 }
 
 func newNativeMobiReader(fp string) (*mobiReader, error) {
@@ -199,25 +230,82 @@ func (r *mobiReader) ExtractEntry(entryName string) ([]byte, error) {
 			if i < len(r.chapters) {
 				ch := r.chapters[i]
 				if ch.htmlContent != "" {
-					return []byte(ch.htmlContent), nil
+					html := ch.htmlContent
+					if comicID := r.getComicID(); comicID != "" {
+						html = rewriteMobiImageURLs(html, comicID)
+					}
+					return []byte(html), nil
 				}
 				return []byte(ch.textContent), nil
 			}
 		}
 	}
 
-	// 尝试提取图片资源（通过 recindex: 前缀）
-	if strings.HasPrefix(entryName, "recindex:") {
-		var idx int
-		fmt.Sscanf(entryName, "recindex:%d", &idx)
-		for _, img := range r.book.images {
-			if img.index == idx {
-				return img.data, nil
-			}
-		}
+	// 尝试提取图片资源（通过 recindex: 或 mobi-image- 前缀）
+	if data, _, err := r.GetResourceData(entryName); err == nil {
+		return data, nil
 	}
 
 	return nil, fmt.Errorf("entry not found in mobi: %s", entryName)
+}
+
+// GetResourceData 按资源路径提取 MOBI/AZW3 内嵌图片资源。
+// 支持 "mobi-image-{recordOffset}" 和 "recindex:{1-based-index}" 格式。
+func (r *mobiReader) GetResourceData(resourcePath string) ([]byte, string, error) {
+	if r.book == nil {
+		return nil, "", fmt.Errorf("mobi book not loaded")
+	}
+
+	if strings.HasPrefix(resourcePath, "mobi-image-") {
+		raw := strings.TrimPrefix(resourcePath, "mobi-image-")
+		offset, err := strconv.Atoi(raw)
+		if err != nil {
+			return nil, "", fmt.Errorf("invalid mobi image resource path: %s", resourcePath)
+		}
+		if img, ok := r.book.findImageByRecordOffset(offset); ok {
+			return img.data, img.mimeType, nil
+		}
+		if offset >= 0 && offset < len(r.book.images) {
+			img := r.book.images[offset]
+			return img.data, img.mimeType, nil
+		}
+		return nil, "", fmt.Errorf("mobi image resource not found: %s", resourcePath)
+	}
+
+	if strings.HasPrefix(resourcePath, "recindex:") {
+		raw := strings.TrimPrefix(resourcePath, "recindex:")
+		idx, err := strconv.Atoi(raw)
+		if err != nil {
+			return nil, "", fmt.Errorf("invalid mobi recindex path: %s", resourcePath)
+		}
+		// MOBI recindex 通常为 1-based（相对 firstImageIdx）；先按 1-based recordOffset 查找，再按 0-based 兼容查找
+		if idx > 0 {
+			if img, ok := r.book.findImageByRecordOffset(idx - 1); ok {
+				return img.data, img.mimeType, nil
+			}
+		}
+		for _, img := range r.book.images {
+			if img.index == idx {
+				return img.data, img.mimeType, nil
+			}
+		}
+		return nil, "", fmt.Errorf("mobi recindex not found: %s", resourcePath)
+	}
+
+	return nil, "", fmt.Errorf("unsupported mobi resource path: %s", resourcePath)
+}
+
+var mobiImgRefURLRegex = regexp.MustCompile(`(src\s*=\s*["'])mobi-img-ref:(\d+)(["'])`)
+
+func rewriteMobiImageURLs(html string, comicID string) string {
+	return mobiImgRefURLRegex.ReplaceAllStringFunc(html, func(match string) string {
+		parts := mobiImgRefURLRegex.FindStringSubmatch(match)
+		if len(parts) < 4 {
+			return match
+		}
+		url := config.JoinBasePath("/api/comics/" + comicID + "/epub-resource/mobi-image-" + parts[2])
+		return parts[1] + url + parts[3]
+	})
 }
 
 // ExtractEntryText 返回章节的纯文本内容
@@ -240,6 +328,19 @@ func (r *mobiReader) Close() {
 
 // GetCoverImage 获取 MOBI 封面图片
 func (r *mobiReader) GetCoverImage() ([]byte, error) {
+	if r.book == nil {
+		return nil, fmt.Errorf("no cover image found in MOBI")
+	}
+	if r.book.coverOffset >= 0 {
+		if img, ok := r.book.findImageByRecordOffset(r.book.coverOffset); ok {
+			return img.data, nil
+		}
+	}
+	if r.book.thumbOffset >= 0 {
+		if img, ok := r.book.findImageByRecordOffset(r.book.thumbOffset); ok {
+			return img.data, nil
+		}
+	}
 	if len(r.book.images) > 0 {
 		return r.book.images[0].data, nil
 	}
@@ -268,6 +369,8 @@ func parseMobi(data []byte, filePath string) (*mobiBook, error) {
 		filePath:    filePath,
 		fileData:    data,
 		kf8Boundary: -1,
+		coverOffset: -1,
+		thumbOffset: -1,
 	}
 
 	// 1. 解析 PalmDB 头部
@@ -443,57 +546,75 @@ func (book *mobiBook) parseRecord0() error {
 		return nil
 	}
 
-	// 解析 MOBI 头部字段
+	// 解析 MOBI 头部字段（MOBI 规范中的偏移量均相对 Record 0 起始位置）
 	if len(rec0) < mobiStart+8 {
 		return fmt.Errorf("MOBI header too short")
 	}
 	book.mobiHeaderLen = binary.BigEndian.Uint32(rec0[mobiStart+4 : mobiStart+8])
-
-	if len(rec0) >= mobiStart+12 {
-		book.mobiType = binary.BigEndian.Uint32(rec0[mobiStart+8 : mobiStart+12])
+	headerEnd := mobiStart + int(book.mobiHeaderLen)
+	if headerEnd > len(rec0) {
+		headerEnd = len(rec0)
 	}
 
-	if len(rec0) >= mobiStart+24 {
-		book.headerVersion = binary.BigEndian.Uint32(rec0[mobiStart+20 : mobiStart+24])
+	if headerEnd >= 28 {
+		book.mobiType = binary.BigEndian.Uint32(rec0[24:28])
 	}
 
-	if len(rec0) >= mobiStart+16 {
-		book.encoding = binary.BigEndian.Uint32(rec0[mobiStart+12 : mobiStart+16])
+	if headerEnd >= 32 {
+		book.encoding = binary.BigEndian.Uint32(rec0[28:32])
 	} else {
 		book.encoding = mobiEncodingLatin1
 	}
 
-	// First image record index (偏移 108 from MOBI header start, 即 rec0[16+108])
-	if len(rec0) >= mobiStart+112 {
-		book.firstImageIdx = binary.BigEndian.Uint32(rec0[mobiStart+108 : mobiStart+112])
+	if headerEnd >= 40 {
+		book.headerVersion = binary.BigEndian.Uint32(rec0[36:40])
 	}
 
-	// First non-book record index (偏移 80 from MOBI header start)
-	if len(rec0) >= mobiStart+84 {
-		book.firstResIdx = binary.BigEndian.Uint32(rec0[mobiStart+80 : mobiStart+84])
+	// First non-book record index (Record 0 偏移 80)
+	if headerEnd >= 84 {
+		book.firstResIdx = binary.BigEndian.Uint32(rec0[80:84])
 	}
 
-	// 获取书名（从 MOBI 头部的 full name offset/length）
-	if len(rec0) >= mobiStart+92 {
-		fullNameOffset := binary.BigEndian.Uint32(rec0[mobiStart+84 : mobiStart+88])
-		fullNameLength := binary.BigEndian.Uint32(rec0[mobiStart+88 : mobiStart+92])
+	// 获取书名（Record 0 偏移 84/88: full name offset / length）
+	if headerEnd >= 92 {
+		fullNameOffset := binary.BigEndian.Uint32(rec0[84:88])
+		fullNameLength := binary.BigEndian.Uint32(rec0[88:92])
 		if fullNameOffset > 0 && fullNameLength > 0 && uint64(fullNameOffset)+uint64(fullNameLength) <= uint64(len(rec0)) {
 			book.title = string(rec0[fullNameOffset : fullNameOffset+fullNameLength])
 		}
 	}
 
-	// 扫描 MOBI header 区间查找 "EXTH" magic（不依赖 flags 字段，兼容 header version 8+）
-	mobiHeaderEnd := mobiStart + int(book.mobiHeaderLen)
-	if mobiHeaderEnd > len(rec0) {
-		mobiHeaderEnd = len(rec0)
+	// First image record index (Record 0 偏移 108)
+	if headerEnd >= 112 {
+		book.firstImageIdx = binary.BigEndian.Uint32(rec0[108:112])
 	}
-	if exthOff := findEXTHMagic(rec0[mobiStart:mobiHeaderEnd]); exthOff >= 0 {
+
+	// HuffCDIC 记录索引和数量 (Record 0 偏移 112/116)
+	if headerEnd >= 120 {
+		book.huffRecordIdx = binary.BigEndian.Uint32(rec0[112:116])
+		book.huffRecordCnt = binary.BigEndian.Uint32(rec0[116:120])
+	}
+
+	// KF8 FDST 流表偏移与流数量 (Record 0 偏移 192/196)
+	if book.headerVersion >= 8 && headerEnd >= 200 {
+		book.fdstOffset = binary.BigEndian.Uint32(rec0[192:196])
+		book.fdstCount = binary.BigEndian.Uint32(rec0[196:200])
+	}
+
+	// Extra record data flags (Record 0 偏移 240..244，低 16 位有效)
+	if headerEnd >= 244 {
+		book.extraDataFlags = binary.BigEndian.Uint16(rec0[242:244])
+	}
+
+	// 解析 EXTH 扩展头（紧跟在 MOBI header 之后，即偏移 16 + mobiHeaderLen）
+	if headerEnd+4 <= len(rec0) && string(rec0[headerEnd:headerEnd+4]) == mobiMagicEXTH {
+		book.parseEXTH(rec0[headerEnd:])
+	} else if exthOff := findEXTHMagic(rec0[mobiStart:]); exthOff >= 0 {
 		book.parseEXTH(rec0[mobiStart+exthOff:])
 	}
 
-	// KF8 判断：基于结构推断，检查是否存在多个 HTML/XHTML 资源记录构成阅读流
-	// kf8Boundary 仅为 hint，headerVersion ≥ 8 不等于一定是 KF8
-	book.isKF8 = book.detectKF8Spine()
+	// KF8 判断：headerVersion >= 8 或资源记录包含多个 HTML/XHTML 分片
+	book.isKF8 = book.headerVersion >= 8 || book.detectKF8Spine()
 
 	// 如果 PDB 头部名称有内容且 title 为空，使用 PDB 名称
 	if book.title == "" {
@@ -619,7 +740,24 @@ func (book *mobiBook) parseEXTH(data []byte) {
 			book.language = strings.TrimSpace(value)
 		case exthKF8Boundary:
 			if len(recData) >= 4 {
-				book.kf8Boundary = int(binary.BigEndian.Uint32(recData[0:4]))
+				v := binary.BigEndian.Uint32(recData[0:4])
+				if v != 0xFFFFFFFF {
+					book.kf8Boundary = int(v)
+				}
+			}
+		case exthCoverOffset:
+			if len(recData) >= 4 {
+				v := binary.BigEndian.Uint32(recData[0:4])
+				if v != 0xFFFFFFFF {
+					book.coverOffset = int(v)
+				}
+			}
+		case exthThumbOffset:
+			if len(recData) >= 4 {
+				v := binary.BigEndian.Uint32(recData[0:4])
+				if v != 0xFFFFFFFF {
+					book.thumbOffset = int(v)
+				}
 			}
 		}
 
@@ -628,7 +766,7 @@ func (book *mobiBook) parseEXTH(data []byte) {
 }
 
 // ============================================================
-// 文本提取（PalmDOC 解压缩）
+// 文本提取（PalmDOC / HuffCDIC 解压缩 + KF8 FDST 流切片）
 // ============================================================
 
 // extractText 提取并解压缩所有文本记录
@@ -637,8 +775,17 @@ func (book *mobiBook) extractText() error {
 		return fmt.Errorf("no text records found")
 	}
 
+	var huffDec *huffCDICDecoder
+	if book.compression == palmDocHuffCDIC {
+		var err error
+		huffDec, err = newHuffCDICDecoder(book)
+		if err != nil {
+			return fmt.Errorf("init HuffCDIC decoder: %w", err)
+		}
+	}
+
 	var textBuf bytes.Buffer
-	textBuf.Grow(min(int(book.textLength), len(book.fileData)))
+	textBuf.Grow(min(int(book.textLength), len(book.fileData)*2))
 
 	for i := 1; i <= int(book.textRecCount); i++ {
 		recData, err := book.getRecordData(i)
@@ -647,29 +794,34 @@ func (book *mobiBook) extractText() error {
 			continue
 		}
 
+		// 在解压之前必须先剥离 MOBI 文本记录尾部的 trailing entries
+		payload := stripTrailingEntries(recData, book.extraDataFlags)
+
 		var decompressed []byte
 		switch book.compression {
 		case palmDocNoCompression:
-			decompressed = recData
+			decompressed = payload
 		case palmDocPalmDOC:
-			decompressed = palmDocDecompress(recData)
+			decompressed = palmDocDecompress(payload)
 		case palmDocHuffCDIC:
-			if !book.isKF8 {
-				return fmt.Errorf("HuffCDIC compression not supported and no KF8 spine detected (record %d)", i)
+			decompressed, err = huffDec.decompress(payload)
+			if err != nil {
+				return fmt.Errorf("HuffCDIC decompress record %d: %w", i, err)
 			}
-			log.Printf("[mobi] Warning: HuffCDIC compression not fully supported, attempting raw extraction")
-			decompressed = recData
 		default:
-			decompressed = recData
+			return fmt.Errorf("unsupported MOBI compression type: %d", book.compression)
 		}
 
-		// 去除尾部的多余字节（trailing entries）
-		decompressed = trimTrailingEntries(decompressed, book.fileData, i, book.records)
+		// 去除尾部的 0x00 填充字节
+		decompressed = trimTrailingNulls(decompressed)
 
 		textBuf.Write(decompressed)
 	}
 
 	rawText := textBuf.Bytes()
+
+	// KF8 文件使用 FDST 流表将 Flow 0（HTML 正文）与 Flow 1+（CSS/SVG 等）分离
+	rawText = book.sliceKF8Flow0(rawText)
 
 	// 根据编码转换为 UTF-8
 	if book.encoding == mobiEncodingLatin1 || book.encoding == 0 {
@@ -685,6 +837,281 @@ func (book *mobiBook) extractText() error {
 	}
 
 	return nil
+}
+
+// sliceKF8Flow0 解析 KF8 FDST 记录并仅保留 Flow 0（主 HTML 文本流），避免将 CSS/SVG 混入正文。
+func (book *mobiBook) sliceKF8Flow0(rawText []byte) []byte {
+	if book.fdstOffset == 0 || book.fdstOffset == 0xFFFFFFFF || int(book.fdstOffset) >= len(book.records) {
+		return rawText
+	}
+	fdstRec, err := book.getRecordData(int(book.fdstOffset))
+	if err != nil || len(fdstRec) < 20 || string(fdstRec[0:4]) != kf8ResourceMagicFDST {
+		return rawText
+	}
+	flowCount := binary.BigEndian.Uint32(fdstRec[8:12])
+	if flowCount == 0 {
+		return rawText
+	}
+	start0 := binary.BigEndian.Uint32(fdstRec[12:16])
+	end0 := binary.BigEndian.Uint32(fdstRec[16:20])
+	if end0 > start0 && int(end0) <= len(rawText) {
+		return rawText[start0:end0]
+	}
+	return rawText
+}
+
+// stripTrailingEntries 根据 Record 0 的 extraDataFlags 剥离压缩文本记录尾部的附加数据项。
+// 遵循 Mobipocket/KF8 规范：先按高位到低位处理 bit 1..15（后向变长整数），最后处理 bit 0（多字节字符重叠）。
+func stripTrailingEntries(data []byte, extraFlags uint16) []byte {
+	if extraFlags == 0 || len(data) == 0 {
+		return data
+	}
+	for flags := extraFlags >> 1; flags > 0; flags >>= 1 {
+		if flags&1 != 0 {
+			size := getTrailingEntrySize(data)
+			if size <= 0 || size > len(data) {
+				break
+			}
+			data = data[:len(data)-size]
+		}
+	}
+	if extraFlags&1 != 0 && len(data) > 0 {
+		size := int(data[len(data)-1]&0x03) + 1
+		if size <= len(data) {
+			data = data[:len(data)-size]
+		}
+	}
+	return data
+}
+
+// getTrailingEntrySize 解析 MOBI 文本记录末尾的后向变长整数（最多 4 字节，首字节 bit 7 = 1）。
+func getTrailingEntrySize(data []byte) int {
+	if len(data) == 0 {
+		return 0
+	}
+	start := len(data) - 4
+	if start < 0 {
+		start = 0
+	}
+	size := 0
+	for _, b := range data[start:] {
+		if b&0x80 != 0 {
+			size = 0
+		}
+		size = (size << 7) | int(b&0x7F)
+	}
+	return size
+}
+
+// ============================================================
+// HuffCDIC 解压缩器（纯 Go 实现）
+// ============================================================
+
+type huffDict1Entry struct {
+	codeLen uint8
+	term    bool
+	maxCode uint32
+}
+
+type huffDictEntry struct {
+	data         []byte
+	decompressed bool
+	inProgress   bool
+}
+
+type huffCDICDecoder struct {
+	dict1   [256]huffDict1Entry
+	minCode [33]uint32
+	maxCode [33]uint32
+	dict    []huffDictEntry
+}
+
+func newHuffCDICDecoder(book *mobiBook) (*huffCDICDecoder, error) {
+	if book.huffRecordIdx == 0 || book.huffRecordCnt < 2 {
+		return nil, fmt.Errorf("missing HUFF/CDIC records (idx=%d, count=%d)", book.huffRecordIdx, book.huffRecordCnt)
+	}
+	if int(book.huffRecordIdx)+int(book.huffRecordCnt) > len(book.records) {
+		return nil, fmt.Errorf("HUFF/CDIC record range out of bounds (idx=%d, count=%d, total=%d)",
+			book.huffRecordIdx, book.huffRecordCnt, len(book.records))
+	}
+
+	huffRec, err := book.getRecordData(int(book.huffRecordIdx))
+	if err != nil {
+		return nil, fmt.Errorf("read HUFF record %d: %w", book.huffRecordIdx, err)
+	}
+	if len(huffRec) < 24 || string(huffRec[0:4]) != mobiMagicHUFF {
+		return nil, fmt.Errorf("invalid HUFF record header")
+	}
+
+	off1 := int(binary.BigEndian.Uint32(huffRec[8:12]))
+	off2 := int(binary.BigEndian.Uint32(huffRec[12:16]))
+	if off1 < 0 || off1+256*4 > len(huffRec) {
+		return nil, fmt.Errorf("HUFF dict1 out of bounds (off1=%d, len=%d)", off1, len(huffRec))
+	}
+	if off2 < 0 || off2+64*4 > len(huffRec) {
+		return nil, fmt.Errorf("HUFF dict2 out of bounds (off2=%d, len=%d)", off2, len(huffRec))
+	}
+
+	dec := &huffCDICDecoder{}
+	for i := 0; i < 256; i++ {
+		v := binary.BigEndian.Uint32(huffRec[off1+i*4 : off1+(i+1)*4])
+		codeLen := uint8(v & 0x1F)
+		term := (v & 0x80) != 0
+		maxCode := v >> 8
+		if term {
+			if codeLen == 0 || codeLen > 32 {
+				return nil, fmt.Errorf("invalid HUFF dict1 codeLen %d at entry %d", codeLen, i)
+			}
+			shift := uint(32 - codeLen)
+			maxCode = uint32(((uint64(maxCode) + 1) << shift) - 1)
+		}
+		dec.dict1[i] = huffDict1Entry{
+			codeLen: codeLen,
+			term:    term,
+			maxCode: maxCode,
+		}
+	}
+
+	for cl := uint(1); cl <= 32; cl++ {
+		base := off2 + int(cl-1)*8
+		mn := binary.BigEndian.Uint32(huffRec[base : base+4])
+		mx := binary.BigEndian.Uint32(huffRec[base+4 : base+8])
+		shift := 32 - cl
+		dec.minCode[cl] = mn << shift
+		dec.maxCode[cl] = uint32(((uint64(mx) + 1) << shift) - 1)
+	}
+
+	// 加载所有 CDIC 字典记录
+	for rIdx := int(book.huffRecordIdx) + 1; rIdx < int(book.huffRecordIdx)+int(book.huffRecordCnt); rIdx++ {
+		cdicRec, err := book.getRecordData(rIdx)
+		if err != nil {
+			return nil, fmt.Errorf("read CDIC record %d: %w", rIdx, err)
+		}
+		if len(cdicRec) < 16 || string(cdicRec[0:4]) != mobiMagicCDIC {
+			return nil, fmt.Errorf("invalid CDIC record %d header", rIdx)
+		}
+		headerLen := int(binary.BigEndian.Uint32(cdicRec[4:8]))
+		numPhrases := int(binary.BigEndian.Uint32(cdicRec[8:12]))
+		codeBits := binary.BigEndian.Uint32(cdicRec[12:16])
+		if codeBits > 20 {
+			return nil, fmt.Errorf("invalid CDIC codeBits %d", codeBits)
+		}
+		remaining := numPhrases - len(dec.dict)
+		if remaining <= 0 {
+			break
+		}
+		n := 1 << codeBits
+		if n > remaining {
+			n = remaining
+		}
+		if headerLen < 16 || headerLen+n*2 > len(cdicRec) {
+			return nil, fmt.Errorf("CDIC offset table out of bounds in record %d", rIdx)
+		}
+		for i := 0; i < n; i++ {
+			relOff := int(binary.BigEndian.Uint16(cdicRec[headerLen+i*2 : headerLen+(i+1)*2]))
+			entryPos := headerLen + relOff
+			if entryPos+2 > len(cdicRec) {
+				return nil, fmt.Errorf("CDIC entry %d out of bounds in record %d", i, rIdx)
+			}
+			blen := binary.BigEndian.Uint16(cdicRec[entryPos : entryPos+2])
+			sliceLen := int(blen & 0x7FFF)
+			if entryPos+2+sliceLen > len(cdicRec) {
+				return nil, fmt.Errorf("CDIC slice %d out of bounds in record %d", i, rIdx)
+			}
+			dec.dict = append(dec.dict, huffDictEntry{
+				data:         cdicRec[entryPos+2 : entryPos+2+sliceLen],
+				decompressed: (blen & 0x8000) != 0,
+			})
+		}
+	}
+
+	if len(dec.dict) == 0 {
+		return nil, fmt.Errorf("empty CDIC dictionary")
+	}
+
+	return dec, nil
+}
+
+func (dec *huffCDICDecoder) decompress(src []byte) ([]byte, error) {
+	return dec.unpack(src, 0)
+}
+
+func (dec *huffCDICDecoder) unpack(src []byte, depth int) ([]byte, error) {
+	if depth > 32 {
+		return nil, fmt.Errorf("HuffCDIC recursion depth exceeded")
+	}
+	if len(src) == 0 {
+		return nil, nil
+	}
+
+	buf := make([]byte, len(src)+8)
+	copy(buf, src)
+
+	var out bytes.Buffer
+	out.Grow(len(src) * 2)
+
+	bitsLeft := len(src) * 8
+	pos := 0
+	x := binary.BigEndian.Uint64(buf[0:8])
+	n := 32
+
+	for {
+		if n <= 0 {
+			pos += 4
+			if pos+8 > len(buf) {
+				break
+			}
+			x = binary.BigEndian.Uint64(buf[pos : pos+8])
+			n += 32
+		}
+
+		code := uint32(x >> uint(n))
+		e := dec.dict1[code>>24]
+		codeLen := int(e.codeLen)
+		maxCode := e.maxCode
+		if !e.term {
+			if codeLen < 1 {
+				codeLen = 1
+			}
+			for codeLen < 32 && code < dec.minCode[codeLen] {
+				codeLen++
+			}
+			maxCode = dec.maxCode[codeLen]
+		}
+		if codeLen <= 0 || codeLen > 32 {
+			return nil, fmt.Errorf("invalid HuffCDIC codeLen %d", codeLen)
+		}
+
+		n -= codeLen
+		bitsLeft -= codeLen
+		if bitsLeft < 0 {
+			break
+		}
+
+		dictIdx := int((maxCode - code) >> uint(32-codeLen))
+		if dictIdx < 0 || dictIdx >= len(dec.dict) {
+			return nil, fmt.Errorf("HuffCDIC dictionary index %d out of range (0-%d)", dictIdx, len(dec.dict)-1)
+		}
+
+		entry := &dec.dict[dictIdx]
+		if !entry.decompressed {
+			if entry.inProgress {
+				return nil, fmt.Errorf("cyclic HuffCDIC dictionary entry %d", dictIdx)
+			}
+			entry.inProgress = true
+			expanded, err := dec.unpack(entry.data, depth+1)
+			entry.inProgress = false
+			if err != nil {
+				return nil, err
+			}
+			entry.data = expanded
+			entry.decompressed = true
+		}
+
+		out.Write(entry.data)
+	}
+
+	return out.Bytes(), nil
 }
 
 // palmDocDecompress PalmDOC LZ77 解压缩
@@ -743,10 +1170,8 @@ func palmDocDecompress(data []byte) []byte {
 	return out.Bytes()
 }
 
-// trimTrailingEntries 去除文本记录尾部的 trailing entries
-// MOBI 格式在每个文本记录末尾可能有额外的字节用于索引
-func trimTrailingEntries(data []byte, _ []byte, _ int, _ []palmDBRecord) []byte {
-	// 简单策略：如果数据末尾有 0x00 填充，去除
+// trimTrailingNulls 去除解压后末尾的 0x00 填充字节
+func trimTrailingNulls(data []byte) []byte {
 	for len(data) > 0 && data[len(data)-1] == 0 {
 		data = data[:len(data)-1]
 	}
@@ -801,12 +1226,22 @@ func (book *mobiBook) extractImages() {
 		}
 
 		book.images = append(book.images, mobiImage{
-			index:    imgIndex,
-			data:     recData,
-			mimeType: mimeType,
+			index:        imgIndex,
+			recordOffset: i - startIdx,
+			data:         recData,
+			mimeType:     mimeType,
 		})
 		imgIndex++
 	}
+}
+
+func (book *mobiBook) findImageByRecordOffset(offset int) (mobiImage, bool) {
+	for _, img := range book.images {
+		if img.recordOffset == offset {
+			return img, true
+		}
+	}
+	return mobiImage{}, false
 }
 
 // detectImageType 通过魔数检测图片类型
@@ -846,8 +1281,20 @@ func detectImageType(data []byte) string {
 // mobiHTMLSplitRegex 用于分割 MOBI HTML 内容的正则
 var mobiHTMLSplitRegex = regexp.MustCompile(`(?i)<mbp:pagebreak\s*/?>|<mbp:pagebreak[^>]*>`)
 
+// mobiHTMLDocBoundaryRegex 用于按 KF8 多文档边界分割 HTML
+var mobiHTMLDocBoundaryRegex = regexp.MustCompile(`(?i)(?:<!DOCTYPE[^>]*>\s*)?<html\b[^>]*>`)
+
 // mobiHeadingRegex 用于提取章节标题
 var mobiHeadingRegex = regexp.MustCompile(`(?is)<h[1-3][^>]*>(.*?)</h[1-3]>`)
+
+// mobiClassTitleRegex 用于提取使用 <p class="title1/mulu/..."> 标记标题的 KF8 章节标题
+var mobiClassTitleRegex = regexp.MustCompile(`(?is)<p[^>]*\bclass\s*=\s*["'][^"']*(?:title|heading|chapter|mulu|toc)[^"']*["'][^>]*>(.*?)</p>`)
+
+// mobiKindleEmbedRegex 用于匹配 KF8 kindle:embed:XXXX 图片引用
+var mobiKindleEmbedRegex = regexp.MustCompile(`(?i)(<img[^>]*\bsrc\s*=\s*["'])kindle:embed:([0-9a-zA-Z]+)(?:\?[^"']*)?(["'])`)
+
+// mobiRecIndexRegex 用于匹配 MOBI6 recindex="NNNN" 图片引用
+var mobiRecIndexRegex = regexp.MustCompile(`(?i)(<img[^>]*\s+)(?:src|recindex)\s*=\s*["'](\d+)["']`)
 
 func (book *mobiBook) splitChapters() {
 	html := book.htmlContent
@@ -855,18 +1302,23 @@ func (book *mobiBook) splitChapters() {
 		return
 	}
 
-	// 尝试使用 <mbp:pagebreak> 分割（MOBI 标准分页标记）
+	// 1. 尝试使用 <mbp:pagebreak> 分割（MOBI6 标准分页标记）
 	parts := mobiHTMLSplitRegex.Split(html, -1)
 
+	// 2. 没有 pagebreak 标记时，尝试按 KF8 多 XHTML 文档边界（<!DOCTYPE>/<html）分割
 	if len(parts) <= 1 {
-		// 没有 pagebreak 标记，尝试用 <h1>/<h2> 分割
+		parts = splitByHTMLDocs(html)
+	}
+
+	// 3. 仍无法分割时，尝试按 <h1>/<h2> 分割
+	if len(parts) <= 1 {
 		parts = splitByHeadings(html)
 	}
 
 	if len(parts) <= 1 {
 		// 仍然无法分割，作为单一章节处理
 		sanitized := sanitizeMobiHTML(html)
-		textContent := extractTextFromXHTML(html)
+		textContent := extractTextFromXHTML(sanitized)
 		if len(strings.TrimSpace(textContent)) == 0 && len(strings.TrimSpace(sanitized)) == 0 {
 			return
 		}
@@ -886,24 +1338,19 @@ func (book *mobiBook) splitChapters() {
 			continue
 		}
 
-		textContent := extractTextFromXHTML(part)
+		// 在 sanitize 移除 class 属性前先提取章节标题
+		title := extractMobiChapterTitle(part)
+
+		sanitized := sanitizeMobiHTML(part)
+		textContent := extractTextFromXHTML(sanitized)
 		if len(strings.TrimSpace(textContent)) == 0 {
 			continue
 		}
 
-		// 提取章节标题
-		title := ""
-		if m := mobiHeadingRegex.FindStringSubmatch(part); len(m) > 1 {
-			title = strings.TrimSpace(htmlTagRegex.ReplaceAllString(m[1], ""))
-		}
+		chapterIdx++
 		if title == "" {
-			chapterIdx++
 			title = fmt.Sprintf("第 %d 章", chapterIdx)
-		} else {
-			chapterIdx++
 		}
-
-		sanitized := sanitizeMobiHTML(part)
 
 		book.chapters = append(book.chapters, mobiChapter{
 			title:       title,
@@ -915,7 +1362,7 @@ func (book *mobiBook) splitChapters() {
 	// 如果没有有效章节，将整个内容作为一个章节
 	if len(book.chapters) == 0 {
 		sanitized := sanitizeMobiHTML(html)
-		textContent := extractTextFromXHTML(html)
+		textContent := extractTextFromXHTML(sanitized)
 		if len(strings.TrimSpace(textContent)) > 0 {
 			book.chapters = []mobiChapter{{
 				title:       book.title,
@@ -924,6 +1371,63 @@ func (book *mobiBook) splitChapters() {
 			}}
 		}
 	}
+}
+
+// extractMobiChapterTitle 从章节 HTML 片段中提取标题（依次尝试 <h1>-<h3> 与标题样式段落）。
+func extractMobiChapterTitle(part string) string {
+	cleanTitle := func(raw string) string {
+		// 将 <br/> 替换为空格，避免多行标题拼接粘连
+		s := regexp.MustCompile(`(?i)<br\s*/?>`).ReplaceAllString(raw, " ")
+		s = htmlTagRegex.ReplaceAllString(s, "")
+		s = decodeHTMLEntities(s)
+		s = strings.Join(strings.Fields(s), " ")
+		s = strings.TrimSpace(s)
+		if len([]rune(s)) > 80 {
+			return ""
+		}
+		return s
+	}
+
+	if m := mobiHeadingRegex.FindStringSubmatch(part); len(m) > 1 {
+		if t := cleanTitle(m[1]); t != "" {
+			return t
+		}
+	}
+	for _, m := range mobiClassTitleRegex.FindAllStringSubmatch(part, 5) {
+		if len(m) > 1 {
+			if t := cleanTitle(m[1]); t != "" {
+				return t
+			}
+		}
+	}
+	return ""
+}
+
+// splitByHTMLDocs 按 KF8 Flow 0 中多个 XHTML 文档边界分割章节。
+func splitByHTMLDocs(html string) []string {
+	locs := mobiHTMLDocBoundaryRegex.FindAllStringIndex(html, -1)
+	if len(locs) < 2 {
+		return []string{html}
+	}
+
+	var parts []string
+	if locs[0][0] > 0 {
+		prefix := strings.TrimSpace(html[:locs[0][0]])
+		if len(strings.TrimSpace(extractTextFromXHTML(prefix))) > 20 {
+			parts = append(parts, prefix)
+		}
+	}
+	for i, loc := range locs {
+		end := len(html)
+		if i+1 < len(locs) {
+			end = locs[i+1][0]
+		}
+		part := strings.TrimSpace(html[loc[0]:end])
+		if len(part) > 0 {
+			parts = append(parts, part)
+		}
+	}
+	return parts
 }
 
 // splitByHeadings 按 <h1>/<h2> 标签分割 HTML
@@ -961,7 +1465,7 @@ func splitByHeadings(html string) []string {
 	return parts
 }
 
-// sanitizeMobiHTML 清理 MOBI HTML 内容，使其适合在阅读器中渲染
+// sanitizeMobiHTML 清理 MOBI/KF8 HTML 内容，使其适合在阅读器中渲染
 func sanitizeMobiHTML(rawHTML string) string {
 	html := rawHTML
 
@@ -973,40 +1477,54 @@ func sanitizeMobiHTML(rawHTML string) string {
 	guideRegex := regexp.MustCompile(`(?is)<guide[^>]*>.*?</guide>`)
 	html = guideRegex.ReplaceAllString(html, "")
 
-	// 提取 body 内容（如果有）
-	bodyRegex := regexp.MustCompile(`(?is)<body[^>]*>(.*)</body>`)
-	if m := bodyRegex.FindStringSubmatch(html); len(m) > 1 {
-		html = m[1]
-	}
-
-	// 移除 script, style, head 等
+	// 移除 script, style, head, title, noscript 等非正文块
 	for _, tag := range []string{"script", "style", "head", "title", "noscript"} {
 		re := regexp.MustCompile(`(?is)<` + tag + `[^>]*>.*?</` + tag + `>`)
 		html = re.ReplaceAllString(html, "")
 	}
 
-	// 移除 class/style/id 属性
-	attrRegex := regexp.MustCompile(`\s+(class|style|id|epub:type|xmlns[^=]*)\s*=\s*"[^"]*"`)
-	html = attrRegex.ReplaceAllString(html, "")
-	attrRegex2 := regexp.MustCompile(`\s+(class|style|id|epub:type|xmlns[^=]*)\s*=\s*'[^']*'`)
-	html = attrRegex2.ReplaceAllString(html, "")
-
-	// 移除 XML 声明
+	// 移除 DOCTYPE、XML 声明以及 <html>/<body> 壳标签。
+	// 注意：KF8 skeleton+fragment 格式中 <body></body> 为空、正文紧跟在 </html> 之后，
+	// 因此直接剥离壳标签而不是用正则截取 <body>...</body>，可同时兼容 MOBI6 与 KF8。
+	doctypeRegex := regexp.MustCompile(`(?is)<!DOCTYPE[^>]*>`)
+	html = doctypeRegex.ReplaceAllString(html, "")
 	xmlDeclRegex := regexp.MustCompile(`<\?[^?]*\?>`)
 	html = xmlDeclRegex.ReplaceAllString(html, "")
+	shellTagRegex := regexp.MustCompile(`(?i)</?(?:html|body)\b[^>]*>`)
+	html = shellTagRegex.ReplaceAllString(html, "")
+
+	// 移除 class/style/id/aid 等属性
+	attrRegex := regexp.MustCompile(`\s+(class|style|id|aid|epub:type|xmlns[^=]*|data-AmznPageBreak)\s*=\s*"[^"]*"`)
+	html = attrRegex.ReplaceAllString(html, "")
+	attrRegex2 := regexp.MustCompile(`\s+(class|style|id|aid|epub:type|xmlns[^=]*|data-AmznPageBreak)\s*=\s*'[^']*'`)
+	html = attrRegex2.ReplaceAllString(html, "")
 
 	// 移除自闭合 meta/link
 	selfCloseRegex := regexp.MustCompile(`(?i)<(meta|link)[^>]*/?>`)
 	html = selfCloseRegex.ReplaceAllString(html, "")
 
-	// 将 MOBI 图片引用 (recindex:XXXX) 转换为可识别的格式
-	imgRecRegex := regexp.MustCompile(`(?i)(<img[^>]*\s+(?:src|recindex)\s*=\s*")(\d+)(")`)
-	html = imgRecRegex.ReplaceAllStringFunc(html, func(match string) string {
-		parts := imgRecRegex.FindStringSubmatch(match)
+	// 将 KF8 图片引用 kindle:embed:XXXX（1-based base32）转换为统一占位符 mobi-img-ref:<0-based-offset>
+	html = mobiKindleEmbedRegex.ReplaceAllStringFunc(html, func(match string) string {
+		parts := mobiKindleEmbedRegex.FindStringSubmatch(match)
 		if len(parts) < 4 {
 			return match
 		}
-		return parts[1] + "recindex:" + parts[2] + parts[3]
+		if idx, err := strconv.ParseInt(parts[2], 32, 64); err == nil && idx > 0 {
+			return fmt.Sprintf("%smobi-img-ref:%d%s", parts[1], idx-1, parts[3])
+		}
+		return match
+	})
+
+	// 将 MOBI6 图片引用 recindex="NNNN"（1-based decimal）转换为统一占位符 mobi-img-ref:<0-based-offset>
+	html = mobiRecIndexRegex.ReplaceAllStringFunc(html, func(match string) string {
+		parts := mobiRecIndexRegex.FindStringSubmatch(match)
+		if len(parts) < 3 {
+			return match
+		}
+		if idx, err := strconv.Atoi(parts[2]); err == nil && idx > 0 {
+			return fmt.Sprintf(`%ssrc="mobi-img-ref:%d"`, parts[1], idx-1)
+		}
+		return match
 	})
 
 	// 解码 HTML 实体
@@ -1076,6 +1594,8 @@ func ExtractMobiMetadata(filePath string) (*MobiMetadata, error) {
 		filePath:    filePath,
 		fileData:    data,
 		kf8Boundary: -1,
+		coverOffset: -1,
+		thumbOffset: -1,
 	}
 
 	if err := book.parsePDBHeader(); err != nil {
@@ -1115,6 +1635,8 @@ func ExtractMobiCoverImage(filePath string) ([]byte, error) {
 		filePath:    filePath,
 		fileData:    data,
 		kf8Boundary: -1,
+		coverOffset: -1,
+		thumbOffset: -1,
 	}
 
 	if err := book.parsePDBHeader(); err != nil {
@@ -1142,6 +1664,14 @@ func ExtractMobiCoverImage(filePath string) ([]byte, error) {
 		endIdx := len(book.records)
 		if book.kf8Boundary > 0 && book.kf8Boundary < endIdx {
 			endIdx = book.kf8Boundary
+		}
+		// 优先使用 EXTH 201 (coverOffset) 和 EXTH 202 (thumbOffset) 指定的封面记录
+		for _, off := range []int{book.coverOffset, book.thumbOffset} {
+			if off >= 0 && coverStartIdx+off < endIdx {
+				if recData, err := book.getRecordData(coverStartIdx + off); err == nil && detectImageType(recData) != "" {
+					return recData, nil
+				}
+			}
 		}
 		for i := coverStartIdx; i < endIdx; i++ {
 			recData, err := book.getRecordData(i)
