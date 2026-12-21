@@ -177,8 +177,11 @@ export default function ComicDetailPage() {
   const coverFileRef = useRef<HTMLInputElement>(null);
   const [showCoverPicker, setShowCoverPicker] = useState(false);
   const [coverPickerPages, setCoverPickerPages] = useState<number>(0);
-  const [coverPickerMode, setCoverPickerMode] = useState<"page" | "embedded">("page");
+  const [coverPickerMode, setCoverPickerMode] = useState<"page" | "embedded" | "directory">("page");
   const [embeddedImages, setEmbeddedImages] = useState<{ index: number; path: string }[]>([]);
+  const [directoryImages, setDirectoryImages] = useState<{ name: string; size: number; matched: boolean }[]>([]);
+  const [directoryPath, setDirectoryPath] = useState("");
+  const [directorySearch, setDirectorySearch] = useState("");
   const [metadataTranslating, setMetadataTranslating] = useState(false);
   const [translateEngine, setTranslateEngine] = useState<string>("");
   const [showEngineMenu, setShowEngineMenu] = useState(false);
@@ -561,6 +564,63 @@ export default function ComicDetailPage() {
       setCoverLoading(false);
     }
   }, [comicId]);
+
+  const handleOpenDirectoryCoverPicker = useCallback(async () => {
+    setShowCoverMenu(false);
+    setCoverLoading(true);
+    setCoverKey(Date.now());
+    try {
+      const res = await fetch(apiPath(`/api/comics/${comicId}/directory-images`));
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast.error((data && data.error) || (t.comicDetail.coverUpdateFailed || "获取当前目录图片失败"));
+        return;
+      }
+      const data = await res.json();
+      const imgs: { name: string; size: number; matched: boolean }[] = data.images || [];
+      if (imgs.length === 0) {
+        toast.info(t.comicDetail.noDirectoryImages || "当前目录未找到图片文件");
+        return;
+      }
+      setDirectoryImages(imgs);
+      setDirectoryPath(data.directory || "");
+      setDirectorySearch("");
+      setCoverPickerPages(imgs.length);
+      setCoverPickerMode("directory");
+      setShowCoverPicker(true);
+    } catch (err) {
+      console.error("Load directory images failed:", err);
+      toast.error(t.comicDetail.coverUpdateFailed || "获取当前目录图片失败");
+    } finally {
+      setCoverLoading(false);
+    }
+  }, [comicId, t, toast]);
+
+  const handleSelectDirectoryImage = useCallback(async (filename: string) => {
+    setCoverLoading(true);
+    try {
+      const res = await fetch(apiPath(`/api/comics/${comicId}/cover`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ directoryImage: filename }),
+      });
+      if (res.ok) {
+        invalidateSwCache(`/api/comics/${comicId}/thumbnail`);
+        invalidateComicsCache();
+        setCoverKey(Date.now());
+        setShowCoverPicker(false);
+        toast.success(t.comicDetail.coverUpdateSuccess || "封面已更新");
+      } else {
+        const data = await res.json().catch(() => ({}));
+        toast.error((data && data.error) || (t.comicDetail.coverUpdateFailed || "封面更新失败"));
+      }
+    } catch (err) {
+      console.error("Cover directory select failed:", err);
+      toast.error(t.comicDetail.coverUpdateFailed || "封面更新失败");
+    } finally {
+      setCoverLoading(false);
+    }
+  }, [comicId, t, toast]);
 
   const handleCoverFromFirstPage = useCallback(async () => {
     setCoverLoading(true);
@@ -1050,7 +1110,7 @@ export default function ComicDetailPage() {
 
               {/* Cover menu dropdown */}
               {showCoverMenu && (
-                <div className="absolute bottom-0 left-0 right-0 z-10 rounded-b-xl bg-zinc-900/95 p-3 backdrop-blur-sm">
+                <div className="absolute bottom-0 left-0 right-0 z-10 max-h-full overflow-y-auto rounded-b-xl bg-zinc-900/95 p-3 backdrop-blur-sm">
                   <div className="space-y-1.5">
                     {/* Upload local image */}
                     <button
@@ -1060,6 +1120,16 @@ export default function ComicDetailPage() {
                     >
                       <ImagePlus className="h-3.5 w-3.5" />
                       {t.comicDetail.uploadCover || "上传本地图片"}
+                    </button>
+
+                    {/* Add from current directory */}
+                    <button
+                      onClick={handleOpenDirectoryCoverPicker}
+                      disabled={coverLoading}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-zinc-200 transition-colors hover:bg-zinc-700/60"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      {t.comicDetail.coverFromDirectory || "从当前目录添加"}
                     </button>
 
                     {/* Fetch from URL */}
@@ -2445,16 +2515,25 @@ export default function ComicDetailPage() {
       )}
 
       {/* Cover Picker Modal (P4) */}
-      {showCoverPicker && coverPickerPages > 0 && (
+      {showCoverPicker && (coverPickerMode === "directory" ? directoryImages.length > 0 : coverPickerPages > 0) && (
         <>
           <div className="fixed inset-0 z-50 bg-black/70 animate-backdrop-in" onClick={() => setShowCoverPicker(false)} />
           <div className="fixed inset-4 z-50 flex flex-col rounded-2xl bg-zinc-900 shadow-2xl animate-modal-in sm:inset-8 lg:inset-16">
-            <div className="flex items-center justify-between border-b border-border/40 px-4 py-3">
-              <h3 className="text-base font-semibold text-foreground">
-                {coverPickerMode === "embedded"
-                  ? ((t.comicDetail as any)?.coverFromEmbedded || "从内嵌图选择封面")
-                  : (t.comicDetail?.coverFromArchive || "从内页选择封面")}
-              </h3>
+            <div className="flex items-center justify-between gap-3 border-b border-border/40 px-4 py-3">
+              <div className="min-w-0 flex items-center gap-2">
+                <h3 className="text-base font-semibold text-foreground truncate">
+                  {coverPickerMode === "directory"
+                    ? (t.comicDetail.coverFromDirectoryTitle || "从当前目录选择封面")
+                    : coverPickerMode === "embedded"
+                      ? ((t.comicDetail as any)?.coverFromEmbedded || "从内嵌图选择封面")
+                      : (t.comicDetail?.coverFromArchive || "从内页选择封面")}
+                </h3>
+                {coverPickerMode === "directory" && (
+                  <span className="hidden sm:inline-block truncate max-w-[260px] rounded-md bg-zinc-800 px-2 py-0.5 text-xs text-muted" title={directoryPath || "/"}>
+                    {directoryPath || "/"}
+                  </span>
+                )}
+              </div>
               <button
                 onClick={() => setShowCoverPicker(false)}
                 className="rounded-lg p-1.5 text-muted hover:text-foreground"
@@ -2463,60 +2542,118 @@ export default function ComicDetailPage() {
               </button>
             </div>
             {/* 仅当从压缩包/PDF 内页选择封面时，提示后端 PDF 渲染工具状态 */}
-            {coverPickerMode !== "embedded" && (
+            {coverPickerMode === "page" && (
               <div className="px-4 pt-3">
                 <PdfRendererBanner compact />
               </div>
             )}
-            <div className="flex-1 overflow-y-auto p-4">
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">
-                {coverPickerMode === "embedded"
-                  ? embeddedImages.slice(0, 50).map((img) => (
-                      <button
-                        key={img.index}
-                        onClick={() => handleSelectEmbeddedImage(img.index)}
-                        disabled={coverLoading}
-                        title={img.path}
-                        className="group relative aspect-[5/7] overflow-hidden rounded-lg border-2 border-transparent bg-zinc-800 transition-all hover:border-accent hover:shadow-lg"
-                      >
-                        <img
-                          src={apiPath(`/api/comics/${comicId}/embedded-image/${img.index}?v=${coverKey}`)}
-                          alt={`Image ${img.index + 1}`}
-                          className="h-full w-full object-cover"
-                          loading="lazy"
-                        />
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover:bg-black/30">
-                          <span className="rounded-full bg-black/60 px-2 py-0.5 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
-                            {img.index + 1}
-                          </span>
-                        </div>
-                      </button>
-                    ))
-                  : Array.from({ length: Math.min(coverPickerPages, 50) }, (_, i) => (
-                      <button
-                        key={i}
-                        onClick={() => handleSelectCoverPage(i)}
-                        disabled={coverLoading}
-                        className="group relative aspect-[5/7] overflow-hidden rounded-lg border-2 border-transparent bg-zinc-800 transition-all hover:border-accent hover:shadow-lg"
-                      >
-                        <img
-                          src={apiPath(`/api/comics/${comicId}/page/${i}?v=${coverKey}`)}
-                          alt={`Page ${i + 1}`}
-                          className="h-full w-full object-cover"
-                          loading="lazy"
-                        />
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover:bg-black/30">
-                          <span className="rounded-full bg-black/60 px-2 py-0.5 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
-                            {i + 1}
-                          </span>
-                        </div>
-                      </button>
-                    ))}
+            {coverPickerMode === "directory" && directoryImages.length > 12 && (
+              <div className="border-b border-border/30 px-4 py-2.5">
+                <input
+                  type="text"
+                  value={directorySearch}
+                  onChange={(e) => setDirectorySearch(e.target.value)}
+                  placeholder={t.comicDetail.directoryImageSearchPlaceholder || "按文件名筛选..."}
+                  className="w-full max-w-sm rounded-lg bg-zinc-800 px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-accent"
+                />
               </div>
-              {coverPickerPages > 50 && (
-                <p className="mt-4 text-center text-xs text-muted">
-                  {t.comicDetail?.coverPickerLimitMsg || `仅显示前 50 个，共 ${coverPickerPages} 个`}
-                </p>
+            )}
+            <div className="flex-1 overflow-y-auto p-4">
+              {coverPickerMode === "directory" ? (() => {
+                const kw = directorySearch.trim().toLowerCase();
+                const filtered = kw
+                  ? directoryImages.filter((img) => img.name.toLowerCase().includes(kw))
+                  : directoryImages;
+                const visible = filtered.slice(0, 100);
+                return (
+                  <>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">
+                      {visible.map((img) => (
+                        <button
+                          key={img.name}
+                          onClick={() => handleSelectDirectoryImage(img.name)}
+                          disabled={coverLoading}
+                          title={img.name}
+                          className={`group relative aspect-[5/7] overflow-hidden rounded-lg border-2 bg-zinc-800 transition-all hover:border-accent hover:shadow-lg ${
+                            img.matched ? "border-accent/80 ring-1 ring-accent/40" : "border-transparent"
+                          }`}
+                        >
+                          <img
+                            src={apiPath(`/api/comics/${comicId}/directory-image?name=${encodeURIComponent(img.name)}&v=${coverKey}`)}
+                            alt={img.name}
+                            className="h-full w-full object-cover"
+                            loading="lazy"
+                          />
+                          {img.matched && (
+                            <span className="absolute left-1.5 top-1.5 rounded bg-accent px-1.5 py-0.5 text-[10px] font-medium text-white shadow">
+                              {t.comicDetail.directoryImageMatched || "同名"}
+                            </span>
+                          )}
+                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/50 to-transparent px-1.5 pb-1.5 pt-4 text-left">
+                            <p className="truncate text-[11px] font-medium text-zinc-100">{img.name}</p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                    {filtered.length > 100 && (
+                      <p className="mt-4 text-center text-xs text-muted">
+                        {`仅显示前 100 个，共 ${filtered.length} 个`}
+                      </p>
+                    )}
+                  </>
+                );
+              })() : (
+                <>
+                  <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">
+                    {coverPickerMode === "embedded"
+                      ? embeddedImages.slice(0, 50).map((img) => (
+                          <button
+                            key={img.index}
+                            onClick={() => handleSelectEmbeddedImage(img.index)}
+                            disabled={coverLoading}
+                            title={img.path}
+                            className="group relative aspect-[5/7] overflow-hidden rounded-lg border-2 border-transparent bg-zinc-800 transition-all hover:border-accent hover:shadow-lg"
+                          >
+                            <img
+                              src={apiPath(`/api/comics/${comicId}/embedded-image/${img.index}?v=${coverKey}`)}
+                              alt={`Image ${img.index + 1}`}
+                              className="h-full w-full object-cover"
+                              loading="lazy"
+                            />
+                            <div className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover:bg-black/30">
+                              <span className="rounded-full bg-black/60 px-2 py-0.5 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
+                                {img.index + 1}
+                              </span>
+                            </div>
+                          </button>
+                        ))
+                      : Array.from({ length: Math.min(coverPickerPages, 50) }, (_, i) => (
+                          <button
+                            key={i}
+                            onClick={() => handleSelectCoverPage(i)}
+                            disabled={coverLoading}
+                            className="group relative aspect-[5/7] overflow-hidden rounded-lg border-2 border-transparent bg-zinc-800 transition-all hover:border-accent hover:shadow-lg"
+                          >
+                            <img
+                              src={apiPath(`/api/comics/${comicId}/page/${i}?v=${coverKey}`)}
+                              alt={`Page ${i + 1}`}
+                              className="h-full w-full object-cover"
+                              loading="lazy"
+                            />
+                            <div className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover:bg-black/30">
+                              <span className="rounded-full bg-black/60 px-2 py-0.5 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
+                                {i + 1}
+                              </span>
+                            </div>
+                          </button>
+                        ))}
+                  </div>
+                  {coverPickerPages > 50 && (
+                    <p className="mt-4 text-center text-xs text-muted">
+                      {t.comicDetail?.coverPickerLimitMsg || `仅显示前 50 个，共 ${coverPickerPages} 个`}
+                    </p>
+                  )}
+                </>
               )}
             </div>
           </div>

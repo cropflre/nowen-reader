@@ -196,6 +196,13 @@ const zhCN = {
     deleteWithFilesDesc: "从书库移除并删除磁盘上的文件，不可恢复",
     changeCover: "更换封面",
     uploadCover: "上传本地图片",
+    coverFromDirectory: "从当前目录添加",
+    coverFromDirectoryTitle: "从当前目录选择封面",
+    noDirectoryImages: "当前目录未找到图片文件",
+    directoryImageMatched: "同名",
+    directoryImageSearchPlaceholder: "按文件名筛选...",
+    coverUpdateSuccess: "封面已更新",
+    coverUpdateFailed: "封面更新失败",
     coverFromUrl: "输入图片URL",
     coverFromPlatform: "从漫画平台获取",
     resetCover: "恢复默认封面",
@@ -1609,6 +1616,13 @@ export interface Translations {
     deleteWithFilesDesc?: string;
     changeCover: string;
     uploadCover: string;
+    coverFromDirectory?: string;
+    coverFromDirectoryTitle?: string;
+    noDirectoryImages?: string;
+    directoryImageMatched?: string;
+    directoryImageSearchPlaceholder?: string;
+    coverUpdateSuccess?: string;
+    coverUpdateFailed?: string;
     coverFromUrl: string;
     coverFromPlatform: string;
     resetCover: string;

@@ -525,6 +525,7 @@ func (h *ImageHandler) UpdateCover(c *gin.Context) {
 		Reset              bool   `json:"reset"`
 		PageIndex          *int   `json:"pageIndex"`          // 从内页选择（漫画/PDF）
 		EmbeddedImageIndex *int   `json:"embeddedImageIndex"` // 从小说内嵌图片选择
+		DirectoryImage     string `json:"directoryImage"`     // 从当前目录选择图片文件
 		UseFirstPage       bool   `json:"useFirstPage"`       // 一键"使用第一张图"
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
@@ -568,6 +569,36 @@ func (h *ImageHandler) UpdateCover(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"success": true, "source": "embedded", "embeddedImageIndex": *body.EmbeddedImageIndex})
+		return
+	}
+
+	// 从同目录图片文件选择封面
+	if body.DirectoryImage != "" {
+		img, err := service.GetDirectoryImageData(id, body.DirectoryImage)
+		if err != nil {
+			switch {
+			case errors.Is(err, service.ErrInvalidDirectoryImage):
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid directory image filename"})
+			case errors.Is(err, service.ErrDirectoryImageNotFound):
+				c.JSON(http.StatusNotFound, gin.H{"error": "Directory image not found"})
+			case errors.Is(err, service.ErrDirectoryImageTooLarge):
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Image too large (max 20MB)"})
+			default:
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to read directory image: " + err.Error()})
+			}
+			return
+		}
+		thumbnail, _, err := archive.ResizeImageToWebP(img.Data,
+			config.GetThumbnailWidth(), config.GetThumbnailHeight(), 85)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process image"})
+			return
+		}
+		if err := saveCover(thumbnail); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save thumbnail"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "source": "directory", "directoryImage": img.Name})
 		return
 	}
 
@@ -951,6 +982,77 @@ func (h *ImageHandler) GetEmbeddedImage(c *gin.Context) {
 
 	c.Header("Content-Type", img.MimeType)
 	c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	c.Header("Content-Length", strconv.Itoa(len(img.Data)))
+	c.Header("ETag", etag)
+	c.Data(http.StatusOK, img.MimeType, img.Data)
+}
+
+// ============================================================
+// GET /api/comics/:id/directory-images — 列出当前同目录图片文件
+// ============================================================
+
+func (h *ImageHandler) GetDirectoryImages(c *gin.Context) {
+	id := c.Param("id")
+
+	comic, err := store.GetComicByID(id)
+	if err != nil || comic == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Comic not found"})
+		return
+	}
+
+	images, relDir, err := service.ListDirectoryImages(id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"comicId":   id,
+		"directory": relDir,
+		"total":     len(images),
+		"images":    images,
+	})
+}
+
+// ============================================================
+// GET /api/comics/:id/directory-image?name=... — 预览当前同目录图片文件
+// ============================================================
+
+func (h *ImageHandler) GetDirectoryImage(c *gin.Context) {
+	id := c.Param("id")
+	name := c.Query("name")
+
+	comic, err := store.GetComicByID(id)
+	if err != nil || comic == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Comic not found"})
+		return
+	}
+
+	img, err := service.GetDirectoryImageData(id, name)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrInvalidDirectoryImage):
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid directory image filename"})
+		case errors.Is(err, service.ErrDirectoryImageNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "Directory image not found"})
+		case errors.Is(err, service.ErrDirectoryImageTooLarge):
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "Image too large (max 20MB)"})
+		default:
+			c.JSON(http.StatusNotFound, gin.H{"error": "Directory image not found: " + err.Error()})
+		}
+		return
+	}
+
+	etag := `"` + archive.ContentMD5(img.Data) + `"`
+	if c.GetHeader("If-None-Match") == etag {
+		c.Header("ETag", etag)
+		c.Status(http.StatusNotModified)
+		return
+	}
+
+	c.Header("Content-Type", img.MimeType)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "private, max-age=300")
 	c.Header("Content-Length", strconv.Itoa(len(img.Data)))
 	c.Header("ETag", etag)
 	c.Data(http.StatusOK, img.MimeType, img.Data)

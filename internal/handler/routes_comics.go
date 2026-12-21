@@ -137,6 +137,8 @@ func registerComicRoutes(api *gin.RouterGroup) {
 	comicByID.GET("/pages", img.GetPagesConfigured)
 	comicByID.GET("/thumbnail", img.GetThumbnail)
 	comicByIDWrite.POST("/cover", img.UpdateCover)
+	comicByIDWrite.GET("/directory-images", img.GetDirectoryImages)
+	comicByIDWrite.GET("/directory-image", img.GetDirectoryImage)
 
 	// Resource serving — require auth (registered on a dedicated group)
 	imgRead := api.Group("/comics/:id")
