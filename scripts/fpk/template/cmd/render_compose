@@ -5,15 +5,39 @@ set -eu
 # dynamically bind-mounting extra host directories authorized via fnOS
 # TRIM_DATA_ACCESSIBLE_PATHS (colon-separated) at their original paths.
 
+HOOK_NAME="${1:-unknown}"
 DOCKER_DIR="${TRIM_APPDEST:-}/docker"
 TEMPLATE_FILE="${DOCKER_DIR}/docker-compose.yaml.tpl"
 COMPOSE_FILE="${DOCKER_DIR}/docker-compose.yaml"
+MOUNTINFO_FILE="${NOWEN_MOUNTINFO_FILE:-/proc/self/mountinfo}"
 STATE_FILE=""
+LOG_FILE=""
 if [ -n "${TRIM_PKGVAR:-}" ]; then
   STATE_FILE="${TRIM_PKGVAR}/accessible_paths"
+  LOG_FILE="${TRIM_PKGVAR}/render_compose.log"
 fi
 
+log_diag() {
+  [ -n "${LOG_FILE}" ] || return 0
+  [ -d "${TRIM_PKGVAR}" ] && [ -w "${TRIM_PKGVAR}" ] || return 0
+  # Keep the diagnostic log bounded (~64 KiB).
+  if [ -f "${LOG_FILE}" ]; then
+    local size
+    size="$(wc -c < "${LOG_FILE}" 2>/dev/null || printf '0')"
+    if [ "${size:-0}" -gt 65536 ]; then
+      local tail_tmp
+      tail_tmp="$(mktemp "${TRIM_PKGVAR}/.render_compose.log.XXXXXX" 2>/dev/null || true)"
+      if [ -n "${tail_tmp}" ]; then
+        tail -n 100 "${LOG_FILE}" > "${tail_tmp}" 2>/dev/null || true
+        mv -f "${tail_tmp}" "${LOG_FILE}" 2>/dev/null || rm -f "${tail_tmp}"
+      fi
+    fi
+  fi
+  printf '[%s] [%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || printf 'unknown')" "${HOOK_NAME}" "$1" >> "${LOG_FILE}" 2>/dev/null || true
+}
+
 fail() {
+  log_diag "ERROR: $1"
   printf '%s\n' "$1" >&2
   if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
     printf '%s\n' "$1" > "${TRIM_TEMP_LOGFILE}" 2>/dev/null || true
@@ -60,12 +84,74 @@ escape_compose_yaml_dq() {
   printf '%s' "$s"
 }
 
+unescape_mountinfo_path() {
+  local s="$1"
+  s="${s//\\040/ }"
+  s="${s//\\011/$'\t'}"
+  s="${s//\\012/$'\n'}"
+  s="${s//\\134/\\}"
+  printf '%s' "$s"
+}
+
+# Return 0 only when the longest matching mount point in mountinfo advertises
+# shared or slave propagation (shared:/master:). Docker rejects :rslave on
+# private mount points, so we only append :rslave when it is verified safe.
+path_supports_rslave() {
+  local target="$1"
+  [ -r "${MOUNTINFO_FILE}" ] || return 1
+
+  local best_len=-1
+  local best_propagatable=1
+  local line mp opts field is_prop
+  while IFS= read -r line || [ -n "${line}" ]; do
+    [ -n "${line}" ] || continue
+    # Split fields before the " - " separator.
+    local left="${line%% - *}"
+    # Fields: id parent maj:min root mount_point mount_opts [optional_fields...]
+    # Read first 6 fields; optional fields remain in opts.
+    local f1 f2 f3 f4 raw_mp f6 rest
+    read -r f1 f2 f3 f4 raw_mp f6 rest <<< "${left}"
+    [ -n "${raw_mp}" ] || continue
+
+    mp="$(unescape_mountinfo_path "${raw_mp}")"
+    mp="$(normalize_path "${mp}")"
+
+    if [ "${mp}" = "/" ]; then
+      :
+    elif [ "${target}" = "${mp}" ] || [[ "${target}" == "${mp}/"* ]]; then
+      :
+    else
+      continue
+    fi
+
+    local mp_len="${#mp}"
+    if [ "${mp_len}" -gt "${best_len}" ]; then
+      best_len="${mp_len}"
+      best_propagatable=1
+      local opt_fields=()
+      IFS=' ' read -r -a opt_fields <<< "${rest:-}"
+      for field in "${opt_fields[@]+"${opt_fields[@]}"}"; do
+        case "${field}" in
+          shared:*|master:*)
+            best_propagatable=0
+            break
+            ;;
+        esac
+      done
+    fi
+  done < "${MOUNTINFO_FILE}"
+
+  return "${best_propagatable}"
+}
+
 # Preserve the distinction between an explicitly set TRIM_DATA_ACCESSIBLE_PATHS
 # (including empty when the user revokes all extra directories) and an unset
 # variable during hooks such as upgrade_callback.
 raw_accessible=""
+accessible_source="unset"
 if [ "${TRIM_DATA_ACCESSIBLE_PATHS+x}" = "x" ]; then
   raw_accessible="${TRIM_DATA_ACCESSIBLE_PATHS}"
+  accessible_source="env"
   if [ -n "${STATE_FILE}" ] && [ -d "${TRIM_PKGVAR}" ] && [ -w "${TRIM_PKGVAR}" ]; then
     state_tmp="$(mktemp "${TRIM_PKGVAR}/.accessible_paths.XXXXXX" 2>/dev/null || true)"
     if [ -n "${state_tmp}" ]; then
@@ -75,6 +161,7 @@ if [ "${TRIM_DATA_ACCESSIBLE_PATHS+x}" = "x" ]; then
   fi
 elif [ -n "${STATE_FILE}" ] && [ -r "${STATE_FILE}" ]; then
   raw_accessible="$(cat "${STATE_FILE}")"
+  accessible_source="state_file"
 fi
 
 # Optional IPv6 listening (default OFF). Selected by the user in the install/config
@@ -124,7 +211,8 @@ is_seen_path() {
   return 1
 }
 
-extra_volumes=()
+extra_volume_specs=()
+accessible_env_paths=()
 if [ -n "${raw_accessible}" ]; then
   while IFS= read -r -d ':' raw_path; do
     [ -n "${raw_path}" ] || continue
@@ -153,23 +241,53 @@ if [ -n "${raw_accessible}" ]; then
       continue
     fi
     seen_paths+=("${norm_path}")
-    extra_volumes+=("$(escape_compose_yaml_dq "${norm_path}")")
+    escaped_path="$(escape_compose_yaml_dq "${norm_path}")"
+    if path_supports_rslave "${norm_path}"; then
+      extra_volume_specs+=("${escaped_path}:${escaped_path}:rslave")
+    else
+      extra_volume_specs+=("${escaped_path}:${escaped_path}")
+    fi
+    accessible_env_paths+=("${norm_path}")
   done < <(printf '%s:' "${raw_accessible}")
 fi
 
-TMP_FILE="$(mktemp "${DOCKER_DIR}/.docker-compose.yaml.XXXXXX")" || fail "无法在 ${DOCKER_DIR} 创建临时文件。"
-trap 'rm -f "${TMP_FILE}"' EXIT
+accessible_env_joined=""
+if [ "${#accessible_env_paths[@]}" -gt 0 ]; then
+  OLD_IFS="${IFS}"
+  IFS=':'
+  accessible_env_joined="${accessible_env_paths[*]}"
+  IFS="${OLD_IFS}"
+fi
+escaped_accessible_env="$(escape_compose_yaml_dq "${accessible_env_joined}")"
+
+# Render to a writable scratch location first so unchanged files never fail
+# when ${DOCKER_DIR} is read-only for the package user.
+if [ -n "${TRIM_PKGVAR:-}" ] && [ -d "${TRIM_PKGVAR}" ] && [ -w "${TRIM_PKGVAR}" ]; then
+  RENDER_TMP="$(mktemp "${TRIM_PKGVAR}/.docker-compose.yaml.XXXXXX")" || fail "无法在 ${TRIM_PKGVAR} 创建临时文件。"
+else
+  RENDER_TMP="$(mktemp "${TMPDIR:-/tmp}/.nowen-docker-compose.yaml.XXXXXX")" || fail "无法创建临时渲染文件。"
+fi
+DEST_TMP=""
+cleanup() {
+  rm -f "${RENDER_TMP}"
+  if [ -n "${DEST_TMP}" ]; then
+    rm -f "${DEST_TMP}"
+  fi
+}
+trap cleanup EXIT
 
 found_marker=0
 while IFS= read -r line || [ -n "${line}" ]; do
   if [ "${line}" = "      # __ACCESSIBLE_VOLUMES__" ]; then
     found_marker=1
-    if [ "${#extra_volumes[@]}" -gt 0 ]; then
+    if [ "${#extra_volume_specs[@]}" -gt 0 ]; then
       printf '%s\n' "      # Dynamically mounted from fnOS TRIM_DATA_ACCESSIBLE_PATHS"
-      for entry in "${extra_volumes[@]}"; do
-        printf '      - "%s:%s"\n' "${entry}" "${entry}"
+      for spec in "${extra_volume_specs[@]}"; do
+        printf '      - "%s"\n' "${spec}"
       done
     fi
+  elif [ "${line}" = '      NOWEN_ACCESSIBLE_PATHS: ""' ]; then
+    printf '      NOWEN_ACCESSIBLE_PATHS: "%s"\n' "${escaped_accessible_env}"
   elif [ "${enable_ipv6}" = "true" ] && [[ "${line}" == *'"0.0.0.0:${TRIM_SERVICE_PORT'* ]]; then
     printf '%s\n' "${line/\"0.0.0.0:/\"}"
   elif [ "${enable_ipv6}" = "true" ] && [ "${line}" = '      ENABLE_IPV6: "false"' ]; then
@@ -177,16 +295,27 @@ while IFS= read -r line || [ -n "${line}" ]; do
   else
     printf '%s\n' "${line}"
   fi
-done < "${TEMPLATE_FILE}" > "${TMP_FILE}"
+done < "${TEMPLATE_FILE}" > "${RENDER_TMP}"
 
 if [ "${found_marker}" -ne 1 ]; then
   fail "docker-compose.yaml.tpl 缺少 # __ACCESSIBLE_VOLUMES__ 占位标记。"
 fi
 
-chmod 0644 "${TMP_FILE}"
-if [ -f "${COMPOSE_FILE}" ] && cmp -s "${TMP_FILE}" "${COMPOSE_FILE}" 2>/dev/null; then
-  rm -f "${TMP_FILE}"
-else
-  mv -f "${TMP_FILE}" "${COMPOSE_FILE}"
+log_diag "uid=$(id -u 2>/dev/null || echo '?') gid=$(id -g 2>/dev/null || echo '?') source=${accessible_source} ipv6=${enable_ipv6} mounts=${#extra_volume_specs[@]} paths=${accessible_env_joined:-<none>}"
+
+if [ -f "${COMPOSE_FILE}" ] && cmp -s "${RENDER_TMP}" "${COMPOSE_FILE}" 2>/dev/null; then
+  log_diag "compose unchanged; skipping write to ${COMPOSE_FILE}"
+  exit 0
 fi
-trap - EXIT
+
+if [ ! -w "${DOCKER_DIR}" ]; then
+  dir_stat="$(ls -ld "${DOCKER_DIR}" 2>/dev/null || printf 'unavailable')"
+  fail "无法写入 ${DOCKER_DIR} 以更新动态挂载配置（目录权限: ${dir_stat}）。如需挂载其他本地目录，请检查该目录写权限或改用飞牛 Docker Compose 部署。"
+fi
+
+DEST_TMP="$(mktemp "${DOCKER_DIR}/.docker-compose.yaml.XXXXXX")" || fail "无法在 ${DOCKER_DIR} 创建临时文件。"
+cp "${RENDER_TMP}" "${DEST_TMP}"
+chmod 0644 "${DEST_TMP}"
+mv -f "${DEST_TMP}" "${COMPOSE_FILE}"
+DEST_TMP=""
+log_diag "updated ${COMPOSE_FILE} with ${#extra_volume_specs[@]} extra mount(s)"

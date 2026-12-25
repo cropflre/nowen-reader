@@ -45,6 +45,8 @@ def verify_package(package, version, image, description, certificate=None):
     compose = app_files["docker/docker-compose.yaml"][1].decode("utf-8")
     if "# __ACCESSIBLE_VOLUMES__" not in compose_tpl:
         raise ValueError("docker-compose.yaml.tpl must declare the # __ACCESSIBLE_VOLUMES__ marker")
+    if 'NOWEN_ACCESSIBLE_PATHS: ""' not in compose_tpl:
+        raise ValueError("docker-compose.yaml.tpl must declare NOWEN_ACCESSIBLE_PATHS")
     for label, content in (("docker-compose.yaml.tpl", compose_tpl), ("docker-compose.yaml", compose)):
         if f"image: {image}" not in content or "{{IMAGE}}" in content:
             raise ValueError(f"Packaged Docker image in {label} does not match release.json")

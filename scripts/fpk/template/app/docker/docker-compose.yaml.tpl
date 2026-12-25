@@ -3,6 +3,7 @@ services:
     image: {{IMAGE}}
     container_name: nowen-reader
     restart: unless-stopped
+    network_mode: bridge
     ports:
       # Default: bind IPv4 only (no public IPv6 exposure). render_compose drops the
       # "0.0.0.0:" prefix only if the user opts in to IPv6 listening.
@@ -21,6 +22,7 @@ services:
       COMICS_DIR: /library/comics
       NOVELS_DIR: /library/novels
       DATA_DIR: /app/.cache
+      NOWEN_ACCESSIBLE_PATHS: ""
       PUID: "${TRIM_UID:?fnOS application UID is required}"
       PGID: "${TRIM_GID:?fnOS application GID is required}"
       UMASK: "0002"

@@ -118,11 +118,18 @@ class AccessiblePathsRenderTests(unittest.TestCase):
         self.tpl_content = tpl.replace("{{IMAGE}}", self.image)
         (self.appdest / "docker/docker-compose.yaml.tpl").write_text(self.tpl_content, encoding="utf-8")
         self.compose_path = self.appdest / "docker/docker-compose.yaml"
+        self.mountinfo_path = self.root / "mountinfo"
+        self.mountinfo_path.write_text(
+            "21 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n"
+            "22 21 8:2 / /vol1 rw,relatime - ext4 /dev/sdb1 rw\n",
+            encoding="utf-8",
+        )
         self.base_env = {
             **os.environ,
             "TRIM_PKGVAR": str(self.pkgvar),
             "TRIM_APPDEST": str(self.appdest),
             "TRIM_DATA_SHARE_PATHS": "/vol1/@appshare/nowen-reader",
+            "NOWEN_MOUNTINFO_FILE": str(self.mountinfo_path),
         }
 
     def tearDown(self):
@@ -135,6 +142,27 @@ class AccessiblePathsRenderTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
+
+    def test_bridge_is_preserved_when_toggling_ipv6_and_upgrading(self):
+        for hook, choice, enabled in (
+            ("config_callback", None, False),
+            ("config_callback", "true", True),
+            ("upgrade_callback", None, True),
+            ("config_callback", "false", False),
+            ("upgrade_callback", None, False),
+        ):
+            with self.subTest(hook=hook, choice=choice):
+                env = self.base_env.copy()
+                if choice is not None:
+                    env["wizard_enable_ipv6"] = choice
+                result = self.run_hook(hook, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                rendered = self.compose_path.read_text(encoding="utf-8")
+                self.assertIn("    network_mode: bridge", rendered.splitlines())
+                self.assertNotIn("networks:", rendered)
+                prefix = "" if enabled else "0.0.0.0:"
+                self.assertIn('      - "' + prefix + '${TRIM_SERVICE_PORT:-6680}:3000"', rendered.splitlines())
+                self.assertIn(f'      ENABLE_IPV6: "{str(enabled).lower()}"', rendered.splitlines())
 
     def test_config_callback_mounts_local_and_remote_paths_and_filters_share(self):
         env = {
@@ -225,7 +253,70 @@ class AccessiblePathsRenderTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         rendered = self.compose_path.read_text(encoding="utf-8")
         self.assertIn('      - "/vol1/1000/novels:/vol1/1000/novels"', rendered)
+        self.assertIn('      NOWEN_ACCESSIBLE_PATHS: "/vol1/1000/novels"', rendered)
         self.assertNotIn("/vol1/1000/manga", rendered)
+        log_text = (self.pkgvar / "render_compose.log").read_text(encoding="utf-8")
+        self.assertIn("[install_callback]", log_text)
+        self.assertIn("[main:start]", log_text)
+
+    def test_rslave_only_added_for_shared_or_master_mount_points(self):
+        mountinfo = self.root / "mountinfo-mixed"
+        mountinfo.write_text(
+            "21 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n"
+            "22 21 8:2 / /vol1 rw,relatime - ext4 /dev/sdb1 rw\n"
+            "23 21 0:50 / /vol02 rw,relatime shared:12 - fuse /dev/fuse rw\n"
+            "24 21 0:51 / /vol10 rw,relatime master:3 - fuse.rclone remote: rw\n"
+            "25 21 0:52 / /vol1/remote\\040drive rw,relatime shared:19 - fuse.rclone drive: rw\n",
+            encoding="utf-8",
+        )
+        env = {
+            **self.base_env,
+            "NOWEN_MOUNTINFO_FILE": str(mountinfo),
+            "TRIM_DATA_ACCESSIBLE_PATHS": (
+                "/vol1/1000/comics:"
+                "/vol02/1000-0-abc/Aliyun Drive:"
+                "/vol10/books:"
+                "/vol1/remote drive/novels"
+            ),
+        }
+        result = self.run_hook("config_callback", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = self.compose_path.read_text(encoding="utf-8")
+        # Private /vol1 stays plain bind mount; shared/master mounts get :rslave.
+        self.assertIn('      - "/vol1/1000/comics:/vol1/1000/comics"', rendered)
+        self.assertNotIn('"/vol1/1000/comics:/vol1/1000/comics:rslave"', rendered)
+        self.assertIn('      - "/vol02/1000-0-abc/Aliyun Drive:/vol02/1000-0-abc/Aliyun Drive:rslave"', rendered)
+        self.assertIn('      - "/vol10/books:/vol10/books:rslave"', rendered)
+        self.assertIn('      - "/vol1/remote drive/novels:/vol1/remote drive/novels:rslave"', rendered)
+        self.assertIn(
+            '      NOWEN_ACCESSIBLE_PATHS: "/vol1/1000/comics:/vol02/1000-0-abc/Aliyun Drive:/vol10/books:/vol1/remote drive/novels"',
+            rendered,
+        )
+
+    def test_readonly_docker_dir_skips_when_unchanged_and_reports_clear_error_when_changed(self):
+        # First render default compose while writable.
+        self.assertEqual(self.run_hook("install_callback").returncode, 0)
+        docker_dir = self.appdest / "docker"
+        docker_dir.chmod(0o555)
+        try:
+            # No changes -> should succeed without touching read-only docker dir.
+            unchanged = self.run_hook("main", "start")
+            self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+
+            # Adding an accessible path requires updating compose -> fails clearly when non-root.
+            if os.geteuid() != 0:
+                temp_log = self.root / "trim_temp.log"
+                env_add = {
+                    **self.base_env,
+                    "TRIM_DATA_ACCESSIBLE_PATHS": "/vol1/1000/comics",
+                    "TRIM_TEMP_LOGFILE": str(temp_log),
+                }
+                changed = self.run_hook("config_callback", env=env_add)
+                self.assertNotEqual(changed.returncode, 0)
+                self.assertIn("无法写入", temp_log.read_text(encoding="utf-8"))
+                self.assertIn("ERROR:", (self.pkgvar / "render_compose.log").read_text(encoding="utf-8"))
+        finally:
+            docker_dir.chmod(0o755)
 
 
 if __name__ == "__main__":

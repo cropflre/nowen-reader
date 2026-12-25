@@ -10,7 +10,7 @@
         "type": "switch",
         "field": "wizard_enable_ipv6",
         "label": "开启 IPv6 监听（不推荐，存在公网暴露风险）",
-        "initValue": false
+        "initValue": "false"
       }
     ]
   }

@@ -1,3 +1,0 @@
-#!/bin/bash
-# fnOS manages directory and file authorization changes for the package user.
-exit 0
