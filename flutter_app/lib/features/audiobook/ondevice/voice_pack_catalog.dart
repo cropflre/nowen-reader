@@ -148,8 +148,16 @@ class VoicePackSpec {
   /// 列表卡片上的标签：多角色、男声 / 女声数量、语种。
   List<String> get tags => localizedTags(isEnglish: false);
 
-  List<String> localizedTags({required bool isEnglish}) => isEnglish
-      ? [
+  String _effectiveLang(bool isEnglish, String? langCode) {
+    if (langCode != null && langCode.isNotEmpty) return langCode;
+    return isEnglish ? 'en' : 'zh-CN';
+  }
+
+  List<String> localizedTags({bool isEnglish = false, String? langCode}) {
+    final lang = _effectiveLang(isEnglish, langCode);
+    switch (lang) {
+      case 'en':
+        return [
           if (isMultiSpeaker) 'Multi-role',
           if (maleVoices == 1)
             'Male'
@@ -160,43 +168,116 @@ class VoicePackSpec {
           else if (femaleVoices > 1)
             '$femaleVoices Female',
           if (languages.contains('en')) 'ZH/EN',
-        ]
-      : [
+        ];
+      case 'ja':
+        return [
+          if (isMultiSpeaker) 'マルチロール',
+          if (maleVoices == 1)
+            '男性'
+          else if (maleVoices > 1)
+            '男性 $maleVoices 名',
+          if (femaleVoices == 1)
+            '女性'
+          else if (femaleVoices > 1)
+            '女性 $femaleVoices 名',
+          if (languages.contains('en')) '中英',
+        ];
+      case 'zh-TW':
+        return [
           if (isMultiSpeaker) '多角色',
-          if (maleVoices == 1) '男声' else if (maleVoices > 1) '男声 $maleVoices 个',
+          if (maleVoices == 1)
+            '男聲'
+          else if (maleVoices > 1)
+            '男聲 $maleVoices 個',
+          if (femaleVoices == 1)
+            '女聲'
+          else if (femaleVoices > 1)
+            '女聲 $femaleVoices 個',
+          if (languages.contains('en')) '中英',
+        ];
+      default:
+        return [
+          if (isMultiSpeaker) '多角色',
+          if (maleVoices == 1)
+            '男声'
+          else if (maleVoices > 1)
+            '男声 $maleVoices 个',
           if (femaleVoices == 1)
             '女声'
           else if (femaleVoices > 1)
             '女声 $femaleVoices 个',
           if (languages.contains('en')) '中英',
         ];
+    }
+  }
 
-  /// 面向界面的多语言名称（内置语音包提供英文名，自定义导入包保留原名）。
-  String localizedName({required bool isEnglish}) {
-    if (!isEnglish) return name;
-    return _enVoicePackNames[id] ?? name;
+  /// 面向界面的多语言名称（内置语音包提供多语言名称，自定义导入包保留原名）。
+  String localizedName({bool isEnglish = false, String? langCode}) {
+    final lang = _effectiveLang(isEnglish, langCode);
+    switch (lang) {
+      case 'en':
+        return _enVoicePackNames[id] ?? name;
+      case 'ja':
+        return _jaVoicePackNames[id] ?? _enVoicePackNames[id] ?? name;
+      case 'zh-TW':
+        return _zhTwVoicePackNames[id] ?? name;
+      default:
+        return name;
+    }
   }
 
   /// 面向界面的多语言简介。
-  String localizedDescription({required bool isEnglish}) {
-    if (!isEnglish) return description;
-    return _enVoicePackDescriptions[id] ?? description;
+  String localizedDescription({bool isEnglish = false, String? langCode}) {
+    final lang = _effectiveLang(isEnglish, langCode);
+    switch (lang) {
+      case 'en':
+        return _enVoicePackDescriptions[id] ?? description;
+      case 'ja':
+        return _jaVoicePackDescriptions[id] ??
+            _enVoicePackDescriptions[id] ??
+            description;
+      case 'zh-TW':
+        return _zhTwVoicePackDescriptions[id] ?? description;
+      default:
+        return description;
+    }
   }
 
   /// 面向界面的多语言说话人名称。
-  String localizedSpeakerName(int id, {required bool isEnglish}) {
+  String localizedSpeakerName(int id, {bool isEnglish = false, String? langCode}) {
     final raw = speakerNames[id] ?? '$id';
-    if (!isEnglish) return raw;
-    return raw
-        .replaceFirst('女声 ', 'Female ')
-        .replaceFirst('男声 ', 'Male ')
-        .replaceFirst('童声 ', 'Child ')
-        .replaceAll('（旁白）', ' (Narrator)')
-        .replaceAll(' · 中低音', ' · Low-mid')
-        .replaceAll(' · 中高音', ' · Mid-high')
-        .replaceAll(' · 中音', ' · Medium')
-        .replaceAll(' · 低音', ' · Low')
-        .replaceAll(' · 高音', ' · High');
+    final lang = _effectiveLang(isEnglish, langCode);
+    switch (lang) {
+      case 'en':
+        return raw
+            .replaceFirst('女声 ', 'Female ')
+            .replaceFirst('男声 ', 'Male ')
+            .replaceFirst('童声 ', 'Child ')
+            .replaceAll('（旁白）', ' (Narrator)')
+            .replaceAll(' · 中低音', ' · Low-mid')
+            .replaceAll(' · 中高音', ' · Mid-high')
+            .replaceAll(' · 中音', ' · Medium')
+            .replaceAll(' · 低音', ' · Low')
+            .replaceAll(' · 高音', ' · High');
+      case 'ja':
+        return raw
+            .replaceFirst('女声 ', '女性 ')
+            .replaceFirst('男声 ', '男性 ')
+            .replaceFirst('童声 ', '子ども ')
+            .replaceAll('（旁白）', '（ナレーター）')
+            .replaceAll(' · 中低音', ' · 中低音')
+            .replaceAll(' · 中高音', ' · 中高音')
+            .replaceAll(' · 中音', ' · 中音')
+            .replaceAll(' · 低音', ' · 低音')
+            .replaceAll(' · 高音', ' · 高音');
+      case 'zh-TW':
+        return raw
+            .replaceFirst('女声 ', '女聲 ')
+            .replaceFirst('男声 ', '男聲 ')
+            .replaceFirst('童声 ', '童聲 ');
+      default:
+        return raw;
+    }
   }
 
   /// 说话人的性别：在男 / 女角色池中，或名称以「男声」/「女声」开头；未知为空串。
@@ -502,6 +583,47 @@ const builtinVoicePacks = <VoicePackSpec>[
     femaleVoices: 1,
   ),
 ];
+
+const _zhTwVoicePackNames = <String, String>{
+  'kokoro-int8-multi-lang-v1_1': 'Kokoro 多語種 v1.1 (int8)',
+  'kokoro-int8-multi-lang-v1_0': 'Kokoro 多語種 v1.0 (int8)',
+  'vits-piper-zh_CN-chaowen-medium-int8': 'Piper 中文男聲 · 超文 (int8)',
+  'vits-zh-hf-fanchen-wnj': 'VITS 中文男聲 (wnj)',
+  'matcha-icefall-zh-baker': 'Matcha 中文女聲 (Baker)',
+  'vits-melo-tts-zh_en': 'MeloTTS 中英混讀',
+};
+
+const _zhTwVoicePackDescriptions = <String, String>{
+  'kokoro-int8-multi-lang-v1_1':
+      '中英雙語，103 種音色（45 個中文男聲、55 個女聲），支援多角色配音，品質最佳；約 140 MB',
+  'kokoro-int8-multi-lang-v1_0':
+      '中英雙語；男聲包含雲健、雲揚（中低音）、雲希（高音）、童聲雲夏與 4 個女聲；約 126 MB',
+  'vits-piper-zh_CN-chaowen-medium-int8':
+      '單一男聲（中高音，年輕感），體積最小、速度最快；約 13 MB',
+  'vits-zh-hf-fanchen-wnj': '單一男聲（中低音），16 kHz；約 114 MB',
+  'matcha-icefall-zh-baker': '單一女聲，體積小巧、合成快速；內含 HiFiGAN 聲碼器；約 76 MB',
+  'vits-melo-tts-zh_en': '單一女聲，中英混讀自然流暢；約 167 MB',
+};
+
+const _jaVoicePackNames = <String, String>{
+  'kokoro-int8-multi-lang-v1_1': 'Kokoro 多言語 v1.1 (int8)',
+  'kokoro-int8-multi-lang-v1_0': 'Kokoro 多言語 v1.0 (int8)',
+  'vits-piper-zh_CN-chaowen-medium-int8': 'Piper 中国語男性 · Chaowen (int8)',
+  'vits-zh-hf-fanchen-wnj': 'VITS 中国語男性 (wnj)',
+  'matcha-icefall-zh-baker': 'Matcha 中国語女性 (Baker)',
+  'vits-melo-tts-zh_en': 'MeloTTS 中英バイリンガル',
+};
+
+const _jaVoicePackDescriptions = <String, String>{
+  'kokoro-int8-multi-lang-v1_1':
+      '中英対応、103 音声（中国語男性 45・女性 55）、マルチロール対応・最高品質；約 140 MB',
+  'kokoro-int8-multi-lang-v1_0':
+      '中英対応；男性（低〜高音）・子ども・女性 4 音声を収録；約 126 MB',
+  'vits-piper-zh_CN-chaowen-medium-int8': '単一男性音声（中高音）、最小・最速；約 13 MB',
+  'vits-zh-hf-fanchen-wnj': '単一男性音声（中低音）、16 kHz；約 114 MB',
+  'matcha-icefall-zh-baker': '単一女性音声、軽量・高速；HiFiGAN ボコーダー同梱；約 76 MB',
+  'vits-melo-tts-zh_en': '単一女性音声、自然な中英混在読み上げ；約 167 MB',
+};
 
 const _enVoicePackNames = <String, String>{
   'kokoro-int8-multi-lang-v1_1': 'Kokoro Multilingual v1.1 (int8)',

@@ -108,13 +108,24 @@ func stripHTML(s string) string {
 }
 
 func pickLangValue(m map[string]string, lang string) string {
-	isZh := strings.HasPrefix(lang, "zh")
-	if isZh {
-		if v := m["zh"]; v != "" {
-			return v
+	switch NormalizeLang(lang) {
+	case "zh-TW":
+		for _, key := range []string{"zh-tw", "zh-hk", "zh-hant", "zh"} {
+			if v := m[key]; v != "" {
+				return v
+			}
 		}
-		if v := m["zh-hk"]; v != "" {
-			return v
+	case "zh-CN":
+		for _, key := range []string{"zh", "zh-cn", "zh-hans", "zh-hk"} {
+			if v := m[key]; v != "" {
+				return v
+			}
+		}
+	case "ja":
+		for _, key := range []string{"ja", "ja-ro"} {
+			if v := m[key]; v != "" {
+				return v
+			}
 		}
 	}
 	if v := m["en"]; v != "" {

@@ -27,10 +27,7 @@ func AICompleteMetadata(cfg AIConfig, filename, title string, coverData []byte, 
 		return nil, fmt.Errorf("cloud AI not configured")
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are an expert manga/comic/novel metadata specialist. Infer metadata primarily from the cover image (if provided), supplemented by the title and filename as secondary references.
 

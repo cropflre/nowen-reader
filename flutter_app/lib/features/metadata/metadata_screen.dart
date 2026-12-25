@@ -8,6 +8,7 @@ import '../../data/api/comic_api.dart';
 import '../../data/models/comic.dart';
 import '../../widgets/authenticated_image.dart';
 import '../../data/providers/auth_provider.dart';
+import '../../l10n/app_localizations.dart';
 
 // ============================================================
 // 数据源定义
@@ -149,10 +150,11 @@ class _MetadataScreenState extends ConsumerState<MetadataScreen>
       final api = ref.read(metadataApiProvider);
       final isNovel =
           _comic != null && _comic!.isNovel;
+      final lang = AppLocalizations.of(context).apiLangCode;
       final results = await api.searchMetadata(
         query: _searchCtrl.text.trim(),
         sources: _enabledSources,
-        lang: 'zh',
+        lang: lang,
         contentType: isNovel ? 'novel' : 'comic',
       );
       setState(() {
@@ -174,10 +176,11 @@ class _MetadataScreenState extends ConsumerState<MetadataScreen>
     setState(() => _applyingIndex = index);
     try {
       final api = ref.read(metadataApiProvider);
+      final lang = AppLocalizations.of(context).apiLangCode;
       await api.applyMetadata(
         comicId: widget.comicId,
         metadata: _searchResults[index],
-        lang: 'zh',
+        lang: lang,
         overwrite: true,
       );
       setState(() {
@@ -220,9 +223,10 @@ class _MetadataScreenState extends ConsumerState<MetadataScreen>
     try {
       final api = ref.read(metadataApiProvider);
       final isNovel = _comic!.isNovel;
+      final lang = AppLocalizations.of(context).apiLangCode;
       final data = isNovel
-          ? await api.scanNovelMetadata(comicId: widget.comicId, lang: 'zh')
-          : await api.scanMetadata(comicId: widget.comicId, lang: 'zh');
+          ? await api.scanNovelMetadata(comicId: widget.comicId, lang: lang)
+          : await api.scanMetadata(comicId: widget.comicId, lang: lang);
 
       final source = data['source'] as String?;
       if (source != null && source != 'none') {
@@ -1112,8 +1116,9 @@ class _BatchMetadataDialogState extends ConsumerState<BatchMetadataDialog> {
       _failed = 0;
     });
 
+    final lang = AppLocalizations.of(context).apiLangCode;
     _subscription = api
-        .batchScrape(mode: _mode, lang: 'zh')
+        .batchScrape(mode: _mode, lang: lang)
         .listen(
       (event) {
         setState(() {

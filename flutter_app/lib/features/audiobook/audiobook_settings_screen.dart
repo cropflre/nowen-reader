@@ -291,7 +291,7 @@ class _AudioBookSettingsScreenState
                                 'audiobook_active_pack',
                                 {
                                   'name': active.spec.localizedName(
-                                    isEnglish: l10n.isEnglish,
+                                    langCode: l10n.apiLangCode,
                                   ),
                                 },
                               )),

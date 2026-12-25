@@ -27,10 +27,7 @@ func SemanticSearch(cfg AIConfig, query string, candidates []map[string]string, 
 		return nil, fmt.Errorf("cloud AI not configured")
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are a smart library search assistant. The user is searching their personal comic/novel library using natural language.
 

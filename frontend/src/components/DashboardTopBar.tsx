@@ -9,15 +9,16 @@ import {
   Settings,
   LogOut,
   RefreshCw,
-  BookMarked,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTranslation } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme-context";
 import { useAuth } from "@/lib/auth-context";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
+import SiteLogo from "@/components/SiteLogo";
 import UserMenuButton from "@/components/UserMenuButton";
 import SearchIconButton from "@/components/SearchIconButton";
+import LanguageSwitcher from "@/components/LanguageSwitcher";
 
 interface DashboardTopBarProps {
   onUpload?: () => void;
@@ -41,7 +42,7 @@ export default function DashboardTopBar({
   const { user, logout } = useAuth();
   const isAdmin = user?.role === "admin";
   const router = useRouter();
-  const { siteName } = useSiteSettings();
+  const { siteName, siteIcon, iconVersion } = useSiteSettings();
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
@@ -70,10 +71,13 @@ export default function DashboardTopBar({
       <div className="flex min-w-0 items-center gap-3 pr-2">
         {/* 移动端 Logo */}
         <div className="flex min-w-0 lg:hidden items-center gap-2">
-          {siteName ? (
+          <SiteLogo
+            siteIcon={siteIcon}
+            iconVersion={iconVersion}
+            className="h-7 w-7 shrink-0 rounded-lg shadow-sm"
+          />
+          {siteName && (
             <span className="truncate text-sm font-bold text-foreground">{siteName}</span>
-          ) : (
-            <BookMarked className="h-5 w-5 text-accent" />
           )}
         </div>
         <h1 className="hidden lg:block text-sm font-medium text-muted">
@@ -90,9 +94,9 @@ export default function DashboardTopBar({
           <button
             onClick={onScanLibrary}
             disabled={scanning}
-            aria-label={scanning ? "正在扫描书库" : "扫描书库"}
+            aria-label={scanning ? t.navigation.scanningLibrary : t.navigation.scanLibrary}
             className="flex h-10 w-10 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground disabled:opacity-50"
-            title="扫描文库"
+            title={t.navbar.scanLibrary}
           >
             <RefreshCw className={`h-4 w-4 ${scanning ? "animate-spin" : ""}`} />
           </button>
@@ -103,8 +107,8 @@ export default function DashboardTopBar({
           <button
             onClick={onUpload}
             disabled={uploading}
-            aria-label={uploading ? "上传中" : "上传"}
-            title={uploading ? "上传中" : "上传"}
+            aria-label={uploading ? t.navbar.uploading : t.navbar.upload}
+            title={uploading ? t.navbar.uploading : t.navbar.upload}
             className="shell-icon-button"
           >
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
@@ -116,20 +120,23 @@ export default function DashboardTopBar({
           <UserMenuButton user={user} open={menuOpen} onClick={() => setMenuOpen(!menuOpen)} />
 
           {menuOpen && (
-            <div className="absolute right-0 top-full mt-2 w-48 rounded-lg border border-border bg-elevated/95 py-1.5 shadow-xl backdrop-blur-xl animate-modal-in">
+            <div className="absolute right-0 top-full mt-2 w-56 rounded-lg border border-border bg-elevated/95 py-1.5 shadow-xl backdrop-blur-xl animate-modal-in">
               <button
                 onClick={() => { toggleTheme(); setMenuOpen(false); }}
                 className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-foreground hover:bg-card-hover transition-colors"
               >
                 {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-                {theme === "dark" ? "浅色模式" : "深色模式"}
+                {theme === "dark" ? t.navigation.lightMode : t.navigation.darkMode}
               </button>
+              <div className="px-4 py-2">
+                <LanguageSwitcher variant="inline" onSelect={() => setMenuOpen(false)} />
+              </div>
               <button
                 onClick={() => { router.push("/settings"); setMenuOpen(false); }}
                 className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-foreground hover:bg-card-hover transition-colors"
               >
                 <Settings className="h-4 w-4" />
-                设置
+                {t.navigation.settings}
               </button>
               <div className="my-1 border-t border-white/[0.06]" />
               <button
@@ -137,7 +144,7 @@ export default function DashboardTopBar({
                 className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-red-400 hover:bg-red-500/10 transition-colors"
               >
                 <LogOut className="h-4 w-4" />
-                退出登录
+                {t.auth.logout}
               </button>
             </div>
           )}

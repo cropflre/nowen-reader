@@ -75,7 +75,7 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
       _toast(updated!.error!);
     } else if (updated?.installed?.isReady ?? false) {
       _toast(l10n.format('vp_installed_toast', {
-        'name': entry.spec.localizedName(isEnglish: l10n.isEnglish),
+        'name': entry.spec.localizedName(langCode: l10n.apiLangCode),
       }));
     }
   }
@@ -88,7 +88,7 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
         title: Text(l10n.translate('vp_delete_title')),
         content: Text(
           l10n.format('vp_delete_confirm', {
-            'name': entry.spec.localizedName(isEnglish: l10n.isEnglish),
+            'name': entry.spec.localizedName(langCode: l10n.apiLangCode),
           }),
         ),
         actions: [
@@ -152,7 +152,7 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
         speaker.key,
         entry.spec.localizedSpeakerName(
           speaker.key,
-          isEnglish: l10n.isEnglish,
+          langCode: l10n.apiLangCode,
         ),
       ));
     }
@@ -215,7 +215,7 @@ class _VoicePackScreenState extends State<VoicePackScreen> {
       final l10n = AppLocalizations.of(context);
       _toast(l10n.format(
         pack.verified ? 'vp_imported_verified' : 'vp_imported_unverified',
-        {'name': pack.spec.localizedName(isEnglish: l10n.isEnglish)},
+        {'name': pack.spec.localizedName(langCode: l10n.apiLangCode)},
       ));
     } on VoicePackException catch (error) {
       _toast(error.message);
@@ -451,7 +451,7 @@ class _VoicePackCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    entry.spec.localizedName(isEnglish: l10n.isEnglish),
+                    entry.spec.localizedName(langCode: l10n.apiLangCode),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
@@ -463,7 +463,7 @@ class _VoicePackCard extends StatelessWidget {
                   ),
               ],
             ),
-            if (entry.spec.localizedTags(isEnglish: l10n.isEnglish).isNotEmpty)
+            if (entry.spec.localizedTags(langCode: l10n.apiLangCode).isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4, bottom: 2),
                 child: Wrap(
@@ -471,18 +471,18 @@ class _VoicePackCard extends StatelessWidget {
                   runSpacing: 4,
                   children: [
                     for (final tag
-                        in entry.spec.localizedTags(isEnglish: l10n.isEnglish))
+                        in entry.spec.localizedTags(langCode: l10n.apiLangCode))
                       _Tag(tag),
                   ],
                 ),
               ),
             if (entry.spec
-                .localizedDescription(isEnglish: l10n.isEnglish)
+                .localizedDescription(langCode: l10n.apiLangCode)
                 .isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
                 child: Text(
-                    entry.spec.localizedDescription(isEnglish: l10n.isEnglish),
+                    entry.spec.localizedDescription(langCode: l10n.apiLangCode),
                     style: Theme.of(context).textTheme.bodySmall),
               ),
             const SizedBox(height: 6),

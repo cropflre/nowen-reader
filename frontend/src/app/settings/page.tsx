@@ -30,10 +30,11 @@ import {
   ChevronDown,
   Mail,
   Headphones,
+  Download,
   LayoutGrid,
   Settings as SettingsIcon,
 } from "lucide-react";
-import { useLocale, useTranslation } from "@/lib/i18n";
+import { useLocale, useTranslation, SUPPORTED_LOCALES, type Locale } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
 import { formatAppVersion } from "@/lib/version";
 import { useReaderOptions } from "@/hooks/useReaderOptions";
@@ -109,6 +110,11 @@ const NowenEcosystemPanel = dynamic(
   { loading: LoadingSkeleton }
 );
 
+const DownloadPanel = dynamic(
+  () => import("@/components/settings/DownloadPanel").then((mod) => mod.DownloadPanel),
+  { loading: LoadingSkeleton }
+);
+
 /* ── 类型 ── */
 type SettingsTab =
   | "account"
@@ -121,6 +127,7 @@ type SettingsTab =
   | "diagnostics"
   | "reader"
   | "tts"
+  | "download"
   | "ecosystem"
   | "about";
 
@@ -162,6 +169,7 @@ export default function SettingsPage() {
     ...(isAdmin
       ? ["site" as const, "ai" as const, "scan-rules" as const, "users" as const, "libraries" as const, "user-groups" as const, "diagnostics" as const]
       : []),
+    "download",
     "ecosystem",
     "about",
   ];
@@ -190,54 +198,61 @@ export default function SettingsPage() {
   /* ── Tab 定义 ── */
   const groups: TabGroup[] = [
     {
-      title: "个人",
+      title: t.settings.groupPersonal,
       tabs: [
-        { id: "account", label: "我的账户", icon: <UserCog className="h-[18px] w-[18px]" />, desc: "密码、昵称", keywords: ["密码", "昵称", "password", "profile"] },
-        { id: "reader", label: "阅读与显示", icon: <Eye className="h-[18px] w-[18px]" />, desc: "模式、方向、隐私、语言", keywords: ["reader", "reading", "page", "zoom", "direction", "animation", "progress", "novel", "scroll", "阅读器", "阅读", "漫画", "小说", "滚动", "长条", "方向", "缩放", "翻页", "模式", "进度", "隐私", "成人", "封面", "语言", "中文", "英文"] },
-        { id: "tts", label: "听书语音", icon: <Headphones className="h-[18px] w-[18px]" />, desc: isAdmin ? "神经语音、多角色、试听与服务配置" : "神经语音、多角色、试听", keywords: ["听书", "朗读", "语音", "配音", "音色", "多角色", "试听", "TTS", "tts", "speech", "voice", "Edge", "OpenAI", "CosyVoice"] },
+        { id: "account", label: t.settings.tabAccount, icon: <UserCog className="h-[18px] w-[18px]" />, desc: t.settings.tabAccountDesc, keywords: ["密码", "昵称", "password", "profile", "密碼", "帳號", "アカウント"] },
+        { id: "reader", label: t.settings.tabReader, icon: <Eye className="h-[18px] w-[18px]" />, desc: t.settings.tabReaderDesc, keywords: ["reader", "reading", "page", "zoom", "direction", "animation", "progress", "novel", "scroll", "阅读器", "阅读", "漫画", "小说", "滚动", "长条", "方向", "缩放", "翻页", "模式", "进度", "隐私", "成人", "封面", "语言", "中文", "英文", "繁体", "日语", "繁體", "日本語", "language"] },
+        { id: "tts", label: t.settings.tabTts, icon: <Headphones className="h-[18px] w-[18px]" />, desc: isAdmin ? t.settings.tabTtsDescAdmin : t.settings.tabTtsDesc, keywords: ["听书", "朗读", "语音", "配音", "音色", "多角色", "试听", "TTS", "tts", "speech", "voice", "Edge", "OpenAI", "CosyVoice", "聽書", "読み上げ"] },
       ],
     },
     {
-      title: "站点",
+      title: t.settings.groupSite,
       tabs: [
         ...(isAdmin
           ? [
-              { id: "site" as const, label: "站点配置", icon: <Globe className="h-[18px] w-[18px]" />, desc: "名称、识别、元数据", keywords: ["站点", "名称", "图标", "识别", "电子书", "缩略图", "刮削", "元数据", "默认语言", "site"] },
+              { id: "site" as const, label: t.settings.tabSite, icon: <Globe className="h-[18px] w-[18px]" />, desc: t.settings.tabSiteDesc, keywords: ["站点", "名称", "图标", "识别", "电子书", "缩略图", "刮削", "元数据", "默认语言", "site", "站點", "サイト"] },
             ]
           : []),
       ],
     },
     {
-      title: "书库与权限",
+      title: t.settings.groupLibraryAccess,
       tabs: [
         ...(isAdmin
           ? [
-              { id: "libraries" as const, label: "书库管理", icon: <BookOpen className="h-[18px] w-[18px]" />, desc: "目录、权限、公开策略", keywords: ["书库", "目录", "权限", "library"] },
-              { id: "users" as const, label: "用户管理", icon: <Users className="h-[18px] w-[18px]" />, desc: "账号、角色、注册策略", keywords: ["用户", "账号", "角色", "user", "role"] },
-              { id: "user-groups" as const, label: "权限组", icon: <Users className="h-[18px] w-[18px]" />, desc: "批量管理用户书库权限", keywords: ["权限组", "用户组", "权限", "group"] },
+              { id: "libraries" as const, label: t.settings.tabLibraries, icon: <BookOpen className="h-[18px] w-[18px]" />, desc: t.settings.tabLibrariesDesc, keywords: ["书库", "目录", "权限", "library", "書庫", "ライブラリ"] },
+              { id: "users" as const, label: t.settings.tabUsers, icon: <Users className="h-[18px] w-[18px]" />, desc: t.settings.tabUsersDesc, keywords: ["用户", "账号", "角色", "user", "role", "使用者", "ユーザー"] },
+              { id: "user-groups" as const, label: t.settings.tabUserGroups, icon: <Users className="h-[18px] w-[18px]" />, desc: t.settings.tabUserGroupsDesc, keywords: ["权限组", "用户组", "权限", "group", "權限群組", "グループ"] },
             ]
           : []),
       ],
     },
     {
-      title: "自动化",
+      title: t.settings.groupAutomation,
       tabs: [
         ...(isAdmin
           ? [
-              { id: "ai" as const, label: "AI 服务", icon: <Brain className="h-[18px] w-[18px]" />, desc: "模型、连接与用量", keywords: ["AI", "模型", "服务", "连接", "云端", "本地", "llama", "用量"] },
-              { id: "scan-rules" as const, label: "扫描自动化", icon: <Wand2 className="h-[18px] w-[18px]" />, desc: "识别、归类与目录整理", keywords: ["扫描", "规则", "归类", "目录", "硬链接", "过滤", "scan", "rules"] },
+              { id: "ai" as const, label: t.settings.tabAi, icon: <Brain className="h-[18px] w-[18px]" />, desc: t.settings.tabAiDesc, keywords: ["AI", "模型", "服务", "连接", "云端", "本地", "llama", "用量"] },
+              { id: "scan-rules" as const, label: t.settings.tabScanRules, icon: <Wand2 className="h-[18px] w-[18px]" />, desc: t.settings.tabScanRulesDesc, keywords: ["扫描", "规则", "归类", "目录", "硬链接", "过滤", "scan", "rules", "掃描", "スキャン"] },
             ]
           : []),
       ],
     },
     {
-      title: "系统",
+      title: t.settings.groupSystem,
       tabs: [
         ...(isAdmin
           ? [
-              { id: "diagnostics" as const, label: "系统诊断", icon: <Shield className="h-[18px] w-[18px]" />, desc: "环境检查、权限、工具", keywords: ["诊断", "检查", "权限", "diagnostics"] },
+              { id: "diagnostics" as const, label: t.settings.tabDiagnostics, icon: <Shield className="h-[18px] w-[18px]" />, desc: t.settings.tabDiagnosticsDesc, keywords: ["诊断", "检查", "权限", "diagnostics", "診斷", "診断"] },
             ]
           : []),
+        {
+          id: "download",
+          label: t.download?.navTitle || "客户端下载",
+          icon: <Download className="h-[18px] w-[18px]" />,
+          desc: t.download?.navDesc || "移动端、桌面端与 Docker 部署",
+          keywords: ["下载", "客户端", "客户端下载", "安卓", "手机", "apk", "android", "ios", "windows", "macos", "linux", "fpk", "docker", "download", "client", "app", "下載", "ダウンロード"],
+        },
         {
           id: "ecosystem",
           label: t.ecosystem.title,
@@ -245,7 +260,7 @@ export default function SettingsPage() {
           desc: t.ecosystem.navDescription,
           keywords: ["生态", "弄文笔记", "弄文影视", "弄文书签", "微信小程序", "ecosystem", "note", "video", "bookmark", "wechat", "mini program"],
         },
-        { id: "about", label: t.settings?.about || "关于", icon: <Info className="h-[18px] w-[18px]" />, desc: t.settings?.aboutDesc || "版本与项目信息", keywords: ["关于", "版本", "about", "version"] },
+        { id: "about", label: t.settings?.about || "关于", icon: <Info className="h-[18px] w-[18px]" />, desc: t.settings?.aboutDesc || "版本与项目信息", keywords: ["关于", "版本", "官网", "推特", "twitter", "x", "NowenLabs", "about", "version", "website", "關於"] },
       ],
     },
   ];
@@ -306,6 +321,7 @@ export default function SettingsPage() {
       {activeTab === "diagnostics" && <NASDiagnosticsPanel />}
       {activeTab === "reader" && <ReaderPreferencesPanel />}
       {activeTab === "tts" && <TtsSettingsPanel />}
+      {activeTab === "download" && <DownloadPanel />}
       {activeTab === "ecosystem" && <NowenEcosystemPanel />}
       {activeTab === "about" && <AboutPanel />}
     </div>
@@ -318,11 +334,11 @@ export default function SettingsPage() {
   const displayedPanel = searchQuery.trim() ? (
     <div className="max-w-2xl space-y-4">
       <div>
-        <h2 className="text-base font-semibold text-foreground">搜索结果</h2>
+        <h2 className="text-base font-semibold text-foreground">{t.settings.searchResults}</h2>
         <p className="mt-1 text-sm text-muted">
           {searchResultTabs.length > 0
-            ? `找到 ${searchResultTabs.length} 个相关设置分类`
-            : `没有找到与“${searchQuery.trim()}”相关的设置`}
+            ? t.settings.searchResultCount.replace("{count}", String(searchResultTabs.length))
+            : t.settings.noSearchResults}
         </p>
       </div>
       {searchResultTabs.length > 0 ? (
@@ -346,7 +362,7 @@ export default function SettingsPage() {
         </div>
       ) : (
         <div className="rounded-lg border border-dashed border-border px-6 py-12 text-center text-sm text-muted">
-          请尝试搜索“隐私”“缩略图”“权限”或“扫描”等具体功能。
+          {t.common.tryDifferentKeywords}
         </div>
       )}
     </div>
@@ -356,10 +372,10 @@ export default function SettingsPage() {
     <>
       <PageHeader
         title={t.settings?.title || "设置"}
-        description="管理账户、书库与系统偏好"
+        description={t.settings.tabAccountDesc}
         icon={SettingsIcon}
         actions={<SearchIconButton query={searchQuery} onChange={setSearchQuery}
-          label="搜索设置" inputLabel="设置搜索关键词" placeholder="搜索设置" />}
+          label={t.settings.searchPlaceholder} inputLabel={t.settings.searchPlaceholder} placeholder={t.settings.searchPlaceholder} />}
       />
 
       <section className="sm:hidden">
@@ -394,7 +410,7 @@ export default function SettingsPage() {
               </section>
             ))}
             {searchQuery && !hasSearchResults && (
-              <div className="py-10 text-center text-sm text-muted">没有匹配的设置项</div>
+              <div className="py-10 text-center text-sm text-muted">{t.settings.noSearchResults}</div>
             )}
           </div>
         ) : (
@@ -407,7 +423,7 @@ export default function SettingsPage() {
                   setSearchQuery("");
                   router.replace("/settings");
                 }}
-                aria-label="返回设置列表"
+                aria-label={t.settings.backToSettings}
                 className="flex h-10 w-10 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card hover:text-foreground"
               >
                 <ArrowLeft className="h-5 w-5" />
@@ -485,12 +501,12 @@ export default function SettingsPage() {
           {searchQuery && !hasSearchResults && (
             <div className="flex flex-col items-center justify-center py-12 text-center">
               <Search className="h-8 w-8 text-muted/20 mb-2" />
-              <p className="text-sm text-muted/50">没有匹配的设置项</p>
+              <p className="text-sm text-muted/50">{t.settings.noSearchResults}</p>
               <button
                 onClick={() => setSearchQuery("")}
                 className="mt-2 min-h-10 text-xs text-accent transition-colors hover:underline"
               >
-                清除搜索
+                {t.common.cancel}
               </button>
             </div>
           )}
@@ -507,6 +523,7 @@ export default function SettingsPage() {
 }
 /* ── Reader Preferences Panel ── */
 function ReaderPreferencesPanel() {
+  const t = useTranslation();
   const { user } = useAuth();
   const { options, updateOptions, loaded } = useReaderOptions();
   const { locale, setLocale } = useLocale();
@@ -619,8 +636,8 @@ function ReaderPreferencesPanel() {
             <Eye className="h-4 w-4" />
           </span>
           <div>
-            <h2 className="text-base font-semibold text-foreground">阅读与显示</h2>
-            <p className="text-xs text-muted">这些个人偏好会保存到当前浏览器，并在修改后立即生效。</p>
+            <h2 className="text-base font-semibold text-foreground">{t.settings.readerPrefsTitle}</h2>
+            <p className="text-xs text-muted">{t.settings.readerPrefsDesc}</p>
           </div>
         </div>
       </div>
@@ -629,20 +646,20 @@ function ReaderPreferencesPanel() {
         <div className="divide-y divide-border/25">
           <div id="reader-mode" className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div>
-              <div className="text-sm font-medium text-foreground">漫画默认阅读模式</div>
-              <div className="text-xs text-muted">仅对漫画生效：选择单页、双页或长条滚动模式。</div>
+              <div className="text-sm font-medium text-foreground">{t.settings.comicMode}</div>
+              <div className="text-xs text-muted">{t.settings.comicModeDesc}</div>
             </div>
             <select value={modeUI} onChange={(e) => handleModeChange(e.target.value)} className="h-9 w-full rounded-lg border border-border/50 bg-card/60 px-3 text-sm outline-none focus:border-accent/40 sm:w-56">
-              <option value="single">单页模式</option>
-              <option value="double">双页模式</option>
-              <option value="webtoon">长条滚动</option>
+              <option value="single">{t.siteSettings.modeSingle}</option>
+              <option value="double">{t.siteSettings.modeDouble}</option>
+              <option value="webtoon">{t.siteSettings.modeWebtoon}</option>
             </select>
           </div>
 
           <div id="novel-page-mode" className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div>
-              <div className="text-sm font-medium text-foreground">小说默认阅读模式</div>
-              <div className="text-xs text-muted">仅对网页端小说生效，默认上下滚动（长条滚动），与手机 App 翻页方式互不覆盖。</div>
+              <div className="text-sm font-medium text-foreground">{t.settings.novelMode}</div>
+              <div className="text-xs text-muted">{t.settings.novelModeDesc}</div>
             </div>
             <select
               value={novelPageMode}
@@ -651,17 +668,17 @@ function ReaderPreferencesPanel() {
               }}
               className="h-9 w-full rounded-lg border border-border/50 bg-card/60 px-3 text-sm outline-none focus:border-accent/40 sm:w-56"
             >
-              <option value="scroll">上下滚动（长条滚动，推荐）</option>
-              <option value="swipe">左右翻页</option>
-              <option value="realistic">仿真翻页</option>
+              <option value="scroll">{t.settings.novelScroll}</option>
+              <option value="swipe">{t.settings.novelSwipe}</option>
+              <option value="realistic">{t.settings.novelRealistic}</option>
             </select>
           </div>
 
           {/* Direction */}
           <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div>
-              <div className="text-sm font-medium text-foreground">漫画默认阅读方向</div>
-              <div className="text-xs text-muted">仅对漫画生效：控制漫画翻页的主要阅读流向。</div>
+              <div className="text-sm font-medium text-foreground">{t.settings.comicDirection}</div>
+              <div className="text-xs text-muted">{t.settings.comicDirectionDesc}</div>
             </div>
             <select
               value={directionUI}
@@ -669,54 +686,54 @@ function ReaderPreferencesPanel() {
               onChange={(e) => handleDirectionChange(e.target.value)}
               className="h-9 w-full rounded-lg border border-border/50 bg-card/60 px-3 text-sm outline-none focus:border-accent/40 disabled:opacity-50 sm:w-56"
             >
-              <option value="ltr">从左到右</option>
-              <option value="rtl">从右到左</option>
+              <option value="ltr">{t.readerOptions.ltr}</option>
+              <option value="rtl">{t.readerOptions.rtl}</option>
             </select>
           </div>
 
           {/* Zoom */}
           <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div>
-              <div className="text-sm font-medium text-foreground">漫画默认缩放模式</div>
-              <div className="text-xs text-muted">仅对漫画生效：决定打开漫画阅读器时的默认页面适配方式。</div>
+              <div className="text-sm font-medium text-foreground">{t.settings.comicZoom}</div>
+              <div className="text-xs text-muted">{t.settings.comicZoomDesc}</div>
             </div>
             <select
               value={zoomUI}
               onChange={(e) => handleZoomChange(e.target.value)}
               className="h-9 w-full rounded-lg border border-border/50 bg-card/60 px-3 text-sm outline-none focus:border-accent/40 sm:w-56"
             >
-              <option value="fit-width">适应宽度</option>
-              <option value="fit-height">适应高度</option>
-              <option value="original">原始大小</option>
+              <option value="fit-width">{t.settings.zoomFitWidth}</option>
+              <option value="fit-height">{t.settings.zoomFitHeight}</option>
+              <option value="original">{t.settings.zoomOriginal}</option>
             </select>
           </div>
 
           {/* Page flip effect */}
           <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div>
-              <div className="text-sm font-medium text-foreground">超级仿真翻页</div>
-              <div className="text-xs text-muted">支持单页卷曲与双页实体书摊开，移动端和桌面端均可实时跟手拖拽翻页（长条、PDF 与减少动态效果模式下自动回退）。</div>
+              <div className="text-sm font-medium text-foreground">{t.settings.pageFlipEffect}</div>
+              <div className="text-xs text-muted">{t.settings.pageFlipEffectDesc}</div>
             </div>
             <select
               value={options.pageFlipEffect}
               onChange={(e) => updateOptions({ pageFlipEffect: e.target.value as "none" | "realistic" })}
               className="h-9 w-full rounded-lg border border-border/50 bg-card/60 px-3 text-sm outline-none transition-colors focus:border-accent/50 sm:w-56"
             >
-              <option value="none">关闭</option>
-              <option value="realistic">超级仿真翻页</option>
+              <option value="none">{t.settings.flipOff}</option>
+              <option value="realistic">{t.settings.flipRealistic}</option>
             </select>
           </div>
 
           {options.pageFlipEffect === "realistic" && (
             <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <div>
-                <div className="text-sm font-medium text-foreground">翻页纸张音效</div>
-                <div className="text-xs text-muted">仿真翻页时播放实时合成的纸张摩擦与落页音效。</div>
+                <div className="text-sm font-medium text-foreground">{t.settings.pageFlipSound}</div>
+                <div className="text-xs text-muted">{t.settings.pageFlipSoundDesc}</div>
               </div>
               <button
                 type="button"
                 role="switch"
-                aria-label="翻页纸张音效"
+                aria-label={t.settings.pageFlipSound}
                 aria-checked={options.pageFlipSound ?? true}
                 onClick={() => updateOptions({ pageFlipSound: !(options.pageFlipSound ?? true) })}
                 className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${(options.pageFlipSound ?? true) ? "bg-accent" : "bg-muted/30"}`}
@@ -728,7 +745,7 @@ function ReaderPreferencesPanel() {
 
           {/* Toggle: progress tracking */}
           {[
-            { label: "自动保存阅读进度", desc: "跟踪并自动记录最后阅读位置，下次打开继续阅读。", checked: options.progressTracking, onChange: (v: boolean) => updateOptions({ progressTracking: v }) },
+            { label: t.settings.autoProgress, desc: t.settings.autoProgressDesc, checked: options.progressTracking, onChange: (v: boolean) => updateOptions({ progressTracking: v }) },
           ].map((item) => (
             <div key={item.label} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <div>
@@ -753,21 +770,28 @@ function ReaderPreferencesPanel() {
 
           <div id="display-language" className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div>
-              <div className="text-sm font-medium text-foreground">界面语言</div>
-              <div className="text-xs text-muted">只影响当前浏览器中的界面文字。</div>
+              <div className="text-sm font-medium text-foreground">{t.settings.displayLanguage}</div>
+              <div className="text-xs text-muted">{t.settings.displayLanguageDesc}</div>
             </div>
-            <select value={locale} onChange={(e) => setLocale(e.target.value as "zh-CN" | "en")} className="h-9 w-full rounded-lg border border-border/50 bg-card/60 px-3 text-sm outline-none focus:border-accent/40 sm:w-56">
-              <option value="zh-CN">中文</option>
-              <option value="en">English</option>
+            <select
+              value={locale}
+              onChange={(e) => setLocale(e.target.value as Locale)}
+              className="h-9 w-full rounded-lg border border-border/50 bg-card/60 px-3 text-sm outline-none focus:border-accent/40 sm:w-56"
+            >
+              {SUPPORTED_LOCALES.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
 
           <div id="privacy-mode" className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div>
-              <div className="text-sm font-medium text-foreground">隐私模式</div>
-              <div className="text-xs text-muted">在书库中模糊成人内容封面。</div>
+              <div className="text-sm font-medium text-foreground">{t.settings.privacyMode}</div>
+              <div className="text-xs text-muted">{t.settings.privacyModeDesc}</div>
             </div>
-            <button type="button" role="switch" aria-label="隐私模式" aria-checked={privacyEnabled} onClick={togglePrivacy} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${privacyEnabled ? "bg-accent" : "bg-muted/40"}`}>
+            <button type="button" role="switch" aria-label={t.settings.privacyMode} aria-checked={privacyEnabled} onClick={togglePrivacy} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${privacyEnabled ? "bg-accent" : "bg-muted/40"}`}>
               <span aria-hidden className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${privacyEnabled ? "translate-x-5" : "translate-x-0"}`} />
             </button>
           </div>
@@ -775,10 +799,10 @@ function ReaderPreferencesPanel() {
           {privacyEnabled && (
             <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <div>
-                <div className="text-sm font-medium text-foreground">模糊成人封面</div>
-                <div className="text-xs text-muted">匹配 R18 或 NSFW 标签的封面会被模糊。</div>
+                <div className="text-sm font-medium text-foreground">{t.settings.blurNsfw}</div>
+                <div className="text-xs text-muted">{t.settings.blurNsfwDesc}</div>
               </div>
-              <button type="button" role="switch" aria-label="模糊成人封面" aria-checked={blurNSFW} onClick={toggleBlur} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${blurNSFW ? "bg-accent" : "bg-muted/40"}`}>
+              <button type="button" role="switch" aria-label={t.settings.blurNsfw} aria-checked={blurNSFW} onClick={toggleBlur} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${blurNSFW ? "bg-accent" : "bg-muted/40"}`}>
                 <span aria-hidden className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${blurNSFW ? "translate-x-5" : "translate-x-0"}`} />
               </button>
             </div>
@@ -795,10 +819,10 @@ function ReaderPreferencesPanel() {
               }`}
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              {resetConfirm ? "确认恢复默认设置" : "恢复默认阅读器设置"}
+              {resetConfirm ? t.settings.confirmResetDefaults : t.settings.resetDefaults}
             </button>
             {resetConfirm && (
-              <button onClick={() => setResetConfirm(false)} className="text-xs text-muted hover:text-foreground">取消</button>
+              <button onClick={() => setResetConfirm(false)} className="text-xs text-muted hover:text-foreground">{t.common.cancel}</button>
             )}
           </div>
         </div>
@@ -838,7 +862,7 @@ function AboutPanel() {
     { icon: <FileText className="h-4 w-4" />, label: "Comics", value: "ZIP/CBZ/RAR/CBR/7Z/PDF/AZW3" },
     { icon: <BookOpen className="h-4 w-4" />, label: "Novels", value: "TXT/EPUB/MOBI/AZW3" },
     { icon: <Sparkles className="h-4 w-4" />, label: "AI", value: "OpenAI / 国内大模型" },
-    { icon: <Globe className="h-4 w-4" />, label: "i18n", value: "中文 / English / 日本語" },
+    { icon: <Globe className="h-4 w-4" />, label: "i18n", value: t.settings.aboutI18nLanguages },
   ];
 
   return (
@@ -856,7 +880,7 @@ function AboutPanel() {
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap justify-center">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-3 py-1 text-xs font-medium text-accent" title="当前版本">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-3 py-1 text-xs font-medium text-accent" title={t.settings.aboutCurrentVersion}>
               <Sparkles className="h-3 w-3" />
               {formatAppVersion(versionInfo?.version)}
             </span>
@@ -870,7 +894,7 @@ function AboutPanel() {
             <div className="flex items-center gap-3 text-[11px] text-muted/60">
               <span className="inline-flex items-center gap-1">
                 <Server className="h-3 w-3" />
-                运行时间: {versionInfo.uptime}
+                {t.settings.aboutUptime}: {versionInfo.uptime}
               </span>
               {versionInfo.runtime && (
                 <span className="inline-flex items-center gap-1">
@@ -880,6 +904,31 @@ function AboutPanel() {
               )}
             </div>
           )}
+          {/* 快捷官方直达入口条 — 与 nowen-note 保持一致 */}
+          <div className="mt-1 flex w-full flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t border-border/60 pt-3.5">
+            <a
+              href="https://nowen.cn/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs text-muted transition-colors hover:text-accent"
+            >
+              <Globe className="h-3 w-3 shrink-0" aria-hidden="true" />
+              {t.settings?.aboutWebsite || "Nowen 官网"}
+              <ExternalLink className="h-[11px] w-[11px] shrink-0" aria-hidden="true" />
+            </a>
+            <a
+              href="https://x.com/NowenLabs"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs text-muted transition-colors hover:text-accent"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="shrink-0">
+                <path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.64 7.584H.47l8.6-9.835L0 1.154h7.594l5.243 6.932 6.064-6.933ZM17.61 20.644h2.039L6.488 3.24H4.3l13.31 17.403Z" />
+              </svg>
+              {t.settings?.aboutOfficialX || "官方 X"} · @NowenLabs
+              <ExternalLink className="h-[11px] w-[11px] shrink-0" aria-hidden="true" />
+            </a>
+          </div>
         </div>
       </div>
 
@@ -910,13 +959,13 @@ function AboutPanel() {
             <Globe className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <div className="text-sm font-medium text-foreground">Nowen 开源实验室</div>
-            <div className="mt-0.5 text-xs leading-relaxed text-muted">扫码关注公众号，获取 Nowen 最新动态。</div>
+            <div className="text-sm font-medium text-foreground">{t.settings.aboutCommunityName}</div>
+            <div className="mt-0.5 text-xs leading-relaxed text-muted">{t.settings.aboutCommunityDesc}</div>
           </div>
         </div>
         <img
           src={communityQr}
-          alt="Nowen 开源实验室公众号二维码"
+          alt={t.settings.aboutCommunityName}
           className="h-28 w-28 self-center rounded-lg bg-white object-contain p-1 sm:self-auto"
           loading="lazy"
           draggable={false}
@@ -935,12 +984,12 @@ function AboutPanel() {
             <Sparkles className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <div className="text-sm font-medium text-foreground">更新日志</div>
-            <div className="mt-0.5 text-xs text-muted">查看本版新功能与历次修复</div>
+            <div className="text-sm font-medium text-foreground">{t.settings.aboutChangelog}</div>
+            <div className="mt-0.5 text-xs text-muted">{t.settings.aboutChangelogDesc}</div>
           </div>
         </div>
         <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted transition-colors group-hover:text-accent">
-          查看更新
+          {t.settings.aboutViewChangelog}
           <ExternalLink className="h-3 w-3" />
         </span>
       </a>
@@ -955,12 +1004,12 @@ function AboutPanel() {
             <Mail className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <div className="text-sm font-medium text-foreground">意见与 Bug 反馈</div>
-            <div className="mt-0.5 text-xs leading-relaxed text-muted">遇到问题或有功能建议，欢迎通过邮件联系我们。</div>
+            <div className="text-sm font-medium text-foreground">{t.settings.aboutFeedback}</div>
+            <div className="mt-0.5 text-xs leading-relaxed text-muted">{t.settings.aboutFeedbackDesc}</div>
             <div className="mt-1 text-[11px] text-muted/70">{feedbackEmail}</div>
           </div>
         </div>
-        <span className="shrink-0 text-xs text-muted">发送邮件</span>
+        <span className="shrink-0 text-xs text-muted">{t.settings.aboutSendEmail}</span>
       </a>
 
       {/* 加入 QQ 群反馈 */}
@@ -970,14 +1019,14 @@ function AboutPanel() {
             <Users className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <div className="text-sm font-medium text-foreground">加入 QQ 群反馈</div>
-            <div className="mt-0.5 text-xs leading-relaxed text-muted">扫码加入 nowen 开发群，也可搜索群号加入。</div>
-            <div className="mt-1 text-xs font-medium text-foreground">QQ群：{feedbackQqGroupNumber}</div>
+            <div className="text-sm font-medium text-foreground">{t.settings.aboutQqGroup}</div>
+            <div className="mt-0.5 text-xs leading-relaxed text-muted">{t.settings.aboutQqGroupDesc}</div>
+            <div className="mt-1 text-xs font-medium text-foreground">{t.settings.aboutQqGroupLabel}{feedbackQqGroupNumber}</div>
           </div>
         </div>
         <img
           src={qqGroupQr}
-          alt={`Nowen 开发群 QQ 群 ${feedbackQqGroupNumber} 二维码`}
+          alt={`Nowen QQ ${feedbackQqGroupNumber}`}
           className="h-28 w-28 self-center rounded-lg bg-white object-contain p-1 sm:self-auto"
           loading="lazy"
           draggable={false}
@@ -998,12 +1047,12 @@ function AboutPanel() {
               <Heart className="h-4 w-4" />
             </span>
             <div className="min-w-0">
-              <div className="text-sm font-medium text-foreground">支持作者</div>
-              <div className="mt-0.5 text-xs leading-relaxed text-muted">如果这个项目对你有帮助，欢迎请作者喝杯咖啡 ☕</div>
+              <div className="text-sm font-medium text-foreground">{t.settings.aboutSponsor}</div>
+              <div className="mt-0.5 text-xs leading-relaxed text-muted">{t.settings.aboutSponsorDesc}</div>
             </div>
           </div>
           <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted">
-            {showSponsor ? "收起赞赏码" : "展开赞赏码"}
+            {showSponsor ? t.settings.aboutHideSponsor : t.settings.aboutShowSponsor}
             <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showSponsor ? "rotate-180" : ""}`} />
           </span>
         </button>
@@ -1012,22 +1061,22 @@ function AboutPanel() {
             <div className="flex flex-col items-center gap-2 rounded-lg border border-border/50 bg-card p-3">
               <img
                 src={wechatSponsorQr}
-                alt="微信赞赏码"
+                alt={t.settings.aboutWechatSponsor}
                 className="h-40 w-40 rounded-lg bg-white object-contain p-1"
                 loading="lazy"
                 draggable={false}
               />
-              <span className="text-xs font-medium text-foreground">微信赞赏</span>
+              <span className="text-xs font-medium text-foreground">{t.settings.aboutWechatSponsor}</span>
             </div>
             <div className="flex flex-col items-center gap-2 rounded-lg border border-border/50 bg-card p-3">
               <img
                 src={alipaySponsorQr}
-                alt="支付宝赞赏码"
+                alt={t.settings.aboutAlipaySponsor}
                 className="h-40 w-40 rounded-lg bg-white object-contain p-1"
                 loading="lazy"
                 draggable={false}
               />
-              <span className="text-xs font-medium text-foreground">支付宝赞赏</span>
+              <span className="text-xs font-medium text-foreground">{t.settings.aboutAlipaySponsor}</span>
             </div>
           </div>
         )}

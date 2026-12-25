@@ -1414,7 +1414,7 @@ class _PageTranslationSheetState extends State<_PageTranslationSheet> {
     super.dispose();
   }
 
-  String _targetLang(AppLocalizations l10n) => l10n.isEnglish ? 'en' : 'zh';
+  String _targetLang(AppLocalizations l10n) => l10n.apiLangCode;
 
   String _cacheKey(String targetLang) =>
       '${widget.pageIndex}|$_sourceLang|$targetLang';

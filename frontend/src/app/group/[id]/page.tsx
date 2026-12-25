@@ -307,7 +307,7 @@ export default function GroupDetailPage() {
     setAiCategoryLoading(true);
     setAiSuggestedCategories([]);
     try {
-      const result = await aiSuggestGroupCategories(group.id, locale === "en" ? "en" : "zh");
+      const result = await aiSuggestGroupCategories(group.id, locale);
       if (result?.success && result.suggestedCategories?.length > 0) {
         setAiSuggestedCategories(result.suggestedCategories);
       } else {
@@ -390,7 +390,7 @@ export default function GroupDetailPage() {
     setAiSuggestedTags([]);
     setAiSelectedTags(new Set());
     try {
-      const result = await aiSuggestGroupTags(group.id, locale === "en" ? "en" : "zh");
+      const result = await aiSuggestGroupTags(group.id, locale);
       if (result?.success && result.suggestedTags?.length > 0) {
         setAiSuggestedTags(result.suggestedTags);
         setAiSelectedTags(new Set(result.suggestedTags));

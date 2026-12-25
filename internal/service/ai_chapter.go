@@ -49,10 +49,7 @@ func SummarizeChapter(cfg AIConfig, comicID string, chapterIndex int, chapterTit
 		return nil, fmt.Errorf("cloud AI not configured")
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are a concise book summarizer. Summarize the given novel chapter in %s.
 

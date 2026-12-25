@@ -15,10 +15,7 @@ func GenerateReadingInsight(cfg AIConfig, statsData map[string]interface{}, targ
 		return fmt.Errorf("cloud AI not configured")
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are a friendly and insightful reading analyst. Based on the user's reading statistics data, generate a personalized reading insight report in %s.
 

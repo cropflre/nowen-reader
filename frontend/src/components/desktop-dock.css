@@ -8,9 +8,10 @@
   .desktop-brand { position: fixed; z-index: 50; top: 0; left: 0; display: flex; align-items: center; gap: 10px; width: var(--desktop-brand-width); height: 64px; padding: 16px 24px; border-bottom: 1px solid #ffffff0f; background: #0d0f141a; -webkit-backdrop-filter: blur(24px) saturate(1.08); backdrop-filter: blur(24px) saturate(1.08); color: #edf1f7; letter-spacing: 0; }
   .desktop-dock { position: fixed; z-index: 40; left: 16px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 12px; width: 72px; height: min(560px, calc(100dvh - 160px)); padding: 8px; border: 1px solid #ffffff16; border-radius: 8px; background: #10131933; -webkit-backdrop-filter: blur(24px) saturate(1.08); backdrop-filter: blur(24px) saturate(1.08); box-shadow: 0 12px 36px #00000026, inset 0 1px 0 #ffffff08; letter-spacing: 0; }
 }
-.desktop-brand-icon { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 6px; color: #fff; background: #3b82f6; box-shadow: 0 3px 10px #3b82f626; }
+.desktop-brand-icon { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 7px; overflow: hidden; background: transparent; box-shadow: 0 3px 10px #3b82f626; }
 .desktop-brand-icon.has-custom-icon { background: transparent; box-shadow: none; }
-.desktop-brand-icon img { width: 28px; height: 28px; object-fit: contain; }
+.desktop-brand-icon img { width: 28px; height: 28px; object-fit: cover; }
+.desktop-brand-icon.has-custom-icon img { object-fit: contain; }
 .desktop-brand-icon svg { width: 17px; height: 17px; }
 .desktop-brand-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; line-height: 20px; }
 .desktop-brand:focus-visible { outline: 2px solid #94baff; outline-offset: -4px; }

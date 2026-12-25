@@ -3,7 +3,6 @@
 import { useState, useRef, useEffect, useCallback, type ReactNode } from "react";
 import {
   Upload,
-  BookMarked,
   Loader2,
   Sun,
   Moon,
@@ -26,7 +25,7 @@ import UserMenuButton from "@/components/UserMenuButton";
 import SearchIconButton from "@/components/SearchIconButton";
 import { useScraperStore } from "@/hooks/useScraperStore";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
-import { apiPath } from "@/lib/base-path";
+import SiteLogo from "@/components/SiteLogo";
 
 interface NavbarProps {
   searchQuery: string;
@@ -75,13 +74,12 @@ export default function Navbar({
           className={`flex min-w-0 items-center gap-2 sm:gap-2.5 shrink-0 rounded-lg transition-opacity hover:opacity-80 ${withinShell ? "lg:hidden" : ""}`}
           title={t.navbar?.backToDashboard || "返回仪表盘"}
         >
-          {siteIcon ? (
-            <img src={apiPath(`/api/site-settings/icon?t=${iconVersion}`)} alt="Site Icon" className={`h-7 w-7 sm:h-8 sm:w-8 rounded-lg object-contain ${withinShell ? "lg:hidden" : ""}`} />
-          ) : (
-            <div className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg bg-accent shadow-lg shadow-accent/20 ${withinShell ? "lg:hidden" : ""}`}>
-              <BookMarked className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-white" />
-            </div>
-          )}
+          <SiteLogo
+            siteIcon={siteIcon}
+            iconVersion={iconVersion}
+            alt="Site Icon"
+            className={`h-7 w-7 sm:h-8 sm:w-8 rounded-lg shadow-md shadow-accent/15 ${withinShell ? "lg:hidden" : ""}`}
+          />
           <span className="hidden sm:inline min-w-0 truncate text-xs lg:text-sm font-bold text-foreground">
             {siteName}
           </span>
@@ -314,9 +312,9 @@ function MoreMenu({
           </button>
 
           {/* 语言切换 */}
-          <div className="w-full px-3 py-2.5 flex items-center gap-2.5 text-sm text-muted">
-            <Globe className="h-4 w-4 shrink-0" />
-            <LanguageSwitcher variant="inline" />
+          <div className="w-full px-3 py-2.5 flex items-start gap-2.5 text-sm text-muted">
+            <Globe className="h-4 w-4 shrink-0 mt-0.5" />
+            <LanguageSwitcher variant="inline" onSelect={() => setOpen(false)} />
           </div>
 
           {/* 分隔线 */}

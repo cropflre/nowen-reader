@@ -197,7 +197,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
       );
     }
-    final sep = l10n.isEnglish ? ', ' : '，';
+    final sep = l10n.isEnglish
+        ? ', '
+        : l10n.isJapanese
+            ? '、'
+            : '，';
     final desc = l10n.format('batch_delete_desc', {
       'parts': parts.join(sep),
       'files': estimatedFiles,

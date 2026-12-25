@@ -60,7 +60,7 @@ import {
   Unlink,
   Link2,
 } from "lucide-react";
-import { useTranslation, useLocale } from "@/lib/i18n";
+import { useTranslation, useLocale, type Locale } from "@/lib/i18n";
 import ForbiddenPage from "@/components/ForbiddenPage";
 import { useToast } from "@/components/Toast";
 import { MetadataSearch } from "@/components/MetadataSearch";
@@ -84,6 +84,242 @@ import { formatFileSize, isNovelFile, getReaderUrl, getDetailUrl, isNovelComic }
 import { apiPath } from "@/lib/base-path";
 import { getTagColorStyle } from "@/lib/tag-color";
 import { tagFilterHref } from "@/lib/tag-navigation";
+
+const COMIC_DETAIL_UI: Record<Locale, {
+  copied: (label: string) => string;
+  copyFailed: string;
+  bound: string;
+  bindFailed: string;
+  split: string;
+  splitFailed: string;
+  refreshFailed: string;
+  chapters: string;
+  pages: string;
+  updated: (prev: number, next: number, unit: string) => string;
+  upToDate: (count: number, unit: string) => string;
+  deletedFormat: (fmt: string) => string;
+  editionDeleted: string;
+  justNowUpdated: string;
+  minutesAgoUpdated: (n: number) => string;
+  hoursAgoUpdated: (n: number) => string;
+  daysAgoUpdated: (n: number) => string;
+  monthsAgoUpdated: (n: number) => string;
+  editionsTitle: string;
+  editionsCount: (n: number) => string;
+  splitEdition: string;
+  bindEdition: string;
+  bindPlaceholder: string;
+  bindConfirm: string;
+  lastReadBadge: string;
+  primaryBadge: string;
+  currentBadge: string;
+  chapterShort: string;
+  pageShort: string;
+  switchDetails: string;
+  read: string;
+  downloadOriginal: string;
+  deleteFormatTitle: string;
+  deleteFormat: string;
+  browseDir: string;
+  pathPrefix: string;
+  missingOnDisk: string;
+  dirPathLabel: string;
+  copyDir: string;
+  filePathLabel: string;
+  copyFile: string;
+  deleteFormatModalTitle: string;
+  deleteFormatModalMsg: (fmt: string, file: string) => string;
+  deleteAllEditionsLabel: (count: number, fmt: string) => string;
+}> = {
+  "zh-CN": {
+    copied: (label: string) => `已复制${label}`,
+    copyFailed: "复制失败",
+    bound: "已关联为同一本书的版本",
+    bindFailed: "关联失败",
+    split: "已从当前版本组拆分",
+    splitFailed: "拆分失败",
+    refreshFailed: "刷新失败",
+    chapters: "章",
+    pages: "页",
+    updated: (prev: number, next: number, unit: string) => `已同步更新：${prev} → ${next} ${unit}`,
+    upToDate: (count: number, unit: string) => `已是最新（${count} ${unit}）`,
+    deletedFormat: (fmt: string) => `已删除 ${fmt} 格式版本`,
+    editionDeleted: "已删除当前格式版本",
+    justNowUpdated: "刚刚更新",
+    minutesAgoUpdated: (n: number) => `${n}分钟前更新`,
+    hoursAgoUpdated: (n: number) => `${n}小时前更新`,
+    daysAgoUpdated: (n: number) => `${n}天前更新`,
+    monthsAgoUpdated: (n: number) => `${n}月前更新`,
+    editionsTitle: "格式版本与文件目录",
+    editionsCount: (n: number) => `${n} 个版本`,
+    splitEdition: "拆分为独立书籍",
+    bindEdition: "关联其他版本",
+    bindPlaceholder: "输入目标书籍 ID 或 /comic/<id> 链接...",
+    bindConfirm: "确认关联",
+    lastReadBadge: "最近阅读",
+    primaryBadge: "首选版本",
+    currentBadge: "当前",
+    chapterShort: "章",
+    pageShort: "页",
+    switchDetails: "切换详情",
+    read: "阅读",
+    downloadOriginal: "下载原文件",
+    deleteFormatTitle: "仅删除此格式版本",
+    deleteFormat: "删除此格式",
+    browseDir: "跳转所在目录 →",
+    pathPrefix: "物理目录: ",
+    missingOnDisk: "磁盘文件不存在",
+    dirPathLabel: "目录路径",
+    copyDir: "复制目录",
+    filePathLabel: "文件路径",
+    copyFile: "复制路径",
+    deleteFormatModalTitle: "删除单个格式版本",
+    deleteFormatModalMsg: (fmt: string, file: string) => `仅删除 ${fmt} 格式版本（${file}），保留该作品的其他格式版本。`,
+    deleteAllEditionsLabel: (count: number, fmt: string) =>
+      `同时删除关联的全部 ${count} 个格式版本（取消勾选则仅删除当前 ${fmt} 版本）`,
+  },
+  "zh-TW": {
+    copied: (label: string) => `已複製${label}`,
+    copyFailed: "複製失敗",
+    bound: "已關聯為同一本書的版本",
+    bindFailed: "關聯失敗",
+    split: "已從目前版本組拆分",
+    splitFailed: "拆分失敗",
+    refreshFailed: "重新整理失敗",
+    chapters: "章",
+    pages: "頁",
+    updated: (prev: number, next: number, unit: string) => `已同步更新：${prev} → ${next} ${unit}`,
+    upToDate: (count: number, unit: string) => `已是最新（${count} ${unit}）`,
+    deletedFormat: (fmt: string) => `已刪除 ${fmt} 格式版本`,
+    editionDeleted: "已刪除目前格式版本",
+    justNowUpdated: "剛剛更新",
+    minutesAgoUpdated: (n: number) => `${n} 分鐘前更新`,
+    hoursAgoUpdated: (n: number) => `${n} 小時前更新`,
+    daysAgoUpdated: (n: number) => `${n} 天前更新`,
+    monthsAgoUpdated: (n: number) => `${n} 個月前更新`,
+    editionsTitle: "格式版本與檔案目錄",
+    editionsCount: (n: number) => `${n} 個版本`,
+    splitEdition: "拆分為獨立書籍",
+    bindEdition: "關聯其他版本",
+    bindPlaceholder: "輸入目標書籍 ID 或 /comic/<id> 連結...",
+    bindConfirm: "確認關聯",
+    lastReadBadge: "最近閱讀",
+    primaryBadge: "首選版本",
+    currentBadge: "目前",
+    chapterShort: "章",
+    pageShort: "頁",
+    switchDetails: "切換詳情",
+    read: "閱讀",
+    downloadOriginal: "下載原檔案",
+    deleteFormatTitle: "僅刪除此格式版本",
+    deleteFormat: "刪除此格式",
+    browseDir: "前往所在目錄 →",
+    pathPrefix: "實體目錄: ",
+    missingOnDisk: "磁碟檔案不存在",
+    dirPathLabel: "目錄路徑",
+    copyDir: "複製目錄",
+    filePathLabel: "檔案路徑",
+    copyFile: "複製路徑",
+    deleteFormatModalTitle: "刪除單一格式版本",
+    deleteFormatModalMsg: (fmt: string, file: string) => `僅刪除 ${fmt} 格式版本（${file}），保留該作品的其他格式版本。`,
+    deleteAllEditionsLabel: (count: number, fmt: string) =>
+      `同時刪除關聯的全部 ${count} 個格式版本（取消勾選則僅刪除目前 ${fmt} 版本）`,
+  },
+  ja: {
+    copied: (label: string) => `${label}をコピーしました`,
+    copyFailed: "コピーに失敗しました",
+    bound: "エディションを紐付けました",
+    bindFailed: "紐付けに失敗しました",
+    split: "エディションから分離しました",
+    splitFailed: "分離に失敗しました",
+    refreshFailed: "更新に失敗しました",
+    chapters: "章",
+    pages: "ページ",
+    updated: (prev: number, next: number, unit: string) => `更新しました：${prev} → ${next} ${unit}`,
+    upToDate: (count: number, unit: string) => `最新です（${count} ${unit}）`,
+    deletedFormat: (fmt: string) => `${fmt} 形式を削除しました`,
+    editionDeleted: "現在の形式を削除しました",
+    justNowUpdated: "たった今更新",
+    minutesAgoUpdated: (n: number) => `${n}分前に更新`,
+    hoursAgoUpdated: (n: number) => `${n}時間前に更新`,
+    daysAgoUpdated: (n: number) => `${n}日前に更新`,
+    monthsAgoUpdated: (n: number) => `${n}か月前に更新`,
+    editionsTitle: "形式・エディションと保存先",
+    editionsCount: (n: number) => `${n} 件の形式`,
+    splitEdition: "独立作品として分離",
+    bindEdition: "別形式を紐付け",
+    bindPlaceholder: "紐付ける作品 ID または /comic/<id> URL を入力...",
+    bindConfirm: "紐付ける",
+    lastReadBadge: "最近閲覧",
+    primaryBadge: "優先形式",
+    currentBadge: "現在",
+    chapterShort: "章",
+    pageShort: "P",
+    switchDetails: "詳細へ切替",
+    read: "読む",
+    downloadOriginal: "元ファイルをダウンロード",
+    deleteFormatTitle: "この形式のみ削除",
+    deleteFormat: "この形式を削除",
+    browseDir: "フォルダを開く →",
+    pathPrefix: "保存パス: ",
+    missingOnDisk: "ディスク上にファイルがありません",
+    dirPathLabel: "フォルダパス",
+    copyDir: "フォルダをコピー",
+    filePathLabel: "ファイルパス",
+    copyFile: "パスをコピー",
+    deleteFormatModalTitle: "単一形式を削除",
+    deleteFormatModalMsg: (fmt: string, file: string) => `${fmt} 形式（${file}）のみを削除し、他の形式は保持しますか？`,
+    deleteAllEditionsLabel: (count: number, fmt: string) =>
+      `紐付いている全 ${count} 件の形式をまとめて削除（チェックを外すと現在の ${fmt || "形式"} のみ削除）`,
+  },
+  en: {
+    copied: (label: string) => `Copied ${label}`,
+    copyFailed: "Copy failed",
+    bound: "Bound to edition group",
+    bindFailed: "Bind failed",
+    split: "Split from edition group",
+    splitFailed: "Split failed",
+    refreshFailed: "Failed to refresh file",
+    chapters: "chapters",
+    pages: "pages",
+    updated: (prev: number, next: number, unit: string) => `Updated: ${prev} → ${next} ${unit}`,
+    upToDate: (count: number, unit: string) => `Up to date (${count} ${unit})`,
+    deletedFormat: (fmt: string) => `Deleted ${fmt} edition`,
+    editionDeleted: "Edition deleted",
+    justNowUpdated: "just now",
+    minutesAgoUpdated: (n: number) => `${n}m ago`,
+    hoursAgoUpdated: (n: number) => `${n}h ago`,
+    daysAgoUpdated: (n: number) => `${n}d ago`,
+    monthsAgoUpdated: (n: number) => `${n}mo ago`,
+    editionsTitle: "Formats, Editions & File Location",
+    editionsCount: (n: number) => `${n} editions`,
+    splitEdition: "Split edition",
+    bindEdition: "Bind edition",
+    bindPlaceholder: "Enter comic ID or /comic/<id> URL to bind...",
+    bindConfirm: "Bind",
+    lastReadBadge: "Last Read",
+    primaryBadge: "Primary",
+    currentBadge: "Current",
+    chapterShort: " ch",
+    pageShort: "p",
+    switchDetails: "Details",
+    read: "Read",
+    downloadOriginal: "Download",
+    deleteFormatTitle: "Delete this format only",
+    deleteFormat: "Delete format",
+    browseDir: "Browse directory →",
+    pathPrefix: "Path: ",
+    missingOnDisk: "Missing on disk",
+    dirPathLabel: "directory path",
+    copyDir: "Copy Dir",
+    filePathLabel: "file path",
+    copyFile: "Copy File",
+    deleteFormatModalTitle: "Delete Format Edition",
+    deleteFormatModalMsg: (fmt: string, file: string) => `Delete only ${fmt} (${file}) and keep other formats?`,
+    deleteAllEditionsLabel: (count: number, fmt: string) =>
+      `Also delete all ${count} linked format editions (uncheck to delete only ${fmt || "current"})`,
+  },
+};
 
 export default function ComicDetailPage() {
   const params = useParams();
@@ -222,14 +458,16 @@ export default function ComicDetailPage() {
   const [bindComicIdInput, setBindComicIdInput] = useState("");
   const [editionActionBusy, setEditionActionBusy] = useState(false);
 
+  const detailUi = COMIC_DETAIL_UI[locale] ?? COMIC_DETAIL_UI["zh-CN"];
+
   const handleCopyText = useCallback(async (text: string, label: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      toast.success(locale === "en" ? `Copied ${label}` : `已复制${label}`);
+      toast.success(detailUi.copied(label));
     } catch {
-      toast.error(locale === "en" ? "Copy failed" : "复制失败");
+      toast.error(detailUi.copyFailed);
     }
-  }, [locale, toast]);
+  }, [detailUi, toast]);
 
   const handleBindEdition = useCallback(async () => {
     const trimmed = bindComicIdInput.trim().replace(/^.*\/comic\//, "").split(/[/?#]/)[0];
@@ -241,13 +479,13 @@ export default function ComicDetailPage() {
       setShowBindInput(false);
       invalidateComicsCache();
       await refetch();
-      toast.success(locale === "en" ? "Bound to edition group" : "已关联为同一本书的版本");
+      toast.success(detailUi.bound);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : (locale === "en" ? "Bind failed" : "关联失败"));
+      toast.error(err instanceof Error ? err.message : detailUi.bindFailed);
     } finally {
       setEditionActionBusy(false);
     }
-  }, [bindComicIdInput, comicId, locale, refetch, toast]);
+  }, [bindComicIdInput, comicId, detailUi, refetch, toast]);
 
   const handleSplitEdition = useCallback(async () => {
     setEditionActionBusy(true);
@@ -255,13 +493,13 @@ export default function ComicDetailPage() {
       await splitComicEditions(comicId, [comicId]);
       invalidateComicsCache();
       await refetch();
-      toast.success(locale === "en" ? "Split from edition group" : "已从当前版本组拆分");
+      toast.success(detailUi.split);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : (locale === "en" ? "Split failed" : "拆分失败"));
+      toast.error(err instanceof Error ? err.message : detailUi.splitFailed);
     } finally {
       setEditionActionBusy(false);
     }
-  }, [comicId, locale, refetch, toast]);
+  }, [comicId, detailUi, refetch, toast]);
 
   // Auto-init categories on first load
   useEffect(() => {
@@ -903,35 +1141,25 @@ export default function ComicDetailPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(data.error || (locale === "en" ? "Failed to refresh file" : "刷新失败"));
+        toast.error(data.error || detailUi.refreshFailed);
         return;
       }
       invalidateComicsCache();
       invalidateSwCache(`/api/comics/${comicId}/pages`);
       emitMetadataUpdated(comicId, "detail");
       await refetch();
-      const unit = isNovelComic(comic)
-        ? (locale === "en" ? "chapters" : "章")
-        : (locale === "en" ? "pages" : "页");
+      const unit = isNovelComic(comic) ? detailUi.chapters : detailUi.pages;
       if (data.changed && data.prevPageCount !== data.pageCount) {
-        toast.success(
-          locale === "en"
-            ? `Updated: ${data.prevPageCount} → ${data.pageCount} ${unit}`
-            : `已同步更新：${data.prevPageCount} → ${data.pageCount} ${unit}`,
-        );
+        toast.success(detailUi.updated(data.prevPageCount, data.pageCount, unit));
       } else {
-        toast.success(
-          locale === "en"
-            ? `Up to date (${data.pageCount} ${unit})`
-            : `已是最新（${data.pageCount} ${unit}）`,
-        );
+        toast.success(detailUi.upToDate(data.pageCount, unit));
       }
     } catch {
-      toast.error(locale === "en" ? "Failed to refresh file" : "刷新失败");
+      toast.error(detailUi.refreshFailed);
     } finally {
       setRefreshingFile(false);
     }
-  }, [refreshingFile, comic, comicId, locale, refetch, toast]);
+  }, [refreshingFile, comic, comicId, detailUi, refetch, toast]);
 
   const handleDelete = useCallback(async () => {
     const editions = comic?.editions || [];
@@ -943,11 +1171,7 @@ export default function ComicDetailPage() {
         const deletedTarget = pendingEditionDelete;
         setPendingEditionDelete(null);
         invalidateComicsCache();
-        toast.success(
-          locale === "en"
-            ? `Deleted ${deletedTarget.format} edition`
-            : `已删除 ${deletedTarget.format} 格式版本`,
-        );
+        toast.success(detailUi.deletedFormat(deletedTarget.format));
         if (deletedTarget.comicId === comicId) {
           const remaining = editions.find((e) => e.comicId !== deletedTarget.comicId);
           router.push(remaining ? `/comic/${remaining.comicId}` : "/books");
@@ -970,7 +1194,7 @@ export default function ComicDetailPage() {
       if (!includeAllEditions && editions.length > 1) {
         const remaining = editions.find((e) => e.comicId !== comicId);
         if (remaining) {
-          toast.success(locale === "en" ? "Edition deleted" : "已删除当前格式版本");
+          toast.success(detailUi.editionDeleted);
           router.push(`/comic/${remaining.comicId}`);
           return;
         }
@@ -980,7 +1204,7 @@ export default function ComicDetailPage() {
       const msg = t.comicDetail?.deleteError || "删除失败：";
       alert(msg.replace("{{error}}", result.error || "Unknown error"));
     }
-  }, [comic?.editions, pendingEditionDelete, comicId, router, t, deleteFilesOption, deleteAllEditions, refetch, toast, locale]);
+  }, [comic?.editions, pendingEditionDelete, comicId, router, t, deleteFilesOption, deleteAllEditions, refetch, toast, detailUi]);
 
   if (loading) {
     return (
@@ -1241,10 +1465,10 @@ export default function ComicDetailPage() {
             >
               <RefreshCw className={`h-4 w-4 ${refreshingFile ? "animate-spin" : ""}`} />
               {refreshingFile
-                ? (t.comicDetail.refreshingFile || (locale === "en" ? "Refreshing..." : "正在刷新..."))
+                ? t.comicDetail.refreshingFile
                 : isNovelComic(comic)
-                  ? (t.comicDetail.refreshChapters || (locale === "en" ? "Refresh Chapters" : "刷新章节"))
-                  : (t.comicDetail.refreshPages || (locale === "en" ? "Refresh Pages" : "刷新页数"))}
+                  ? t.comicDetail.refreshChapters
+                  : t.comicDetail.refreshPages}
             </button>
             )}
 
@@ -1409,14 +1633,14 @@ export default function ComicDetailPage() {
                     {(() => {
                       const diff = Date.now() - new Date(comic.externalRatingUpdatedAt).getTime();
                       const minutes = Math.floor(diff / 60000);
-                      if (minutes < 1) return locale === "zh-CN" ? "刚刚更新" : "just now";
+                      if (minutes < 1) return detailUi.justNowUpdated;
                       const hours = Math.floor(minutes / 60);
-                      if (hours < 1) return locale === "zh-CN" ? `${minutes}分钟前更新` : `${minutes}m ago`;
+                      if (hours < 1) return detailUi.minutesAgoUpdated(minutes);
                       const days = Math.floor(hours / 24);
-                      if (days < 1) return locale === "zh-CN" ? `${hours}小时前更新` : `${hours}h ago`;
-                      if (days < 30) return locale === "zh-CN" ? `${days}天前更新` : `${days}d ago`;
+                      if (days < 1) return detailUi.hoursAgoUpdated(hours);
+                      if (days < 30) return detailUi.daysAgoUpdated(days);
                       const months = Math.floor(days / 30);
-                      return locale === "zh-CN" ? `${months}月前更新` : `${months}mo ago`;
+                      return detailUi.monthsAgoUpdated(months);
                     })()}
                   </span>
                 )}
@@ -1498,11 +1722,11 @@ export default function ComicDetailPage() {
                   <div className="flex items-center gap-2 min-w-0">
                     <Layers className="h-4 w-4 text-accent shrink-0" />
                     <h3 className="text-sm font-semibold text-foreground">
-                      {locale === "en" ? "Formats, Editions & File Location" : "格式版本与文件目录"}
+                      {detailUi.editionsTitle}
                     </h3>
                     {(comic.editionCount ?? 0) > 1 && (
                       <span className="rounded-full bg-accent/12 px-2 py-0.5 text-[11px] font-medium text-accent">
-                        {comic.editionCount} {locale === "en" ? "editions" : "个版本"}
+                        {detailUi.editionsCount(comic.editionCount!)}
                       </span>
                     )}
                   </div>
@@ -1516,7 +1740,7 @@ export default function ComicDetailPage() {
                           className="inline-flex items-center gap-1 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted transition-colors hover:border-amber-500/40 hover:text-amber-400 disabled:opacity-50"
                         >
                           <Unlink className="h-3.5 w-3.5" />
-                          {locale === "en" ? "Split edition" : "拆分为独立书籍"}
+                          {detailUi.splitEdition}
                         </button>
                       )}
                       <button
@@ -1526,7 +1750,7 @@ export default function ComicDetailPage() {
                         className="inline-flex items-center gap-1 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted transition-colors hover:border-accent/40 hover:text-foreground disabled:opacity-50"
                       >
                         <Link2 className="h-3.5 w-3.5" />
-                        {locale === "en" ? "Bind edition" : "关联其他版本"}
+                        {detailUi.bindEdition}
                       </button>
                     </div>
                   )}
@@ -1538,7 +1762,7 @@ export default function ComicDetailPage() {
                       type="text"
                       value={bindComicIdInput}
                       onChange={(e) => setBindComicIdInput(e.target.value)}
-                      placeholder={locale === "en" ? "Enter comic ID or /comic/<id> URL to bind..." : "输入目标书籍 ID 或 /comic/<id> 链接..."}
+                      placeholder={detailUi.bindPlaceholder}
                       className="min-w-0 flex-1 rounded-lg border border-border/60 bg-card px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-accent"
                     />
                     <button
@@ -1547,7 +1771,7 @@ export default function ComicDetailPage() {
                       disabled={editionActionBusy || !bindComicIdInput.trim()}
                       className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
                     >
-                      {locale === "en" ? "Bind" : "确认关联"}
+                      {detailUi.bindConfirm}
                     </button>
                   </div>
                 )}
@@ -1611,17 +1835,17 @@ export default function ComicDetailPage() {
                             )}
                             {ed.isPreferred && (comic.editions?.length ?? 0) > 1 && (
                               <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-500">
-                                {ed.lastReadAt ? (locale === "en" ? "Last Read" : "最近阅读") : (locale === "en" ? "Primary" : "首选版本")}
+                                {ed.lastReadAt ? detailUi.lastReadBadge : detailUi.primaryBadge}
                               </span>
                             )}
                             {ed.isCurrent && (comic.editions?.length ?? 0) > 1 && (
                               <span className="rounded-md bg-muted/20 px-2 py-0.5 text-[11px] text-muted">
-                                {locale === "en" ? "Current" : "当前"}
+                                {detailUi.currentBadge}
                               </span>
                             )}
                             <span className="text-xs text-muted">
                               {formatFileSize(ed.fileSize)}
-                              {ed.pageCount > 0 ? ` · ${ed.pageCount}${locale === "en" ? (comic.type === "novel" ? " ch" : "p") : (comic.type === "novel" ? "章" : "页")}` : ""}
+                              {ed.pageCount > 0 ? ` · ${ed.pageCount}${comic.type === "novel" ? detailUi.chapterShort : detailUi.pageShort}` : ""}
                               {edProgress > 0 ? ` · ${edProgress}%` : ""}
                             </span>
                           </div>
@@ -1632,7 +1856,7 @@ export default function ComicDetailPage() {
                                 href={`/comic/${ed.comicId}`}
                                 className="rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted transition-colors hover:text-foreground"
                               >
-                                {locale === "en" ? "Details" : "切换详情"}
+                                {detailUi.switchDetails}
                               </Link>
                             )}
                             <Link
@@ -1640,7 +1864,7 @@ export default function ComicDetailPage() {
                               className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-accent-hover"
                             >
                               <BookOpen className="h-3 w-3" />
-                              {locale === "en" ? "Read" : "阅读"}
+                              {detailUi.read}
                             </Link>
                             {ed.downloadUrl && (
                               <a
@@ -1649,7 +1873,7 @@ export default function ComicDetailPage() {
                                 className="inline-flex items-center gap-1 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-foreground transition-colors hover:bg-card"
                               >
                                 <Download className="h-3 w-3" />
-                                {locale === "en" ? "Download" : "下载原文件"}
+                                {detailUi.downloadOriginal}
                               </a>
                             )}
                             {user?.role === "admin" && (comic.editions?.length ?? 0) > 1 && (
@@ -1665,10 +1889,10 @@ export default function ComicDetailPage() {
                                   setShowDeleteConfirm(true);
                                 }}
                                 className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 px-2.5 py-1 text-xs text-red-400 transition-colors hover:bg-red-500/10"
-                                title={locale === "en" ? "Delete this format only" : "仅删除此格式版本"}
+                                title={detailUi.deleteFormatTitle}
                               >
                                 <Trash2 className="h-3 w-3" />
-                                {locale === "en" ? "Delete format" : "删除此格式"}
+                                {detailUi.deleteFormat}
                               </button>
                             )}
                           </div>
@@ -1690,7 +1914,7 @@ export default function ComicDetailPage() {
                                   href={shelfDirHref}
                                   className="shrink-0 text-[11px] font-medium text-accent hover:underline"
                                 >
-                                  {locale === "en" ? "Browse directory →" : "跳转所在目录 →"}
+                                  {detailUi.browseDir}
                                 </Link>
                               )}
                             </div>
@@ -1698,30 +1922,30 @@ export default function ComicDetailPage() {
                             {loc.realDirPath && (
                               <div className="flex flex-wrap items-center gap-2 text-[11px]">
                                 <span className="truncate font-mono text-muted" title={loc.absolutePath || loc.realDirPath}>
-                                  {locale === "en" ? "Path: " : "物理目录: "}
+                                  {detailUi.pathPrefix}
                                   {loc.realDirPath}
                                 </span>
                                 {loc.existsOnDisk === false && (
                                   <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-400">
-                                    {locale === "en" ? "Missing on disk" : "磁盘文件不存在"}
+                                    {detailUi.missingOnDisk}
                                   </span>
                                 )}
                                 <button
                                   type="button"
-                                  onClick={() => handleCopyText(loc.realDirPath!, locale === "en" ? "directory path" : "目录路径")}
+                                  onClick={() => handleCopyText(loc.realDirPath!, detailUi.dirPathLabel)}
                                   className="inline-flex items-center gap-1 rounded border border-border/50 px-1.5 py-0.5 text-[10px] text-muted hover:text-foreground"
                                 >
                                   <Copy className="h-2.5 w-2.5" />
-                                  {locale === "en" ? "Copy Dir" : "复制目录"}
+                                  {detailUi.copyDir}
                                 </button>
                                 {loc.absolutePath && (
                                   <button
                                     type="button"
-                                    onClick={() => handleCopyText(loc.absolutePath!, locale === "en" ? "file path" : "文件路径")}
+                                    onClick={() => handleCopyText(loc.absolutePath!, detailUi.filePathLabel)}
                                     className="inline-flex items-center gap-1 rounded border border-border/50 px-1.5 py-0.5 text-[10px] text-muted hover:text-foreground"
                                   >
                                     <Copy className="h-2.5 w-2.5" />
-                                    {locale === "en" ? "Copy File" : "复制路径"}
+                                    {detailUi.copyFile}
                                   </button>
                                 )}
                               </div>
@@ -2446,14 +2670,12 @@ export default function ComicDetailPage() {
           <div className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-zinc-900 p-5 sm:p-6 shadow-2xl animate-modal-in">
             <h3 className="text-lg font-semibold text-foreground">
               {pendingEditionDelete
-                ? (locale === "en" ? "Delete Format Edition" : "删除单个格式版本")
+                ? detailUi.deleteFormatModalTitle
                 : t.comicDetail.confirmDelete}
             </h3>
             <p className="mt-2 text-sm text-muted">
               {pendingEditionDelete
-                ? (locale === "en"
-                    ? `Delete only ${pendingEditionDelete.format} (${pendingEditionDelete.filename}) and keep other formats?`
-                    : `仅删除 ${pendingEditionDelete.format} 格式版本（${pendingEditionDelete.filename}），保留该作品的其他格式版本。`)
+                ? detailUi.deleteFormatModalMsg(pendingEditionDelete.format, pendingEditionDelete.filename)
                 : t.comicDetail.confirmDeleteMsg.replace("{title}", comic.title)}
             </p>
             {/* Delete mode options */}
@@ -2486,9 +2708,7 @@ export default function ComicDetailPage() {
                   className="h-4 w-4 rounded border-border accent-accent"
                 />
                 <span>
-                  {locale === "en"
-                    ? `Also delete all ${comic.editions!.length} linked format editions (uncheck to delete only ${comic.format || "current"})`
-                    : `同时删除关联的全部 ${comic.editions!.length} 个格式版本（取消勾选则仅删除当前 ${comic.format || ""} 版本）`}
+                  {detailUi.deleteAllEditionsLabel(comic.editions!.length, comic.format || "")}
                 </span>
               </label>
             )}

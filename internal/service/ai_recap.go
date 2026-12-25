@@ -25,10 +25,7 @@ func GenerateChapterRecap(cfg AIConfig, bookTitle string, previousSummaries []st
 		return nil, fmt.Errorf("cloud AI not configured")
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are a reading companion helping a reader recall what happened before in a novel. Generate a concise "Previously On" recap in %s.
 

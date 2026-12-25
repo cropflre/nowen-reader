@@ -2,6 +2,7 @@
 
 import { useState, useRef, useCallback, useEffect } from "react";
 import { apiPath } from "@/lib/base-path";
+import { normalizeLocale, pickLocaleText } from "@/lib/i18n";
 import { MessageCircle, Send, X, Loader2, Trash2, Brain } from "lucide-react";
 
 interface ChatMessage {
@@ -266,6 +267,50 @@ export default function AIChatPanel({
     setStreamingContent("");
   };
 
+  const resolvedLocale = normalizeLocale(locale);
+  const chatCopy = pickLocaleText(resolvedLocale, {
+    "zh-CN": {
+      title: "AI 阅读助手",
+      clear: "清空对话",
+      emptyHint: "问任何关于当前阅读内容的问题",
+      tip1: "这个角色是谁？",
+      tip2: "这段文字什么意思？",
+      tip3: "帮我翻译这一页",
+      thinking: "思考中...",
+      placeholder: "输入你的问题...",
+    },
+    "zh-TW": {
+      title: "AI 閱讀助手",
+      clear: "清空對話",
+      emptyHint: "詢問任何關於目前閱讀內容的問題",
+      tip1: "這個角色是誰？",
+      tip2: "這段文字是什麼意思？",
+      tip3: "幫我翻譯這一頁",
+      thinking: "思考中...",
+      placeholder: "輸入你的問題...",
+    },
+    ja: {
+      title: "AI 読書アシスタント",
+      clear: "履歴を消去",
+      emptyHint: "現在読んでいる内容について何でも質問できます",
+      tip1: "このキャラクターは誰？",
+      tip2: "この文章はどういう意味？",
+      tip3: "このページを翻訳して",
+      thinking: "考え中...",
+      placeholder: "質問を入力...",
+    },
+    en: {
+      title: "AI Reading Assistant",
+      clear: "Clear chat",
+      emptyHint: "Ask anything about what you're reading",
+      tip1: "Who is this character?",
+      tip2: "What does this part mean?",
+      tip3: "Translate this page for me",
+      thinking: "Thinking...",
+      placeholder: "Ask a question...",
+    },
+  });
+
   const isDark = readerTheme === "night";
 
   if (!isOpen) {
@@ -312,7 +357,7 @@ export default function AIChatPanel({
         <div className="flex items-center gap-2">
           <Brain className="h-4 w-4 text-purple-400" />
           <span className="text-sm font-medium">
-            {locale === "zh" ? "AI 阅读助手" : "AI Reading Assistant"}
+            {chatCopy.title}
           </span>
         </div>
         <div className="flex items-center gap-1">
@@ -321,7 +366,7 @@ export default function AIChatPanel({
             className={`rounded-lg p-1.5 transition-colors ${
               isDark ? "hover:bg-white/10" : "hover:bg-gray-100"
             }`}
-            title={locale === "zh" ? "清空对话" : "Clear chat"}
+            title={chatCopy.clear}
           >
             <Trash2 className="h-3.5 w-3.5 opacity-50" />
           </button>
@@ -360,18 +405,16 @@ export default function AIChatPanel({
               <p
                 className={`mt-2 text-xs ${isDark ? "text-white/30" : "text-gray-400"}`}
               >
-                {locale === "zh"
-                  ? "问任何关于当前阅读内容的问题"
-                  : "Ask anything about what you're reading"}
+                {chatCopy.emptyHint}
               </p>
               <div
                 className={`mt-3 space-y-1 text-[10px] ${
                   isDark ? "text-white/20" : "text-gray-300"
                 }`}
               >
-                <p>💡 {locale === "zh" ? "这个角色是谁？" : "Who is this character?"}</p>
-                <p>💡 {locale === "zh" ? "这段文字什么意思？" : "What does this part mean?"}</p>
-                <p>💡 {locale === "zh" ? "帮我翻译这一页" : "Translate this page for me"}</p>
+                <p>💡 {chatCopy.tip1}</p>
+                <p>💡 {chatCopy.tip2}</p>
+                <p>💡 {chatCopy.tip3}</p>
               </div>
             </div>
           </div>
@@ -419,7 +462,7 @@ export default function AIChatPanel({
               }`}
             >
               <Loader2 className="h-3 w-3 animate-spin" />
-              {locale === "zh" ? "思考中..." : "Thinking..."}
+              {chatCopy.thinking}
             </div>
           </div>
         )}
@@ -445,9 +488,7 @@ export default function AIChatPanel({
                 handleSend();
               }
             }}
-            placeholder={
-              locale === "zh" ? "输入你的问题..." : "Ask a question..."
-            }
+            placeholder={chatCopy.placeholder}
             disabled={isLoading}
             className={`flex-1 rounded-xl border px-3 py-2 text-xs outline-none transition-colors ${
               isDark

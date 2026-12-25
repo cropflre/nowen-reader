@@ -40,6 +40,7 @@ func SetupRoutes(r *gin.Engine) {
 		c.Header("Content-Type", "application/json; charset=utf-8")
 		c.Status(200)
 	})
+	api.GET("/releases/latest", GetLatestRelease)
 
 	// System diagnostic endpoints — require auth
 	sysGroup := api.Group("/system")

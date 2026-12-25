@@ -5,7 +5,6 @@ import { useSearchParams } from "next/navigation";
 import {
   AlertCircle,
   BookOpen,
-  BookMarked,
   CheckCircle,
   Database,
   Globe,
@@ -19,7 +18,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "@/lib/i18n";
 import { invalidateSiteSettings } from "@/hooks/useSiteSettings";
-import { apiPath } from "@/lib/base-path";
+import { apiPath, appPath } from "@/lib/base-path";
 
 interface SiteConfig {
   siteName: string;
@@ -224,8 +223,12 @@ export function SiteSettingsPanel() {
           <div className="text-sm text-foreground">站点图标</div>
           <p className="mt-1 text-xs text-muted">PNG、JPG 或 WebP，最大 2MB。上传和恢复操作会立即生效。</p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-lg border border-border bg-background">
-              {config.siteIcon ? <img src={apiPath("/api/site-settings/icon")} alt="当前站点图标" className="h-full w-full object-contain" /> : <BookMarked className="h-7 w-7 text-muted" />}
+            <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-xl border border-border bg-background">
+              {config.siteIcon ? (
+                <img src={apiPath("/api/site-settings/icon")} alt="当前站点图标" className="h-full w-full object-contain" />
+              ) : (
+                <img src={appPath("/icons/icon-192.png")} alt="默认弄文阅读图标" className="h-full w-full object-cover" />
+              )}
             </div>
             <input ref={iconInputRef} type="file" accept="image/png,image/jpeg,image/webp" onChange={handleIconUpload} className="hidden" />
             <button type="button" onClick={() => iconInputRef.current?.click()} disabled={uploadingIcon} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent/10 px-3 text-sm font-medium text-accent hover:bg-accent/20 disabled:opacity-50">
@@ -291,7 +294,13 @@ export function SiteSettingsPanel() {
         </div>
         <label className="mt-5 block text-sm text-foreground" htmlFor="metadata-language">
           <span className="flex items-center gap-2"><Languages className="h-4 w-4 text-muted" />元数据默认语言</span>
-          <select id="metadata-language" value={config.language} onChange={(event) => update("language", event.target.value)} className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"><option value="auto">自动检测</option><option value="zh-CN">中文</option><option value="en">English</option></select>
+          <select id="metadata-language" value={config.language} onChange={(event) => update("language", event.target.value)} className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent">
+            <option value="auto">{t.siteSettings.langAuto}</option>
+            <option value="zh-CN">简体中文</option>
+            <option value="zh-TW">繁體中文</option>
+            <option value="ja">日本語</option>
+            <option value="en">English</option>
+          </select>
         </label>
       </section>
 

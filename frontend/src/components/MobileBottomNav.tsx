@@ -4,7 +4,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useLocation } from "react-router-dom";
 import { LayoutDashboard, BookMarked, Settings, Layers, Tag, Heart } from "lucide-react";
-import { useTranslation, useLocale } from "@/lib/i18n";
+import { useTranslation } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
 
 /**
@@ -17,7 +17,6 @@ export default function MobileBottomNav() {
   const pathname = location.pathname;
   const searchParams = new URLSearchParams(location.search);
   const t = useTranslation();
-  const { locale } = useLocale();
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
   const [isMobile, setIsMobile] = useState(false);
@@ -49,7 +48,7 @@ export default function MobileBottomNav() {
     {
       href: "/books",
       icon: BookMarked,
-      label: locale === "en" ? "Library" : "书库",
+      label: t.navigation.library,
       active: pathname === "/books",
     },
     {
@@ -104,7 +103,7 @@ export default function MobileBottomNav() {
 
   return (
     <nav
-      aria-label={locale === "en" ? "Mobile navigation" : "移动导航"}
+      aria-label={t.navigation.mobileNav}
       className="fixed bottom-0 left-0 right-0 z-50 border-t border-border/50 bg-surface/90 backdrop-blur-2xl sm:hidden safe-bottom overflow-hidden"
     >
       <div ref={navRef} className="relative flex h-14 items-center justify-around px-2">

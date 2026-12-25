@@ -51,18 +51,17 @@ function SiteTitle() {
   const { locale } = useLocale();
 
   React.useEffect(() => {
-    const isEn = locale === "en";
     const routeTitles: Record<string, string> = {
       "/": t.dashboard.title,
-      "/books": isEn ? "Library" : "书库",
+      "/books": t.navigation.library,
       "/favorites": t.home.favorites,
       "/recommendations": t.recommend.title,
       "/stats": t.stats.title,
       "/settings": t.settings.title,
-      "/history": isEn ? "Reading History" : "阅读历史",
-      "/collections": t.collections?.title || (isEn ? "Collections" : "合集管理"),
-      "/scraper": t.scraper?.title || (isEn ? "Scraper" : "元数据刮削"),
-      "/tag-manager": t.tagManager?.title || (isEn ? "Tag Manager" : "标签与分类管理"),
+      "/history": t.navigation.history,
+      "/collections": t.collections?.title || t.navigation.collections,
+      "/scraper": t.scraper?.title || t.navigation.management,
+      "/tag-manager": t.tagManager?.title || t.navigation.management,
       "/logs": t.errorLogs.title,
     };
     const section = routeTitles[pathname];

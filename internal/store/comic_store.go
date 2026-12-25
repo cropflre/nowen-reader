@@ -657,46 +657,55 @@ func GetAllCategories() ([]CategoryWithCount, error) {
 
 // PredefinedCategory 表示一个预定义分类。
 type PredefinedCategory struct {
-	Slug   string
-	Icon   string
-	NameZH string
-	NameEN string
+	Slug     string
+	Icon     string
+	NameZH   string
+	NameZHTW string
+	NameJA   string
+	NameEN   string
 }
 
 // PredefinedCategories 是 24 个预定义分类列表。
 var PredefinedCategories = []PredefinedCategory{
-	{Slug: "romance", Icon: "💕", NameZH: "恋爱", NameEN: "Romance"},
-	{Slug: "action", Icon: "⚔️", NameZH: "动作", NameEN: "Action"},
-	{Slug: "fantasy", Icon: "🔮", NameZH: "奇幻", NameEN: "Fantasy"},
-	{Slug: "comedy", Icon: "😂", NameZH: "搞笑", NameEN: "Comedy"},
-	{Slug: "drama", Icon: "🎭", NameZH: "剧情", NameEN: "Drama"},
-	{Slug: "horror", Icon: "👻", NameZH: "恐怖", NameEN: "Horror"},
-	{Slug: "thriller", Icon: "😱", NameZH: "惊悚", NameEN: "Thriller"},
-	{Slug: "mystery", Icon: "🔍", NameZH: "悬疑", NameEN: "Mystery"},
-	{Slug: "slice-of-life", Icon: "☀️", NameZH: "日常", NameEN: "Slice of Life"},
-	{Slug: "school", Icon: "🏫", NameZH: "校园", NameEN: "School"},
-	{Slug: "sci-fi", Icon: "🚀", NameZH: "科幻", NameEN: "Sci-Fi"},
-	{Slug: "sports", Icon: "⚽", NameZH: "运动", NameEN: "Sports"},
-	{Slug: "historical", Icon: "📜", NameZH: "历史", NameEN: "Historical"},
-	{Slug: "isekai", Icon: "🌀", NameZH: "异世界", NameEN: "Isekai"},
-	{Slug: "mecha", Icon: "🤖", NameZH: "机甲", NameEN: "Mecha"},
-	{Slug: "supernatural", Icon: "✨", NameZH: "超自然", NameEN: "Supernatural"},
-	{Slug: "martial-arts", Icon: "🥋", NameZH: "武侠", NameEN: "Martial Arts"},
-	{Slug: "shounen", Icon: "👦", NameZH: "少年", NameEN: "Shounen"},
-	{Slug: "shoujo", Icon: "👧", NameZH: "少女", NameEN: "Shoujo"},
-	{Slug: "seinen", Icon: "🧑", NameZH: "青年", NameEN: "Seinen"},
-	{Slug: "josei", Icon: "👩", NameZH: "女性", NameEN: "Josei"},
-	{Slug: "adventure", Icon: "🗺️", NameZH: "冒险", NameEN: "Adventure"},
-	{Slug: "psychological", Icon: "🧠", NameZH: "心理", NameEN: "Psychological"},
-	{Slug: "gourmet", Icon: "🍜", NameZH: "美食", NameEN: "Gourmet"},
+	{Slug: "romance", Icon: "💕", NameZH: "恋爱", NameZHTW: "戀愛", NameJA: "恋愛", NameEN: "Romance"},
+	{Slug: "action", Icon: "⚔️", NameZH: "动作", NameZHTW: "動作", NameJA: "アクション", NameEN: "Action"},
+	{Slug: "fantasy", Icon: "🔮", NameZH: "奇幻", NameZHTW: "奇幻", NameJA: "ファンタジー", NameEN: "Fantasy"},
+	{Slug: "comedy", Icon: "😂", NameZH: "搞笑", NameZHTW: "搞笑", NameJA: "コメディ", NameEN: "Comedy"},
+	{Slug: "drama", Icon: "🎭", NameZH: "剧情", NameZHTW: "劇情", NameJA: "ドラマ", NameEN: "Drama"},
+	{Slug: "horror", Icon: "👻", NameZH: "恐怖", NameZHTW: "恐怖", NameJA: "ホラー", NameEN: "Horror"},
+	{Slug: "thriller", Icon: "😱", NameZH: "惊悚", NameZHTW: "驚悚", NameJA: "スリラー", NameEN: "Thriller"},
+	{Slug: "mystery", Icon: "🔍", NameZH: "悬疑", NameZHTW: "懸疑", NameJA: "ミステリー", NameEN: "Mystery"},
+	{Slug: "slice-of-life", Icon: "☀️", NameZH: "日常", NameZHTW: "日常", NameJA: "日常", NameEN: "Slice of Life"},
+	{Slug: "school", Icon: "🏫", NameZH: "校园", NameZHTW: "校園", NameJA: "学園", NameEN: "School"},
+	{Slug: "sci-fi", Icon: "🚀", NameZH: "科幻", NameZHTW: "科幻", NameJA: "SF", NameEN: "Sci-Fi"},
+	{Slug: "sports", Icon: "⚽", NameZH: "运动", NameZHTW: "運動", NameJA: "スポーツ", NameEN: "Sports"},
+	{Slug: "historical", Icon: "📜", NameZH: "历史", NameZHTW: "歷史", NameJA: "歴史", NameEN: "Historical"},
+	{Slug: "isekai", Icon: "🌀", NameZH: "异世界", NameZHTW: "異世界", NameJA: "異世界", NameEN: "Isekai"},
+	{Slug: "mecha", Icon: "🤖", NameZH: "机甲", NameZHTW: "機甲", NameJA: "メカ", NameEN: "Mecha"},
+	{Slug: "supernatural", Icon: "✨", NameZH: "超自然", NameZHTW: "超自然", NameJA: "超常現象", NameEN: "Supernatural"},
+	{Slug: "martial-arts", Icon: "🥋", NameZH: "武侠", NameZHTW: "武俠", NameJA: "武侠・格闘", NameEN: "Martial Arts"},
+	{Slug: "shounen", Icon: "👦", NameZH: "少年", NameZHTW: "少年", NameJA: "少年", NameEN: "Shounen"},
+	{Slug: "shoujo", Icon: "👧", NameZH: "少女", NameZHTW: "少女", NameJA: "少女", NameEN: "Shoujo"},
+	{Slug: "seinen", Icon: "🧑", NameZH: "青年", NameZHTW: "青年", NameJA: "青年", NameEN: "Seinen"},
+	{Slug: "josei", Icon: "👩", NameZH: "女性", NameZHTW: "女性", NameJA: "女性", NameEN: "Josei"},
+	{Slug: "adventure", Icon: "🗺️", NameZH: "冒险", NameZHTW: "冒險", NameJA: "冒険", NameEN: "Adventure"},
+	{Slug: "psychological", Icon: "🧠", NameZH: "心理", NameZHTW: "心理", NameJA: "心理", NameEN: "Psychological"},
+	{Slug: "gourmet", Icon: "🍜", NameZH: "美食", NameZHTW: "美食", NameJA: "グルメ", NameEN: "Gourmet"},
 }
 
 // InitCategories 初始化所有预定义分类（upsert）。
 func InitCategories(lang string) error {
-	isZH := strings.HasPrefix(lang, "zh")
+	lower := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(lang, "_", "-")))
 	for i, cat := range PredefinedCategories {
-		name := cat.NameEN
-		if isZH {
+		var name string
+		switch {
+		case lower == "zh-tw" || lower == "zh-hk" || lower == "zh-mo" || strings.Contains(lower, "hant"):
+			name = cat.NameZHTW
+		case lower == "ja" || strings.HasPrefix(lower, "ja-"):
+			name = cat.NameJA
+		case lower == "en" || strings.HasPrefix(lower, "en-"):
+			name = cat.NameEN
+		default:
 			name = cat.NameZH
 		}
 		_, err := db.Exec(`

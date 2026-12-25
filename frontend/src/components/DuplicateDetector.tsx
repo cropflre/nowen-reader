@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useMemo } from "react";
 import { X, Copy, Trash2, AlertTriangle, FileCheck, FileText, Brain, Loader2, Filter, Eye, ChevronDown, ChevronUp } from "lucide-react";
-import { useTranslation, useLocale } from "@/lib/i18n";
+import { useTranslation, useLocale, pickLocaleText } from "@/lib/i18n";
 import { useAIStatus } from "@/hooks/useAIStatus";
 import { apiPath } from "@/lib/base-path";
 
@@ -113,7 +113,7 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
       const res = await fetch(apiPath("/api/ai/verify-duplicates"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ groups: payload, targetLang: locale === "en" ? "en" : "zh" }),
+        body: JSON.stringify({ groups: payload, targetLang: locale }),
       });
       if (res.ok) {
         const data = await res.json();
@@ -229,8 +229,8 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
       case "sameFile": return t.duplicates.sameFile;
       case "sameSize": return t.duplicates.sameSize;
       case "sameName": return t.duplicates.sameName;
-      case "fuzzyName": return locale === "en" ? "Fuzzy title match" : "模糊标题匹配";
-      case "aiVerified": return locale === "en" ? "AI Verified" : "AI 确认";
+      case "fuzzyName": return t.duplicates.fuzzyName;
+      case "aiVerified": return pickLocaleText(locale, { "zh-CN": "AI 确认", "zh-TW": "AI 確認", ja: "AI 確認済み", en: "AI Verified" });
       default: return reason;
     }
   };
@@ -335,7 +335,7 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
                         onChange={(e) => setFilterReason(e.target.value)}
                         className="rounded-md border border-border/40 bg-card px-2 py-1 text-xs text-foreground outline-none"
                       >
-                        <option value="all">{locale === "en" ? "All types" : "所有类型"}</option>
+                        <option value="all">{t.duplicates.filterAll}</option>
                         {availableReasons.map((r) => (
                           <option key={r} value={r}>{reasonLabel(r)}</option>
                         ))}
@@ -376,8 +376,8 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
                             : "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
                         }`}>
                           {aiResults[gi].isDuplicate
-                            ? (locale === "en" ? "✅ AI: Duplicate" : "✅ AI: 确认重复")
-                            : (locale === "en" ? "❌ AI: Not Duplicate" : "❌ AI: 非重复")}
+                            ? pickLocaleText(locale, { "zh-CN": "✅ AI: 确认重复", "zh-TW": "✅ AI: 確認重複", ja: "✅ AI: 重複確認", en: "✅ AI: Duplicate" })
+                            : pickLocaleText(locale, { "zh-CN": "❌ AI: 非重复", "zh-TW": "❌ AI: 非重複", ja: "❌ AI: 重複なし", en: "❌ AI: Not Duplicate" })}
                         </span>
                       )}
                       <span className="text-xs text-muted">
@@ -399,7 +399,7 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
                           });
                         }}
                         className="ml-auto flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] text-muted hover:text-foreground transition-colors"
-                        title={locale === "en" ? "Details" : "详情"}
+                        title={t.duplicates.details}
                       >
                         {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                       </button>
@@ -420,7 +420,7 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
                               }`}
                             >
                               <Eye className="h-3 w-3" />
-                              {locale === "en" ? "Compare Covers" : "封面对比"}
+                              {t.duplicates.compareCover}
                             </button>
                           )}
                         </div>
@@ -554,8 +554,8 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
                 >
                   {aiVerifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Brain className="h-3.5 w-3.5" />}
                   {aiVerifying
-                    ? (locale === "en" ? "AI Verifying..." : "AI 验证中...")
-                    : (locale === "en" ? "AI Verify" : "AI 验证")}
+                    ? pickLocaleText(locale, { "zh-CN": "AI 验证中...", "zh-TW": "AI 驗證中...", ja: "AI 検証中...", en: "AI Verifying..." })
+                    : pickLocaleText(locale, { "zh-CN": "AI 验证", "zh-TW": "AI 驗證", ja: "AI 検証", en: "AI Verify" })}
                 </button>
               )}
             </div>

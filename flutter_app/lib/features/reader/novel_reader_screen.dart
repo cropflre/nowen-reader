@@ -1593,8 +1593,7 @@ class _NovelReaderScreenState extends ConsumerState<NovelReaderScreen>
     _recapCancelToken = cancelToken;
     final chapterIndex = _currentChapter;
     final generation = ++_recapRequestGeneration;
-    final locale = AppLocalizations.of(context).locale;
-    final targetLang = locale.languageCode == 'en' ? 'en' : 'zh-CN';
+    final targetLang = AppLocalizations.of(context).apiLangCode;
 
     setState(() {
       _showRecap = true;

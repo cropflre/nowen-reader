@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { apiPath } from "@/lib/base-path";
+import { apiPath, appPath } from "@/lib/base-path";
 
 interface SiteSettings {
   siteName: string;
@@ -95,7 +95,7 @@ export function useSiteSettings(): SiteSettings {
     if (settings.siteIcon) {
       link.href = apiPath(`/api/site-settings/icon?t=${settings.iconVersion}`);
     } else {
-      link.href = "./icons/icon-192.png";
+      link.href = appPath("/icons/icon-192.png");
     }
   }, [settings.siteIcon, settings.iconVersion]);
 

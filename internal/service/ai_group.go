@@ -32,10 +32,7 @@ func AIAnalyzeGroupCandidates(cfg AIConfig, candidates []AIGroupCandidate, targe
 		return nil, fmt.Errorf("cloud AI not configured")
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are an expert manga/comic librarian. Given a list of comic titles, group them by series.
 

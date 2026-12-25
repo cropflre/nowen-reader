@@ -75,35 +75,59 @@ func isChinese(s string) bool {
 	return false
 }
 
-func translateTagLocal(tag, targetLang string) string {
-	isTargetZh := strings.HasPrefix(targetLang, "zh")
+func isJapaneseKana(s string) bool {
+	for _, r := range s {
+		if unicode.In(r, unicode.Hiragana, unicode.Katakana) {
+			return true
+		}
+	}
+	return false
+}
 
-	if isTargetZh {
-		key := strings.ToLower(strings.TrimSpace(tag))
+func translateTagLocal(tag, targetLang string) string {
+	norm := NormalizeLang(targetLang)
+	key := strings.ToLower(strings.TrimSpace(tag))
+	switch norm {
+	case "zh-CN":
 		if zh, ok := enToZH[key]; ok {
 			return zh
 		}
 		return ""
+	case "zh-TW":
+		if tw, ok := genreENtoZHTW[key]; ok {
+			return tw
+		}
+		return ""
+	case "ja":
+		if jp, ok := genreENtoJA[key]; ok {
+			return jp
+		}
+		return ""
+	default:
+		// Chinese → English
+		trimmed := strings.TrimSpace(tag)
+		if en, ok := zhToEN[trimmed]; ok {
+			return en
+		}
+		return ""
 	}
-	// Chinese → English
-	trimmed := strings.TrimSpace(tag)
-	if en, ok := zhToEN[trimmed]; ok {
-		return en
-	}
-	return ""
 }
 
 func needsTranslation(tag, targetLang string) bool {
-	isTargetZh := strings.HasPrefix(targetLang, "zh")
+	norm := NormalizeLang(targetLang)
 	tagIsChinese := isChinese(tag)
 
-	if isTargetZh && tagIsChinese {
-		return false
+	switch norm {
+	case "zh-CN":
+		return !tagIsChinese
+	case "zh-TW":
+		// 繁简互转或英文转繁体都需要进入翻译流程
+		return true
+	case "ja":
+		return !isJapaneseKana(tag)
+	default:
+		return tagIsChinese || isJapaneseKana(tag)
 	}
-	if !isTargetZh && !tagIsChinese {
-		return false
-	}
-	return true
 }
 
 // translateTagsWithAI uses Cloud LLM to translate unmapped tags.

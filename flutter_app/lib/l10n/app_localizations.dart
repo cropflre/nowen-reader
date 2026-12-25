@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
 
+import 'strings_ja.dart';
+import 'strings_zh_tw.dart';
+
 /// 应用国际化支持
 /// 基于轻量级自定义方案，不依赖额外的 l10n 包
 class AppLocalizations {
   final Locale locale;
 
   AppLocalizations(this.locale);
+
+  static const Locale zhHantLocale =
+      Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant');
 
   static AppLocalizations of(BuildContext context) {
     return Localizations.of<AppLocalizations>(context, AppLocalizations) ??
@@ -17,24 +23,60 @@ class AppLocalizations {
 
   static const List<Locale> supportedLocales = [
     Locale('zh'), // 简体中文
+    zhHantLocale, // 繁體中文
+    Locale('ja'), // 日本語
     Locale('en'), // English
   ];
 
+  static bool isTraditionalChineseLocale(Locale locale) {
+    if (locale.languageCode != 'zh') return false;
+    if (locale.scriptCode?.toLowerCase() == 'hant') return true;
+    final country = locale.countryCode?.toUpperCase();
+    return country == 'TW' || country == 'HK' || country == 'MO';
+  }
+
+  /// 系统语言解析：自动将 zh_TW / zh_HK / zh_MO / zh_Hant 映射到繁体中文，ja 映射到日语，en 映射到英语
+  static Locale resolveLocale(
+    Locale? deviceLocale,
+    Iterable<Locale> supported,
+  ) {
+    if (deviceLocale == null) return const Locale('zh');
+    if (deviceLocale.languageCode == 'ja') return const Locale('ja');
+    if (deviceLocale.languageCode == 'en') return const Locale('en');
+    if (deviceLocale.languageCode == 'zh') {
+      return isTraditionalChineseLocale(deviceLocale)
+          ? zhHantLocale
+          : const Locale('zh');
+    }
+    return const Locale('zh');
+  }
+
   bool get isEnglish => locale.languageCode == 'en';
+  bool get isJapanese => locale.languageCode == 'ja';
+  bool get isTraditionalChinese => isTraditionalChineseLocale(locale);
+  bool get isSimplifiedChinese =>
+      !isEnglish && !isJapanese && !isTraditionalChinese;
+
+  /// 传给后端 AI / 翻译 / 刮削 API 的标准语言代码
+  String get apiLangCode {
+    if (isTraditionalChinese) return 'zh-TW';
+    if (isJapanese) return 'ja';
+    if (isEnglish) return 'en';
+    return 'zh-CN';
+  }
 
   /// 测试与完整性检查可访问全部 key。
   static Map<String, String> get zhStrings => _zhStrings;
+  static Map<String, String> get zhTwStrings => zhTwStringsMap;
+  static Map<String, String> get jaStrings => jaStringsMap;
   static Map<String, String> get enStrings => _enStrings;
 
   /// 获取当前语言的翻译表
   Map<String, String> get _localizedStrings {
-    switch (locale.languageCode) {
-      case 'en':
-        return _enStrings;
-      case 'zh':
-      default:
-        return _zhStrings;
-    }
+    if (isEnglish) return _enStrings;
+    if (isJapanese) return jaStringsMap;
+    if (isTraditionalChinese) return zhTwStringsMap;
+    return _zhStrings;
   }
 
   /// 获取翻译文本，找不到时返回 key
@@ -194,7 +236,7 @@ class _AppLocalizationsDelegate
 
   @override
   bool isSupported(Locale locale) {
-    return ['zh', 'en'].contains(locale.languageCode);
+    return ['zh', 'ja', 'en'].contains(locale.languageCode);
   }
 
   @override
@@ -470,6 +512,8 @@ const Map<String, String> _zhStrings = {
   'language_setting': '语言',
   'language_system': '跟随系统',
   'language_zh': '简体中文',
+  'language_zh_tw': '繁體中文',
+  'language_ja': '日本語',
   'language_en': 'English',
   'palette_nebula': '星云夜空',
   'palette_aurora': '极光幻影',
@@ -659,6 +703,17 @@ const Map<String, String> _zhStrings = {
   'login_go_signin': '去登录',
   'login_go_register': '去注册',
   'login_switch_server': '切换服务器',
+  'login_mood_idle': '今天想读点什么？',
+  'login_mood_register': '开启你的阅读新篇章',
+  'login_mood_setup': '准备点亮第一座书房',
+  'login_mood_username': '很高兴见到你',
+  'login_mood_password_hidden': '悄悄输入密码中…',
+  'login_mood_password_visible': '偷看一眼密码',
+  'login_mood_submitting': '正在推开书房大门…',
+  'login_mood_error': '唔，再试一次吧',
+  'login_mood_boop_1': '滴！书签已就位',
+  'login_mood_boop_2': '翻开下一页吧',
+  'login_mood_boop_3': '弄文陪你一起读',
 
   // 服务器配置与线路设置
   'srv_unreachable_saved': '服务器暂时不可达，地址已保存，可进入离线缓存',
@@ -1106,6 +1161,8 @@ const Map<String, String> _enStrings = {
   'language_setting': 'Language',
   'language_system': 'System',
   'language_zh': '简体中文',
+  'language_zh_tw': '繁體中文',
+  'language_ja': '日本語',
   'language_en': 'English',
   'palette_nebula': 'Nebula',
   'palette_aurora': 'Aurora',
@@ -1305,6 +1362,17 @@ const Map<String, String> _enStrings = {
   'login_go_signin': 'Sign In',
   'login_go_register': 'Register',
   'login_switch_server': 'Switch Server',
+  'login_mood_idle': 'Ready for a story?',
+  'login_mood_register': 'Start a new chapter',
+  'login_mood_setup': 'Lighting up your library',
+  'login_mood_username': 'Nice to see you!',
+  'login_mood_password_hidden': 'Typing secretly…',
+  'login_mood_password_visible': 'Taking a quick peek',
+  'login_mood_submitting': 'Opening your shelf…',
+  'login_mood_error': 'Oops, let’s try again',
+  'login_mood_boop_1': 'Boop! Bookmark ready',
+  'login_mood_boop_2': 'Turn to the next page',
+  'login_mood_boop_3': 'Happy reading with Nowen',
 
   // Server Config & Route Settings
   'srv_unreachable_saved':

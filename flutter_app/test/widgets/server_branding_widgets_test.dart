@@ -85,7 +85,28 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('undecodable logo renders the default icon', (tester) async {
+  testWidgets('default logo renders Nowen Reader asset when uncustomized',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Center(
+        child: ServerLogo(branding: ServerBranding(name: '书房')),
+      ),
+    ));
+    await tester.pump();
+    final image = tester.widget<Image>(find.byType(Image));
+    expect(
+      image.image,
+      isA<AssetImage>().having(
+        (asset) => asset.assetName,
+        'assetName',
+        ServerLogo.defaultLogoAsset,
+      ),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('undecodable logo falls back to the default Nowen logo',
+      (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Center(
           child: ServerLogo(
@@ -96,7 +117,16 @@ void main() {
     await tester
         .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pump();
-    expect(find.byIcon(Icons.auto_stories_rounded), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Image &&
+            widget.image is AssetImage &&
+            (widget.image as AssetImage).assetName ==
+                ServerLogo.defaultLogoAsset,
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -111,8 +141,8 @@ void main() {
     await tester
         .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pump();
-    expect(find.byType(Image), findsOneWidget);
-    expect(find.byIcon(Icons.auto_stories_rounded), findsNothing);
+    final image = tester.widget<Image>(find.byType(Image));
+    expect(image.image, isA<MemoryImage>());
     expect(tester.takeException(), isNull);
   });
 

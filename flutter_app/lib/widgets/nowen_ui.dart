@@ -717,28 +717,40 @@ class NowenSegmentedCapsule extends StatelessWidget {
                         onChanged(i);
                       }
                     },
-                    child: Center(
-                      child: AnimatedDefaultTextStyle(
-                        duration: NowenMotion.fast,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight:
-                              i == clamped ? FontWeight.w700 : FontWeight.w600,
-                          color: i == clamped ? Colors.white : t.textSecondary,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              items[i].icon,
-                              size: 16,
-                              color:
-                                  i == clamped ? Colors.white : t.textSecondary,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(items[i].label),
-                          ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Center(
+                        child: AnimatedDefaultTextStyle(
+                          duration: NowenMotion.fast,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: i == clamped
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                            color:
+                                i == clamped ? Colors.white : t.textSecondary,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                items[i].icon,
+                                size: 16,
+                                color: i == clamped
+                                    ? Colors.white
+                                    : t.textSecondary,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  items[i].label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),

@@ -13,6 +13,15 @@ const source = ts.transpileModule(fs.readFileSync(new URL("../src/components/Des
 let pathname = "/";
 let user = { role: "admin", username: "reader", nickname: "QA" };
 let siteIcon = false;
+const zhCN = (() => {
+  const s = ts.transpileModule(
+    fs.readFileSync(new URL("../src/lib/i18n/locales/zh-CN.ts", import.meta.url), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }
+  ).outputText;
+  const m = { exports: {} };
+  vm.runInNewContext(s, { module: m, exports: m.exports, require: () => ({}) });
+  return m.exports.default;
+})();
 const dependencies = {
   react: React,
   "react/jsx-runtime": jsxRuntime,
@@ -20,8 +29,9 @@ const dependencies = {
   "react-router-dom": { useLocation: () => ({ pathname }) },
   "lucide-react": icons,
   "@/lib/auth-context": { useAuth: () => ({ user }) },
+  "@/lib/i18n": { useTranslation: () => zhCN },
   "@/hooks/useSiteSettings": { useSiteSettings: () => ({ siteName: "NowenReader", siteIcon }) },
-  "@/lib/base-path": { apiPath: (path) => `/reader-base${path}` },
+  "@/lib/base-path": { apiPath: (path) => `/reader-base${path}`, appPath: (path) => `/reader-base${path}` },
   "@/lib/management-navigation": { isManagementPath: (path) => adminRoutes.some((href) => path === href || path.startsWith(`${href}/`)) },
   "./desktop-dock.css": {},
 };
@@ -38,6 +48,7 @@ const adminRoutes = ["/tag-manager", "/scraper", "/file-stats", "/logs", "/data-
 let html = render();
 for (const path of primaryRoutes) assert.ok(html.includes(`href="${path}"`), `Missing primary route ${path}`);
 assert.ok(html.includes('class="desktop-brand"'));
+assert.ok(html.includes('src="/reader-base/icons/icon-192.png" alt=""'), "Default desktop brand should use Nowen Reader logo");
 assert.ok(html.includes('class="desktop-brand-name">NowenReader</span>'));
 assert.ok(!html.includes('class="dock-brand"'), "Branding belongs in the top-left corner, not inside the Dock");
 assert.equal((html.match(/class="dock-label"/g) || []).length, 9);

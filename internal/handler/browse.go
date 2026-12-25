@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -25,6 +26,13 @@ type DirEntry struct {
 	Path string `json:"path"`
 }
 
+// QuickPath 表示目录浏览器顶部的常用/已挂载快捷入口。
+type QuickPath struct {
+	Label string `json:"label"`
+	Path  string `json:"path"`
+	Kind  string `json:"kind"` // "accessible" | "library" | "mount"
+}
+
 // permissionHint 返回权限不足时的解决提示。
 func permissionHint(path string) string {
 	return fmt.Sprintf(
@@ -38,9 +46,144 @@ func permissionHint(path string) string {
 			"2. SSH 到服务器执行: chmod -R 755 %s\n"+
 			"3. 或更改目录所有者: chown -R 1001:1001 %s\n"+
 			"4. Docker 用户请确保在 docker-compose.yml 中正确挂载了该目录\n"+
-			"5. 绿联/群晖 NAS 请在 Docker 管理界面的存储空间/卷挂载中添加该路径, 并设置为读写模式",
+			"5. 飞牛/绿联/群晖 NAS 请确认已在存储空间/卷挂载中映射该目录（飞牛应用中心添加「可访问的文件」后需停用再重新启动应用）",
 		path, path, path, path,
 	)
+}
+
+func isReadableDir(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
+}
+
+func hasVisibleEntries(path string) bool {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), ".") {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeQuickPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if !filepath.IsAbs(trimmed) {
+		abs, err := filepath.Abs(trimmed)
+		if err != nil {
+			return ""
+		}
+		trimmed = abs
+	}
+	return filepath.Clean(trimmed)
+}
+
+// collectQuickPaths 收集当前环境下真实存在且可读的书库/挂载快捷目录。
+func collectQuickPaths() []QuickPath {
+	seen := make(map[string]struct{})
+	result := make([]QuickPath, 0, 8)
+
+	add := func(label, rawPath, kind string, requireNonEmpty bool) {
+		cleaned := normalizeQuickPath(rawPath)
+		if cleaned == "" || cleaned == "/" {
+			return
+		}
+		if _, exists := seen[cleaned]; exists {
+			return
+		}
+		if !isReadableDir(cleaned) {
+			return
+		}
+		if requireNonEmpty && !hasVisibleEntries(cleaned) {
+			return
+		}
+		seen[cleaned] = struct{}{}
+		result = append(result, QuickPath{
+			Label: label,
+			Path:  cleaned,
+			Kind:  kind,
+		})
+	}
+
+	// 1. 飞牛或容器注入的动态授权目录（冒号分隔）
+	if accessible := strings.TrimSpace(os.Getenv("NOWEN_ACCESSIBLE_PATHS")); accessible != "" {
+		for _, item := range strings.Split(accessible, string(os.PathListSeparator)) {
+			cleaned := normalizeQuickPath(item)
+			if cleaned == "" {
+				continue
+			}
+			base := filepath.Base(cleaned)
+			if base == "" || base == "." || base == string(filepath.Separator) {
+				base = cleaned
+			}
+			add("授权: "+base, cleaned, "accessible", false)
+		}
+	}
+
+	// 2. 默认书库与共享目录
+	comicsDir := normalizeQuickPath(os.Getenv("COMICS_DIR"))
+	novelsDir := normalizeQuickPath(os.Getenv("NOVELS_DIR"))
+	if strings.HasPrefix(comicsDir, "/library/") || strings.HasPrefix(novelsDir, "/library/") {
+		add("共享书库", "/library", "library", false)
+	}
+	if comicsDir != "" {
+		add("默认漫画目录", comicsDir, "library", false)
+	}
+	if novelsDir != "" {
+		add("默认小说目录", novelsDir, "library", false)
+	}
+
+	// 3. EXTRA_DIRS（逗号分隔）
+	if extraDirs := strings.TrimSpace(os.Getenv("EXTRA_DIRS")); extraDirs != "" {
+		for _, item := range strings.Split(extraDirs, ",") {
+			cleaned := normalizeQuickPath(item)
+			if cleaned == "" {
+				continue
+			}
+			add(filepath.Base(cleaned), cleaned, "accessible", false)
+		}
+	}
+
+	// 4. 常见 NAS / Docker 挂载点（仅 Linux 宿主机/容器生效，且目录内有可见内容时展示，避免空目录及 macOS /Library 误匹配）
+	if runtime.GOOS == "linux" {
+		commonMounts := []struct {
+			label string
+			path  string
+		}{
+			{"共享书库", "/library"},
+			{"/vol1", "/vol1"},
+			{"/vol2", "/vol2"},
+			{"/vol3", "/vol3"},
+			{"/vol00", "/vol00"},
+			{"/vol02", "/vol02"},
+			{"/volume1", "/volume1"},
+			{"/volume2", "/volume2"},
+			{"/mnt", "/mnt"},
+			{"/media", "/media"},
+			{"/comics", "/comics"},
+			{"/novels", "/novels"},
+			{"/books", "/books"},
+		}
+		for _, m := range commonMounts {
+			add(m.label, m.path, "mount", true)
+		}
+	}
+
+	return result
 }
 
 // GET /api/browse-dirs?path=/some/path
@@ -120,8 +263,9 @@ func (h *BrowseHandler) BrowseDirs(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"current": requestPath,
-		"parent":  parent,
-		"dirs":    dirs,
+		"current":    requestPath,
+		"parent":     parent,
+		"dirs":       dirs,
+		"quickPaths": collectQuickPaths(),
 	})
 }

@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useState, useCallback, useRef, useEffect } from "react";
 import { CheckCircle, XCircle, AlertTriangle, Info, X } from "lucide-react";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, pickLocaleText } from "@/lib/i18n";
 
 // ============================================================
 // Toast 类型定义
@@ -120,7 +120,12 @@ let idCounter = 0;
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const { locale } = useLocale();
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const closeLabel = locale === "en" ? "Close notification" : "关闭通知";
+  const closeLabel = pickLocaleText(locale, {
+    "zh-CN": "关闭通知",
+    "zh-TW": "關閉通知",
+    ja: "通知を閉じる",
+    en: "Close notification",
+  });
 
   const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));

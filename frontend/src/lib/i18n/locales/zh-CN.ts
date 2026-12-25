@@ -530,6 +530,20 @@ const zhCN = {
     adminPasswordRecovery: "管理员忘记密码？",
     showPassword: "显示密码",
     hidePassword: "隐藏密码",
+    loginSubtitle: "登录以继续你的阅读之旅",
+    registerSubtitle: "注册一个新账户，开启专属书房",
+    moodIdle: "今天想读点什么？",
+    moodRegister: "开启你的阅读新篇章",
+    moodSetup: "准备点亮第一座书房",
+    moodUsername: "很高兴见到你",
+    moodPasswordHidden: "悄悄输入密码中…",
+    moodPasswordVisible: "偷看一眼密码",
+    moodSubmitting: "正在推开书房大门…",
+    moodError: "唔，再试一次吧",
+    moodBoop1: "滴！书签已就位",
+    moodBoop2: "翻开下一页吧",
+    moodBoop3: "弄文陪你一起读",
+    logoBoopHint: "点一点 Logo 试试",
   },
 
   // Metadata
@@ -594,6 +608,28 @@ const zhCN = {
     noRecommendations: "暂无推荐",
   },
 
+  // Navigation
+  navigation: {
+    home: "首页",
+    library: "书库",
+    favorites: "收藏",
+    collections: "合集",
+    recommendations: "推荐",
+    history: "阅读历史",
+    stats: "阅读统计",
+    management: "管理工具",
+    settings: "设置",
+    desktopNav: "桌面导航",
+    primaryNav: "主导航",
+    mobileNav: "移动导航",
+    lightMode: "浅色模式",
+    darkMode: "深色模式",
+    scanningLibrary: "正在扫描书库",
+    scanLibrary: "扫描书库",
+    switchLanguage: "切换语言",
+    language: "语言",
+  },
+
   // Settings
   settings: {
     title: "设置",
@@ -604,6 +640,149 @@ const zhCN = {
     aboutDesc: "版本与项目信息",
     aboutSlogan: "高性能自托管漫画 & 小说管理平台",
     aboutTechStack: "技术栈",
+    groupPersonal: "个人",
+    groupSite: "站点",
+    groupLibraryAccess: "书库与权限",
+    groupAutomation: "自动化",
+    groupSystem: "系统",
+    tabAccount: "我的账户",
+    tabAccountDesc: "密码、昵称",
+    tabReader: "阅读与显示",
+    tabReaderDesc: "模式、方向、隐私、语言",
+    tabTts: "听书语音",
+    tabTtsDesc: "神经语音、多角色、试听",
+    tabTtsDescAdmin: "神经语音、多角色、试听与服务配置",
+    tabSite: "站点配置",
+    tabSiteDesc: "名称、识别、元数据",
+    tabLibraries: "书库管理",
+    tabLibrariesDesc: "目录、权限、公开策略",
+    tabUsers: "用户管理",
+    tabUsersDesc: "账号、角色、注册策略",
+    tabUserGroups: "权限组",
+    tabUserGroupsDesc: "批量管理用户书库权限",
+    tabAi: "AI 服务",
+    tabAiDesc: "模型、连接与用量",
+    tabScanRules: "扫描自动化",
+    tabScanRulesDesc: "识别、归类与目录整理",
+    tabDiagnostics: "系统诊断",
+    tabDiagnosticsDesc: "环境检查、权限、工具",
+    searchPlaceholder: "搜索设置项...",
+    searchResults: "搜索结果",
+    searchResultCount: "找到 {count} 个相关设置",
+    noSearchResults: "未找到匹配的设置项",
+    backToSettings: "返回设置",
+    readerPrefsTitle: "阅读与显示",
+    readerPrefsDesc: "这些个人偏好会保存到当前浏览器，并在修改后立即生效。",
+    comicMode: "漫画默认阅读模式",
+    comicModeDesc: "仅对漫画生效：选择单页、双页或长条滚动模式。",
+    novelMode: "小说默认阅读模式",
+    novelModeDesc: "仅对网页端小说生效，默认上下滚动（长条滚动），与手机 App 翻页方式互不覆盖。",
+    novelScroll: "上下滚动（长条滚动，推荐）",
+    novelSwipe: "左右翻页",
+    novelRealistic: "仿真翻页",
+    comicDirection: "漫画默认阅读方向",
+    comicDirectionDesc: "仅对漫画生效：控制漫画翻页的主要阅读流向。",
+    comicZoom: "漫画默认缩放模式",
+    comicZoomDesc: "仅对漫画生效：决定打开漫画阅读器时的默认页面适配方式。",
+    zoomFitWidth: "适应宽度",
+    zoomFitHeight: "适应高度",
+    zoomOriginal: "原始大小",
+    pageFlipEffect: "超级仿真翻页",
+    pageFlipEffectDesc: "支持单页卷曲与双页实体书摊开，移动端和桌面端均可实时跟手拖拽翻页（长条、PDF 与减少动态效果模式下自动回退）。",
+    flipOff: "关闭",
+    flipRealistic: "超级仿真翻页",
+    pageFlipSound: "翻页纸张音效",
+    pageFlipSoundDesc: "仿真翻页时播放实时合成的纸张摩擦与落页音效。",
+    autoProgress: "自动保存阅读进度",
+    autoProgressDesc: "跟踪并自动记录最后阅读位置，下次打开继续阅读。",
+    displayLanguage: "界面语言",
+    displayLanguageDesc: "只影响当前浏览器中的界面文字。",
+    privacyMode: "隐私模式",
+    privacyModeDesc: "在书库中模糊成人内容封面。",
+    blurNsfw: "模糊成人封面",
+    blurNsfwDesc: "匹配 R18 或 NSFW 标签的封面会被模糊。",
+    resetDefaults: "恢复默认阅读器设置",
+    confirmResetDefaults: "确认恢复默认设置",
+    aboutUptime: "运行时间",
+    aboutCurrentVersion: "当前版本",
+    aboutChangelog: "更新日志",
+    aboutChangelogDesc: "查看本版新功能与历次修复",
+    aboutViewChangelog: "查看更新",
+    aboutFeedback: "意见与 Bug 反馈",
+    aboutFeedbackDesc: "遇到问题或有功能建议，欢迎通过邮件联系我们。",
+    aboutSendEmail: "发送邮件",
+    aboutQqGroup: "加入 QQ 群反馈",
+    aboutQqGroupDesc: "扫码加入 nowen 开发群，也可搜索群号加入。",
+    aboutQqGroupLabel: "QQ群：",
+    aboutSponsor: "支持作者",
+    aboutSponsorDesc: "如果这个项目对你有帮助，欢迎请作者喝杯咖啡 ☕",
+    aboutShowSponsor: "展开赞赏码",
+    aboutHideSponsor: "收起赞赏码",
+    aboutWechatSponsor: "微信赞赏",
+    aboutAlipaySponsor: "支付宝赞赏",
+    aboutCommunityName: "Nowen 开源实验室",
+    aboutCommunityDesc: "扫码关注公众号，获取 Nowen 最新动态。",
+    aboutI18nLanguages: "简体中文 / 繁體中文 / 日本語 / English",
+    aboutWebsite: "Nowen 官网",
+    aboutOfficialX: "官方 X",
+  },
+
+  download: {
+    navTitle: "客户端下载",
+    navDesc: "移动端、桌面端与 Docker 部署",
+    title: "客户端下载",
+    subtitle: "获取各平台原生客户端安装包，支持 GitHub 官方直连与加速源切换。",
+    latestVersion: "最新版本",
+    viewOnGithub: "在 GitHub 查看完整 Release",
+    refresh: "刷新",
+    mirrorLabel: "下载源",
+    githubDirect: "GitHub 官方",
+    proxyTip: "所有安装包均来自 GitHub 官方 Releases；国内访问较慢时，可切换加速下载源或复制链接下载。",
+    btnDownload: "下载",
+    btnAccelerated: "加速下载",
+    originalLink: "原始链接",
+    copyLink: "复制链接",
+    copy: "复制",
+    copied: "已复制",
+    copyFailed: "请手动复制链接",
+    currentDeviceBadge: "当前设备",
+    recommendedBadge: "推荐",
+    filterAll: "全部平台",
+    unavailable: "无法获取最新版本信息",
+    openGithubManually: "前往 GitHub Releases 手动选择",
+    noAssets: "本次发布没有可用的客户端安装包，请前往 GitHub Releases 查看。",
+    dockerTitle: "Docker 一键部署",
+    dockerDesc: "在自己的服务器或 NAS 上快速启动一个实例。启动后访问 http://<host>:6680 完成首次配置。",
+    dockerCnTip: "提示：国内拉取 Docker Hub 较慢时，可配置容器镜像加速或改用 docker-compose.prod.yml 部署。",
+    platform: {
+      android: "Android",
+      ios: "iOS",
+      windows: "Windows",
+      macos: "macOS",
+      linux: "Linux",
+      nas: "NAS 应用包",
+      other: "其他",
+    },
+    asset: {
+      "android-arm64": "Android APK (arm64-v8a · 主流设备)",
+      "android-armv7": "Android APK (armeabi-v7a · 32位旧设备)",
+      "android-x86_64": "Android APK (x86_64 · 模拟器/平板)",
+      android: "Android 通用安装包 (.apk)",
+      "android-aab": "Android App Bundle (.aab)",
+      ios: "iOS 安装包",
+      "win-setup": "Windows 安装版",
+      "win-portable": "Windows 便携版",
+      "mac-arm64": "Apple Silicon (arm64)",
+      "mac-x64": "Intel (x64)",
+      mac: "macOS 安装包",
+      "linux-app": "AppImage",
+      "linux-deb": "Debian / Ubuntu (.deb)",
+      "linux-rpm": "RHEL / Fedora (.rpm)",
+      "linux-tar": "Linux 压缩包 (tar.gz)",
+      fpk: "飞牛 NAS (.fpk)",
+      upk: "绿联 NAS (.upk)",
+      other: "其他安装包",
+    },
   },
 
   ecosystem: {
@@ -1935,6 +2114,20 @@ export interface Translations {
     adminPasswordRecovery: string;
     showPassword: string;
     hidePassword: string;
+    loginSubtitle: string;
+    registerSubtitle: string;
+    moodIdle: string;
+    moodRegister: string;
+    moodSetup: string;
+    moodUsername: string;
+    moodPasswordHidden: string;
+    moodPasswordVisible: string;
+    moodSubmitting: string;
+    moodError: string;
+    moodBoop1: string;
+    moodBoop2: string;
+    moodBoop3: string;
+    logoBoopHint: string;
   };
   metadata: {
     searchPlaceholder: string;
@@ -1994,6 +2187,26 @@ export interface Translations {
     loadFailed: string;
     noRecommendations: string;
   };
+  navigation: {
+    home: string;
+    library: string;
+    favorites: string;
+    collections: string;
+    recommendations: string;
+    history: string;
+    stats: string;
+    management: string;
+    settings: string;
+    desktopNav: string;
+    primaryNav: string;
+    mobileNav: string;
+    lightMode: string;
+    darkMode: string;
+    scanningLibrary: string;
+    scanLibrary: string;
+    switchLanguage: string;
+    language: string;
+  };
   settings: {
     title: string;
     ai: string;
@@ -2003,6 +2216,148 @@ export interface Translations {
     aboutDesc: string;
     aboutSlogan: string;
     aboutTechStack: string;
+    groupPersonal: string;
+    groupSite: string;
+    groupLibraryAccess: string;
+    groupAutomation: string;
+    groupSystem: string;
+    tabAccount: string;
+    tabAccountDesc: string;
+    tabReader: string;
+    tabReaderDesc: string;
+    tabTts: string;
+    tabTtsDesc: string;
+    tabTtsDescAdmin: string;
+    tabSite: string;
+    tabSiteDesc: string;
+    tabLibraries: string;
+    tabLibrariesDesc: string;
+    tabUsers: string;
+    tabUsersDesc: string;
+    tabUserGroups: string;
+    tabUserGroupsDesc: string;
+    tabAi: string;
+    tabAiDesc: string;
+    tabScanRules: string;
+    tabScanRulesDesc: string;
+    tabDiagnostics: string;
+    tabDiagnosticsDesc: string;
+    searchPlaceholder: string;
+    searchResults: string;
+    searchResultCount: string;
+    noSearchResults: string;
+    backToSettings: string;
+    readerPrefsTitle: string;
+    readerPrefsDesc: string;
+    comicMode: string;
+    comicModeDesc: string;
+    novelMode: string;
+    novelModeDesc: string;
+    novelScroll: string;
+    novelSwipe: string;
+    novelRealistic: string;
+    comicDirection: string;
+    comicDirectionDesc: string;
+    comicZoom: string;
+    comicZoomDesc: string;
+    zoomFitWidth: string;
+    zoomFitHeight: string;
+    zoomOriginal: string;
+    pageFlipEffect: string;
+    pageFlipEffectDesc: string;
+    flipOff: string;
+    flipRealistic: string;
+    pageFlipSound: string;
+    pageFlipSoundDesc: string;
+    autoProgress: string;
+    autoProgressDesc: string;
+    displayLanguage: string;
+    displayLanguageDesc: string;
+    privacyMode: string;
+    privacyModeDesc: string;
+    blurNsfw: string;
+    blurNsfwDesc: string;
+    resetDefaults: string;
+    confirmResetDefaults: string;
+    aboutUptime: string;
+    aboutCurrentVersion: string;
+    aboutChangelog: string;
+    aboutChangelogDesc: string;
+    aboutViewChangelog: string;
+    aboutFeedback: string;
+    aboutFeedbackDesc: string;
+    aboutSendEmail: string;
+    aboutQqGroup: string;
+    aboutQqGroupDesc: string;
+    aboutQqGroupLabel: string;
+    aboutSponsor: string;
+    aboutSponsorDesc: string;
+    aboutShowSponsor: string;
+    aboutHideSponsor: string;
+    aboutWechatSponsor: string;
+    aboutAlipaySponsor: string;
+    aboutCommunityName: string;
+    aboutCommunityDesc: string;
+    aboutI18nLanguages: string;
+    aboutWebsite: string;
+    aboutOfficialX: string;
+  };
+  download: {
+    navTitle: string;
+    navDesc: string;
+    title: string;
+    subtitle: string;
+    latestVersion: string;
+    viewOnGithub: string;
+    refresh: string;
+    mirrorLabel: string;
+    githubDirect: string;
+    proxyTip: string;
+    btnDownload: string;
+    btnAccelerated: string;
+    originalLink: string;
+    copyLink: string;
+    copy: string;
+    copied: string;
+    copyFailed: string;
+    currentDeviceBadge: string;
+    recommendedBadge: string;
+    filterAll: string;
+    unavailable: string;
+    openGithubManually: string;
+    noAssets: string;
+    dockerTitle: string;
+    dockerDesc: string;
+    dockerCnTip: string;
+    platform: {
+      android: string;
+      ios: string;
+      windows: string;
+      macos: string;
+      linux: string;
+      nas: string;
+      other: string;
+    };
+    asset: {
+      "android-arm64": string;
+      "android-armv7": string;
+      "android-x86_64": string;
+      android: string;
+      "android-aab": string;
+      ios: string;
+      "win-setup": string;
+      "win-portable": string;
+      "mac-arm64": string;
+      "mac-x64": string;
+      mac: string;
+      "linux-app": string;
+      "linux-deb": string;
+      "linux-rpm": string;
+      "linux-tar": string;
+      fpk: string;
+      upk: string;
+      other: string;
+    };
   };
   ecosystem: {
     title: string;

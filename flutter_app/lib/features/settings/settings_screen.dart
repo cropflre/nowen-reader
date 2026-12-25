@@ -307,36 +307,46 @@ class SettingsScreen extends ConsumerWidget {
                         iconColor: t.accent,
                       ),
                       const SizedBox(height: 12),
-                      NowenSegmentedCapsule(
-                        items: [
-                          NowenSegmentItem(
-                            icon: Icons.language_rounded,
-                            label: l10n.translate('language_system'),
-                          ),
-                          NowenSegmentItem(
-                            icon: Icons.abc_rounded,
-                            label: l10n.translate('language_zh'),
-                          ),
-                          NowenSegmentItem(
-                            icon: Icons.spellcheck_rounded,
-                            label: l10n.translate('language_en'),
-                          ),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final option in [
+                            (
+                              AppLanguageMode.system,
+                              Icons.language_rounded,
+                              l10n.translate('language_system'),
+                            ),
+                            (
+                              AppLanguageMode.zh,
+                              Icons.translate_rounded,
+                              l10n.translate('language_zh'),
+                            ),
+                            (
+                              AppLanguageMode.zhTw,
+                              Icons.translate_rounded,
+                              l10n.translate('language_zh_tw'),
+                            ),
+                            (
+                              AppLanguageMode.ja,
+                              Icons.translate_rounded,
+                              l10n.translate('language_ja'),
+                            ),
+                            (
+                              AppLanguageMode.en,
+                              Icons.abc_rounded,
+                              l10n.translate('language_en'),
+                            ),
+                          ])
+                            _LanguageChip(
+                              icon: option.$2,
+                              label: option.$3,
+                              selected: languageMode == option.$1,
+                              onTap: () => ref
+                                  .read(appLocaleProvider.notifier)
+                                  .setLanguage(option.$1),
+                            ),
                         ],
-                        selectedIndex: switch (languageMode) {
-                          AppLanguageMode.system => 0,
-                          AppLanguageMode.zh => 1,
-                          AppLanguageMode.en => 2,
-                        },
-                        onChanged: (idx) {
-                          final next = switch (idx) {
-                            1 => AppLanguageMode.zh,
-                            2 => AppLanguageMode.en,
-                            _ => AppLanguageMode.system,
-                          };
-                          ref
-                              .read(appLocaleProvider.notifier)
-                              .setLanguage(next);
-                        },
                       ),
                     ],
                   ),
@@ -861,6 +871,65 @@ class _ScanLibraryTileState extends ConsumerState<_ScanLibraryTile> {
       title: l10n.translate('scan_library'),
       subtitle: l10n.translate('scan_library_desc'),
       onTap: _scanning ? null : _triggerScan,
+    );
+  }
+}
+
+class _LanguageChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _LanguageChip({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.nowen;
+    return Material(
+      color: selected ? t.primary.withValues(alpha: 0.14) : t.surfaceVariant,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: selected ? t.primary : t.borderLight,
+          width: selected ? 1.2 : 0.8,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 16,
+                color: selected ? t.primary : t.textSecondary,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? t.primary : t.textPrimary,
+                ),
+              ),
+              if (selected) ...[
+                const SizedBox(width: 4),
+                Icon(Icons.check_rounded, size: 15, color: t.primary),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

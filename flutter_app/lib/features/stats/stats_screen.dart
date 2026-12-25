@@ -1097,7 +1097,7 @@ class _GoalEditorSheetState extends ConsumerState<_GoalEditorSheet> {
     });
     try {
       final rec = await ref.read(comicApiProvider).recommendReadingGoal(
-            targetLang: l10n.isEnglish ? 'en' : 'zh',
+            targetLang: l10n.apiLangCode,
             cancelToken: token,
           );
       if (!mounted || token.isCancelled) return;

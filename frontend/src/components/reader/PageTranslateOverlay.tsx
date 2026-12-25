@@ -3,6 +3,7 @@
 import { useState, useCallback } from "react";
 import { Languages, Loader2, X, ChevronDown, ChevronUp } from "lucide-react";
 import { apiPath } from "@/lib/base-path";
+import { normalizeLocale, pickLocaleText, type Locale } from "@/lib/i18n";
 
 interface TranslatedBubble {
   original: string;
@@ -25,12 +26,12 @@ interface PageTranslateOverlayProps {
   readerTheme?: "day" | "night" | string;
 }
 
-const TYPE_LABELS: Record<string, { zh: string; en: string; color: string }> = {
-  dialog: { zh: "对话", en: "Dialog", color: "bg-blue-500/20 text-blue-300" },
-  narration: { zh: "旁白", en: "Narration", color: "bg-amber-500/20 text-amber-300" },
-  sfx: { zh: "音效", en: "SFX", color: "bg-red-500/20 text-red-300" },
-  sign: { zh: "文字", en: "Sign", color: "bg-green-500/20 text-green-300" },
-  thought: { zh: "心声", en: "Thought", color: "bg-purple-500/20 text-purple-300" },
+const TYPE_LABELS: Record<string, Record<Locale, string> & { color: string }> = {
+  dialog: { "zh-CN": "对话", "zh-TW": "對話", ja: "セリフ", en: "Dialog", color: "bg-blue-500/20 text-blue-300" },
+  narration: { "zh-CN": "旁白", "zh-TW": "旁白", ja: "ナレーション", en: "Narration", color: "bg-amber-500/20 text-amber-300" },
+  sfx: { "zh-CN": "音效", "zh-TW": "音效", ja: "効果音", en: "SFX", color: "bg-red-500/20 text-red-300" },
+  sign: { "zh-CN": "文字", "zh-TW": "文字", ja: "描き文字", en: "Sign", color: "bg-green-500/20 text-green-300" },
+  thought: { "zh-CN": "心声", "zh-TW": "心聲", ja: "心の声", en: "Thought", color: "bg-purple-500/20 text-purple-300" },
 };
 
 export default function PageTranslateOverlay({
@@ -44,6 +45,34 @@ export default function PageTranslateOverlay({
   const [showPanel, setShowPanel] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [error, setError] = useState("");
+
+  const resolvedLocale = normalizeLocale(locale);
+  const overlayCopy = pickLocaleText(resolvedLocale, {
+    "zh-CN": {
+      translateBtn: "翻译当前页",
+      title: "页面翻译",
+      detecting: "正在识别并翻译页面文字...",
+      noText: "未检测到文字内容",
+    },
+    "zh-TW": {
+      translateBtn: "翻譯目前頁面",
+      title: "頁面翻譯",
+      detecting: "正在辨識並翻譯頁面文字...",
+      noText: "未偵測到文字內容",
+    },
+    ja: {
+      translateBtn: "このページを翻訳",
+      title: "ページ翻訳",
+      detecting: "ページ内の文字を認識・翻訳しています...",
+      noText: "ページ内にテキストが検出されませんでした",
+    },
+    en: {
+      translateBtn: "Translate Page",
+      title: "Page Translation",
+      detecting: "Detecting and translating text...",
+      noText: "No text detected on this page",
+    },
+  });
 
   const isDark = readerTheme === "night";
 
@@ -90,7 +119,7 @@ export default function PageTranslateOverlay({
             ? "bg-blue-500/80 hover:bg-blue-500"
             : "bg-blue-500/60 hover:bg-blue-500/80"
         }`}
-        title={locale === "zh" ? "翻译当前页" : "Translate Page"}
+        title={overlayCopy.translateBtn}
       >
         {loading ? (
           <Loader2 className="h-5 w-5 animate-spin text-white" />
@@ -117,7 +146,7 @@ export default function PageTranslateOverlay({
             <div className="flex items-center gap-2">
               <Languages className="h-4 w-4 text-blue-400" />
               <span className="text-sm font-medium">
-                {locale === "zh" ? "页面翻译" : "Page Translation"}
+                {overlayCopy.title}
               </span>
               {translation?.bubbles && (
                 <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${
@@ -155,7 +184,7 @@ export default function PageTranslateOverlay({
                 <div className="flex flex-col items-center justify-center py-8">
                   <Loader2 className="h-6 w-6 animate-spin text-blue-400" />
                   <p className={`mt-2 text-xs ${isDark ? "text-white/40" : "text-gray-400"}`}>
-                    {locale === "zh" ? "正在识别并翻译页面文字..." : "Detecting and translating text..."}
+                    {overlayCopy.detecting}
                   </p>
                 </div>
               )}
@@ -191,7 +220,7 @@ export default function PageTranslateOverlay({
                         {/* Type + Speaker + Position */}
                         <div className="mb-1.5 flex items-center gap-1.5 text-[10px]">
                           <span className={`rounded px-1.5 py-0.5 ${typeInfo.color}`}>
-                            {locale === "zh" ? typeInfo.zh : typeInfo.en}
+                            {typeInfo[resolvedLocale]}
                           </span>
                           {bubble.speaker && (
                             <span className={isDark ? "text-white/40" : "text-gray-400"}>
@@ -225,7 +254,7 @@ export default function PageTranslateOverlay({
               {/* No text found */}
               {translation && (!translation.bubbles || translation.bubbles.length === 0) && !loading && (
                 <div className={`py-8 text-center text-xs ${isDark ? "text-white/30" : "text-gray-400"}`}>
-                  {locale === "zh" ? "未检测到文字内容" : "No text detected on this page"}
+                  {overlayCopy.noText}
                 </div>
               )}
             </div>

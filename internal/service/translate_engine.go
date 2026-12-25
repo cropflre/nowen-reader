@@ -646,10 +646,20 @@ func translateWithLocal(text, targetLang string) (string, error) {
 // ---- Google Translate ----
 
 func googleTargetLang(targetLang string) string {
-	if strings.HasPrefix(targetLang, "zh") {
+	if targetLang == "" {
+		return "en"
+	}
+	lower := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(targetLang, "_", "-")))
+	if lower == "zh-tw" || lower == "zh-hk" || lower == "zh-mo" || strings.Contains(lower, "hant") {
+		return "zh-TW"
+	}
+	if strings.HasPrefix(lower, "zh") {
 		return "zh-CN"
 	}
-	if targetLang == "" {
+	if lower == "ja" || strings.HasPrefix(lower, "ja-") {
+		return "ja"
+	}
+	if strings.HasPrefix(lower, "en-") {
 		return "en"
 	}
 	return targetLang
@@ -705,10 +715,20 @@ func translateWithGoogle(apiKey, text, targetLang string) (string, error) {
 // ---- 百度翻译 ----
 
 func baiduTargetLang(targetLang string) string {
-	if strings.HasPrefix(targetLang, "zh") {
+	if targetLang == "" {
+		return "en"
+	}
+	lower := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(targetLang, "_", "-")))
+	if lower == "zh-tw" || lower == "zh-hk" || lower == "zh-mo" || strings.Contains(lower, "hant") {
+		return "cht"
+	}
+	if strings.HasPrefix(lower, "zh") {
 		return "zh"
 	}
-	if targetLang == "" {
+	if lower == "ja" || strings.HasPrefix(lower, "ja-") {
+		return "jp"
+	}
+	if strings.HasPrefix(lower, "en-") {
 		return "en"
 	}
 	// 百度翻译的语言代码映射
@@ -716,7 +736,7 @@ func baiduTargetLang(targetLang string) string {
 		"ja": "jp", "ko": "kor", "fr": "fra", "es": "spa",
 		"pt": "pt", "de": "de", "it": "it", "ru": "ru",
 	}
-	if mapped, ok := langMap[targetLang]; ok {
+	if mapped, ok := langMap[lower]; ok {
 		return mapped
 	}
 	return targetLang
@@ -788,8 +808,18 @@ func translateWithBaidu(appID, secret, text, targetLang string) (string, error) 
 // ---- DeepL 翻译 ----
 
 func deeplTargetLang(targetLang string) string {
-	if strings.HasPrefix(targetLang, "zh") {
+	lower := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(targetLang, "_", "-")))
+	if lower == "zh-tw" || lower == "zh-hk" || lower == "zh-mo" || strings.Contains(lower, "hant") {
+		return "ZH-HANT"
+	}
+	if strings.HasPrefix(lower, "zh") {
 		return "ZH"
+	}
+	if lower == "ja" || strings.HasPrefix(lower, "ja-") {
+		return "JA"
+	}
+	if strings.HasPrefix(lower, "en-") {
+		return "EN"
 	}
 	// DeepL 使用大写语言代码
 	langMap := map[string]string{
@@ -797,7 +827,7 @@ func deeplTargetLang(targetLang string) string {
 		"pt": "PT-BR", "it": "IT", "nl": "NL", "pl": "PL",
 		"ru": "RU", "ja": "JA", "ko": "KO",
 	}
-	if mapped, ok := langMap[targetLang]; ok {
+	if mapped, ok := langMap[lower]; ok {
 		return mapped
 	}
 	return strings.ToUpper(targetLang)

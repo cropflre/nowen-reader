@@ -16,14 +16,16 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
+import { useTranslation } from "@/lib/i18n";
 
-import { apiPath } from "@/lib/base-path";
+import { apiPath, appPath } from "@/lib/base-path";
 import { isManagementPath } from "@/lib/management-navigation";
 import "./desktop-dock.css";
 
 export default function DesktopSidebar() {
   const location = useLocation();
   const pathname = location.pathname;
+  const t = useTranslation();
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
   const { siteName, siteIcon, iconVersion } = useSiteSettings();
@@ -31,6 +33,12 @@ export default function DesktopSidebar() {
     () => apiPath(`/api/site-settings/icon?t=${iconVersion ?? Date.now()}`),
     [siteIcon, iconVersion]
   );
+  const defaultIconSrc = useMemo(() => appPath("/icons/icon-192.png"), []);
+  const [customIconFailed, setCustomIconFailed] = useState(false);
+
+  useEffect(() => {
+    setCustomIconFailed(false);
+  }, [siteIcon, iconVersion]);
   const [tooltip, setTooltip] = useState<{ label: string; top: number } | null>(null);
   const dockRef = useRef<HTMLElement>(null);
   const isActive = (href: string) => pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
@@ -49,13 +57,13 @@ export default function DesktopSidebar() {
   };
 
   const primaryItems = [
-    { href: "/", icon: LayoutDashboard, label: "首页" },
-    { href: "/books", icon: BookMarked, label: "书库" },
-    { href: "/favorites", icon: Heart, label: "收藏" },
-    { href: "/collections", icon: Layers, label: "合集", adminOnly: true },
-    { href: "/recommendations", icon: Globe, label: "推荐" },
-    { href: "/history", icon: Clock, label: "阅读历史" },
-    { href: "/stats", icon: BarChart3, label: "阅读统计" },
+    { href: "/", icon: LayoutDashboard, label: t.navigation.home },
+    { href: "/books", icon: BookMarked, label: t.navigation.library },
+    { href: "/favorites", icon: Heart, label: t.navigation.favorites },
+    { href: "/collections", icon: Layers, label: t.navigation.collections, adminOnly: true },
+    { href: "/recommendations", icon: Globe, label: t.navigation.recommendations },
+    { href: "/history", icon: Clock, label: t.navigation.history },
+    { href: "/stats", icon: BarChart3, label: t.navigation.stats },
   ];
 
   const visiblePrimaryItems = primaryItems.filter(
@@ -81,30 +89,34 @@ export default function DesktopSidebar() {
 
   return (
     <>
-      <Link href="/" className="desktop-brand" aria-label={`${siteName || "NowenReader"} 首页`}
+      <Link href="/" className="desktop-brand" aria-label={`${siteName || "NowenReader"} ${t.navigation.home}`}
         title={siteName || "NowenReader"}
         onClick={() => setTooltip(null)}>
-        <span className={`desktop-brand-icon${siteIcon ? " has-custom-icon" : ""}`}>
-          {siteIcon ? <img src={siteIconSrc} alt="" /> : <BookMarked aria-hidden="true" />}
+        <span className={`desktop-brand-icon${siteIcon && !customIconFailed ? " has-custom-icon" : ""}`}>
+          <img
+            src={siteIcon && !customIconFailed ? siteIconSrc : defaultIconSrc}
+            alt=""
+            onError={siteIcon && !customIconFailed ? () => setCustomIconFailed(true) : undefined}
+          />
         </span>
         <span className="desktop-brand-name">{siteName || "NowenReader"}</span>
       </Link>
-    <aside ref={dockRef} className="desktop-dock" aria-label="桌面导航">
-      <nav aria-label="主导航" className="dock-primary" onScroll={() => setTooltip(null)}>
+    <aside ref={dockRef} className="desktop-dock" aria-label={t.navigation.desktopNav}>
+      <nav aria-label={t.navigation.primaryNav} className="dock-primary" onScroll={() => setTooltip(null)}>
         {visiblePrimaryItems.map(renderItem)}
       </nav>
       <div className="dock-footer">
         <div className="dock-divider" />
         {isAdmin && (
           <Link href="/tag-manager" className="dock-control"
-            aria-label="管理工具" aria-current={isManagementPath(pathname) ? "page" : undefined}
-            {...tooltipEvents("管理工具")}
+            aria-label={t.navigation.management} aria-current={isManagementPath(pathname) ? "page" : undefined}
+            {...tooltipEvents(t.navigation.management)}
             onClick={() => setTooltip(null)}>
             <Wrench aria-hidden="true" />
-            <span className="dock-label" aria-hidden="true">管理工具</span>
+            <span className="dock-label" aria-hidden="true">{t.navigation.management}</span>
           </Link>
         )}
-        {renderItem({ href: "/settings", icon: Settings, label: "设置" })}
+        {renderItem({ href: "/settings", icon: Settings, label: t.navigation.settings })}
       </div>
       {tooltip && <span role="tooltip" className="dock-tooltip" style={{ top: tooltip.top }}>{tooltip.label}</span>}
     </aside>

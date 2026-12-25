@@ -16,7 +16,7 @@ import {
 import { uploadComics, type UploadFileResult } from "@/api/comics";
 import { fetchAccessibleLibraries, scanManagedLibrary, type Library } from "@/api/libraries";
 import ModalDialog from "@/components/ModalDialog";
-import { useLocale } from "@/lib/i18n";
+import { useTranslation } from "@/lib/i18n";
 
 // ============================================================
 // Types
@@ -114,7 +114,7 @@ export default function UploadDialog({
   defaultLibraryId = "",
   onUploaded,
 }: UploadDialogProps) {
-  const { locale } = useLocale();
+  const t = useTranslation();
   const [libraries, setLibraries] = useState<Library[]>([]);
   const [selectedLibraryId, setSelectedLibraryId] = useState(defaultLibraryId);
   const [queue, setQueue] = useState<QueueItem[]>([]);
@@ -342,7 +342,7 @@ export default function UploadDialog({
             type="button"
             onClick={onClose}
             disabled={uploading}
-            aria-label={locale === "en" ? "Close" : "关闭"}
+            aria-label={t.common.close}
             className="rounded-lg p-1.5 text-muted hover:text-foreground hover:bg-card-hover transition-colors disabled:opacity-50"
           >
             <X aria-hidden="true" className="h-5 w-5" />

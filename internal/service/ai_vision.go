@@ -42,10 +42,7 @@ func TranslatePageImage(cfg AIConfig, imageData []byte, sourceLang, targetLang s
 		}
 	}
 
-	targetLangName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		targetLangName = "English"
-	}
+	targetLangName := PromptLanguageName(targetLang)
 
 	sourceHint := "auto-detect the language"
 	if sourceLang != "" {

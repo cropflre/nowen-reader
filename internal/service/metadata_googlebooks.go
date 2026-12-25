@@ -20,8 +20,11 @@ func SearchGoogleBooks(query, lang string) []ComicMetadata {
 	params.Set("q", query)
 	params.Set("maxResults", "10")
 	params.Set("printType", "books")
-	if strings.HasPrefix(lang, "zh") {
+	switch NormalizeLang(lang) {
+	case "zh-CN", "zh-TW":
 		params.Set("langRestrict", "zh")
+	case "ja":
+		params.Set("langRestrict", "ja")
 	}
 
 	u := fmt.Sprintf("%s?%s", googleBooksAPI, params.Encode())

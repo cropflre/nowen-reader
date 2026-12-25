@@ -70,6 +70,7 @@ class _NowenReaderAppState extends ConsumerState<NowenReaderApp>
         GlobalCupertinoLocalizations.delegate,
       ],
       supportedLocales: AppLocalizations.supportedLocales,
+      localeResolutionCallback: AppLocalizations.resolveLocale,
     );
   }
 }

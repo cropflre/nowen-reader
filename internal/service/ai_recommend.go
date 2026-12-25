@@ -19,10 +19,7 @@ func GenerateRecommendationReasons(cfg AIConfig, items []RecommendationItem, use
 		return map[string]string{}, nil
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	templates := LoadPromptTemplates()
 	systemPrompt := templates.RecommendReason.System

@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { ChevronLeft, ChevronRight, List, Minus, Plus, Type, Brain, Loader2, BookOpenCheck, Bookmark, BookmarkPlus, Trash2, Search, X, Copy, MessageSquare, Highlighter, Volume2, Pause, Play, Timer, Square, Pencil, Download } from "lucide-react";
 import type { ReaderTheme } from "@/components/reader/ReaderToolbar";
-import { useLocale, useTranslation } from "@/lib/i18n";
+import { useLocale, useTranslation, pickLocaleText } from "@/lib/i18n";
 import { useAIStatus } from "@/hooks/useAIStatus";
 import { useAuth } from "@/lib/auth-context";
 import { apiPath } from "@/lib/base-path";
@@ -60,6 +60,68 @@ export default function TextReaderView({
   onChapterContentLoadedRef.current = onChapterContentLoaded;
   const { locale } = useLocale();
   const t = useTranslation();
+  const novelUi = useMemo(
+    () =>
+      pickLocaleText(locale, {
+        "zh-CN": {
+          recapFailed: "生成前情提要失败，请稍后重试",
+          recapNetworkError: "网络异常，生成前情提要失败",
+          viewRecap: "📖 查看前情提要",
+          recapTitle: "前情提要",
+          retry: "重试",
+          generatingRecap: "生成前情提要中...",
+          noRecap: "暂无前情提要",
+          doubleSpread: (on: boolean) => `双页摊开（宽屏）：${on ? "开" : "关"}`,
+          paperSound: (on: boolean) => `翻页音效：${on ? "开" : "关"}`,
+          aiSummaries: "AI 章节摘要",
+          toggleSection: "展开或折叠子目录",
+          generating: "生成中...",
+        },
+        "zh-TW": {
+          recapFailed: "產生前情提要失敗，請稍後重試",
+          recapNetworkError: "網路異常，產生前情提要失敗",
+          viewRecap: "📖 查看前情提要",
+          recapTitle: "前情提要",
+          retry: "重試",
+          generatingRecap: "產生前情提要中...",
+          noRecap: "暫無前情提要",
+          doubleSpread: (on: boolean) => `雙頁攤開（寬螢幕）：${on ? "開" : "關"}`,
+          paperSound: (on: boolean) => `翻頁音效：${on ? "開" : "關"}`,
+          aiSummaries: "AI 章節摘要",
+          toggleSection: "展開或摺疊子目錄",
+          generating: "產生中...",
+        },
+        ja: {
+          recapFailed: "これまでのあらすじの生成に失敗しました。しばらくしてから再試行してください",
+          recapNetworkError: "ネットワークエラーによりあらすじを生成できませんでした",
+          viewRecap: "📖 これまでのあらすじを見る",
+          recapTitle: "これまでのあらすじ",
+          retry: "再試行",
+          generatingRecap: "あらすじを生成中...",
+          noRecap: "あらすじはありません",
+          doubleSpread: (on: boolean) => `見開き表示（ワイド画面）：${on ? "オン" : "オフ"}`,
+          paperSound: (on: boolean) => `ページめくり効果音：${on ? "オン" : "オフ"}`,
+          aiSummaries: "AI 章要約",
+          toggleSection: "セクションを展開／折りたたみ",
+          generating: "生成中...",
+        },
+        en: {
+          recapFailed: "Failed to generate recap",
+          recapNetworkError: "Network error while generating recap",
+          viewRecap: "📖 Previously On...",
+          recapTitle: "Previously On...",
+          retry: "Retry",
+          generatingRecap: "Generating recap...",
+          noRecap: "No recap available",
+          doubleSpread: (on: boolean) => `Book Spread (Wide): ${on ? "On" : "Off"}`,
+          paperSound: (on: boolean) => `Paper Sound: ${on ? "On" : "Off"}`,
+          aiSummaries: "AI Chapter Summaries",
+          toggleSection: "Expand or collapse section",
+          generating: "Generating...",
+        },
+      }),
+    [locale]
+  );
   const { aiConfigured } = useAIStatus();
   const { user } = useAuth();
   const uid = user?.id ?? "anon";
@@ -125,8 +187,7 @@ export default function TextReaderView({
       if (!res.ok) {
         setRecapData(null);
         setRecapError(
-          (typeof data?.error === "string" && data.error.trim()) ||
-            (locale === "zh-CN" ? "生成前情提要失败，请稍后重试" : "Failed to generate recap")
+          (typeof data?.error === "string" && data.error.trim()) || novelUi.recapFailed
         );
         return;
       }
@@ -149,7 +210,7 @@ export default function TextReaderView({
     } catch {
       if (recapReqIdRef.current !== reqId) return;
       setRecapData(null);
-      setRecapError(locale === "zh-CN" ? "网络异常，生成前情提要失败" : "Network error while generating recap");
+      setRecapError(novelUi.recapNetworkError);
     } finally {
       if (recapReqIdRef.current === reqId) {
         setRecapLoading(false);
@@ -2368,7 +2429,7 @@ export default function TextReaderView({
                       }`}
                     >
                       <BookOpenCheck className="h-3.5 w-3.5" />
-                      {locale === "zh-CN" ? "📖 查看前情提要" : "📖 Previously On..."}
+                      {novelUi.viewRecap}
                     </button>
                   ) : (
                     <div className={`rounded-xl p-4 transition-all ${
@@ -2381,7 +2442,7 @@ export default function TextReaderView({
                           isDark ? "text-purple-400" : "text-purple-600"
                         }`}>
                           <BookOpenCheck className="h-3.5 w-3.5" />
-                          {locale === "zh-CN" ? "前情提要" : "Previously On..."}
+                          {novelUi.recapTitle}
                         </span>
                         <div className="flex items-center gap-1">
                           {!recapLoading && (
@@ -2391,7 +2452,7 @@ export default function TextReaderView({
                                 isDark ? "text-purple-400/70 hover:text-purple-300" : "text-purple-500/80 hover:text-purple-700"
                               }`}
                             >
-                              {locale === "zh-CN" ? "重试" : "Retry"}
+                              {novelUi.retry}
                             </button>
                           )}
                           <button
@@ -2408,7 +2469,7 @@ export default function TextReaderView({
                         <div className="flex items-center gap-2 py-4 justify-center">
                           <Loader2 className={`h-4 w-4 animate-spin ${isDark ? "text-purple-400/50" : "text-purple-400"}`} />
                           <span className={`text-xs ${isDark ? "text-zinc-500" : "text-zinc-400"}`}>
-                            {locale === "zh-CN" ? "生成前情提要中..." : "Generating recap..."}
+                            {novelUi.generatingRecap}
                           </span>
                         </div>
                       ) : recapData ? (
@@ -2435,7 +2496,7 @@ export default function TextReaderView({
                         </p>
                       ) : (
                         <p className={`text-xs py-2 ${isDark ? "text-zinc-500" : "text-zinc-400"}`}>
-                          {locale === "zh-CN" ? "暂无前情提要" : "No recap available"}
+                          {novelUi.noRecap}
                         </p>
                       )}
                     </div>
@@ -2820,9 +2881,7 @@ export default function TextReaderView({
                         : `${theme.settingsBtnBg} ${theme.settingsBtnText} ${theme.settingsBtnHoverBg}`
                     }`}
                   >
-                    {locale === "zh-CN"
-                      ? `双页摊开（宽屏）：${novelDoubleSpread ? "开" : "关"}`
-                      : `Book Spread (Wide): ${novelDoubleSpread ? "On" : "Off"}`}
+                    {novelUi.doubleSpread(novelDoubleSpread)}
                   </button>
                   <button
                     type="button"
@@ -2833,9 +2892,7 @@ export default function TextReaderView({
                         : `${theme.settingsBtnBg} ${theme.settingsBtnText} ${theme.settingsBtnHoverBg}`
                     }`}
                   >
-                    {locale === "zh-CN"
-                      ? `翻页音效：${novelFlipSound ? "开" : "关"}`
-                      : `Paper Sound: ${novelFlipSound ? "On" : "Off"}`}
+                    {novelUi.paperSound(novelFlipSound)}
                   </button>
                 </div>
               )}
@@ -2946,7 +3003,7 @@ export default function TextReaderView({
                           ? "bg-purple-500/20 text-purple-400"
                           : `${theme.tocText}`
                       }`}
-                      title={locale === "zh-CN" ? "AI 章节摘要" : "AI Chapter Summaries"}
+                      title={novelUi.aiSummaries}
                     >
                       <Brain className="h-3 w-3" />
                       AI
@@ -2996,8 +3053,8 @@ export default function TextReaderView({
                           });
                         }}
                         className="mt-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded"
-                        title={locale === "zh-CN" ? "展开或折叠子目录" : "Expand or collapse section"}
-                        aria-label={locale === "zh-CN" ? "展开或折叠子目录" : "Expand or collapse section"}
+                        title={novelUi.toggleSection}
+                        aria-label={novelUi.toggleSection}
                         aria-expanded={!collapsedTOCIndexes.has(i)}
                       >
                         <ChevronRight
@@ -3039,7 +3096,7 @@ export default function TextReaderView({
                             isDark ? "text-zinc-500" : "text-zinc-400"
                           }`}>
                             <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                            {locale === "zh-CN" ? "生成中..." : "Generating..."}
+                            {novelUi.generating}
                           </span>
                         )}
                       </span>

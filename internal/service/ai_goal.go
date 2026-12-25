@@ -27,10 +27,7 @@ func AIRecommendGoal(cfg AIConfig, statsData map[string]interface{}, currentGoal
 		return nil, fmt.Errorf("cloud AI not configured")
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are a reading coach. Based on the user's reading history and current habits, suggest optimal daily and weekly reading goals in %s.
 

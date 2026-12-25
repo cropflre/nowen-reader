@@ -23,10 +23,7 @@ func TranslateMetadataFields(cfg AIConfig, fields map[string]string, targetLang 
 		return nil, nil
 	}
 
-	langName := "English"
-	if strings.HasPrefix(targetLang, "zh") {
-		langName = "Chinese (简体中文)"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are a professional translator specializing in manga/comic metadata. Translate the given fields to %s. Keep proper nouns in their commonly known form. For genre/tag terms, use standard localized terms.
 Respond ONLY with a valid JSON object containing the translated fields.`, langName)
@@ -74,10 +71,7 @@ func GenerateSummary(cfg AIConfig, title, author, genre, existingDesc, contentTy
 		return "", fmt.Errorf("cloud AI not configured")
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are a professional %s reviewer and librarian. Based on the given metadata, write an engaging and informative summary/description in %s.
 
@@ -141,10 +135,7 @@ func AIRecognizeComicContent(cfg AIConfig, coverData []byte, pageImages [][]byte
 		}
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are an expert manga/comic content analyst with deep knowledge of manga, comics, manhwa, manhua and related media.
 
@@ -351,10 +342,7 @@ func SuggestTags(cfg AIConfig, title, author, genre, description, contentType, t
 		return nil, fmt.Errorf("cloud AI not configured")
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are an expert %s librarian and tagger. Based on the given metadata, suggest relevant tags in %s.
 
@@ -443,10 +431,7 @@ func SuggestGroupTags(cfg AIConfig, groupName, author, genre, description string
 		return nil, fmt.Errorf("cloud AI not configured")
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are an expert %s librarian and tagger. Based on the given series metadata and volume titles, suggest relevant tags in %s.
 
@@ -656,10 +641,7 @@ func AnalyzeCoverWithVision(cfg AIConfig, coverData []byte, title, contentType, 
 		}
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	// 加载 prompt 模板
 	templates := LoadPromptTemplates()

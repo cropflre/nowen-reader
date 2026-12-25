@@ -217,8 +217,7 @@ function readStringArrayFromLocalStorage(key: string): string[] {
 export default function BooksPage({ favoritesView = false }: { favoritesView?: boolean }) {
   const t = useTranslation();
   const router = useRouter();
-  const { locale: rawLocale } = useLocale();
-  const locale = rawLocale === "zh-CN" ? "zh" : "en";
+  const { locale } = useLocale();
   const toast = useToast();
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
@@ -1090,7 +1089,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           comicIds: ids,
-          targetLang: locale === "en" ? "en" : "zh",
+          targetLang: locale,
           apply: true,
         }),
       });
@@ -1150,7 +1149,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           comicIds: ids,
-          targetLang: locale === "en" ? "en" : "zh",
+          targetLang: locale,
           apply: true,
         }),
       });

@@ -27,10 +27,7 @@ func ChatWithContextStream(cfg AIConfig, title, contentType, targetLang string,
 		return fmt.Errorf("cloud AI not configured")
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are a helpful reading assistant for a %s titled "%s". The user is currently reading this work and may ask about characters, plot, vocabulary, cultural references, or request translations.
 

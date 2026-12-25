@@ -85,10 +85,7 @@ func (h *MetadataHandler) AIRename(c *gin.Context) {
 		itemList += fmt.Sprintf("%d. filename=\"%s\", current_title=\"%s\"\n", i+1, item.Filename, item.Title)
 	}
 
-	langName := "中文"
-	if body.Lang == "en" {
-		langName = "English"
-	}
+	langName := service.PromptLanguageName(body.Lang)
 
 	systemPrompt := fmt.Sprintf(`你是一个专业的漫画/小说命名助手。根据用户的命名需求，为每本书生成合适的名称。
 
@@ -185,10 +182,7 @@ func (h *MetadataHandler) AIChat(c *gin.Context) {
 		return
 	}
 
-	langName := "中文"
-	if body.Lang == "en" {
-		langName = "English"
-	}
+	langName := service.PromptLanguageName(body.Lang)
 
 	// 构建上下文信息
 	contextJSON, _ := json.Marshal(body.Context)

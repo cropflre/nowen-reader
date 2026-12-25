@@ -24,10 +24,7 @@ func AIVerifyDuplicates(cfg AIConfig, candidates []map[string]string, coverDataL
 		return nil, fmt.Errorf("cloud AI not configured")
 	}
 
-	langName := "Chinese (简体中文)"
-	if targetLang == "en" {
-		langName = "English"
-	}
+	langName := PromptLanguageName(targetLang)
 
 	systemPrompt := fmt.Sprintf(`You are an expert at identifying duplicate manga/comic files. Given metadata of comics in a suspected duplicate group, analyze if they are truly the same work or different works.
 

@@ -591,7 +591,7 @@ export default function NovelReaderPage() {
               <div className="min-w-0">
                 <h3 className="truncate text-sm font-semibold">{seriesName}</h3>
                 <p className="text-xs text-white/50">
-                  {seriesVolumes.length} {locale === "en" ? "volumes" : "卷"}
+                  {seriesVolumes.length} {t.series.volumes}
                   {currentVolumeIdx >= 0 ? ` · ${currentVolumeIdx + 1}/${seriesVolumes.length}` : ""}
                 </p>
               </div>
@@ -602,7 +602,7 @@ export default function NovelReaderPage() {
                     onClick={() => { void finishReadingActivity(); }}
                     className="rounded-lg px-2 py-1 text-xs text-accent hover:bg-white/10"
                   >
-                    {locale === "en" ? "Details" : "详情"}
+                    {t.comicCard.detail}
                   </Link>
                 )}
                 <button
@@ -646,7 +646,7 @@ export default function NovelReaderPage() {
                     </div>
                     {vol.pageCount > 0 && (
                       <span className="shrink-0 text-[10px] text-white/50">
-                        {volProgress > 0 ? `${volProgress}%` : `${vol.pageCount}${locale === "en" ? "ch" : "章"}`}
+                        {volProgress > 0 ? `${volProgress}%` : `${vol.pageCount}${t.continueReading.chapterUnit || " ch"}`}
                       </span>
                     )}
                   </button>

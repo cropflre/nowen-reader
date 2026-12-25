@@ -16,7 +16,7 @@ import {
   Sparkles,
   Cpu,
 } from "lucide-react";
-import { useTranslation, useLocale } from "@/lib/i18n";
+import { useTranslation, useLocale, pickLocaleText } from "@/lib/i18n";
 import { autoDetectGroups, batchCreateGroups } from "@/api/groups";
 import { useAIStatus } from "@/hooks/useAIStatus";
 import { apiPath } from "@/lib/base-path";
@@ -96,7 +96,7 @@ export default function AutoDetectPanel({
       const res = await fetch(apiPath("/api/ai/enhance-group-detect"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetLang: locale === "en" ? "en" : "zh", contentType: contentType || "" }),
+        body: JSON.stringify({ targetLang: locale, contentType: contentType || "" }),
       });
       if (!res.ok) {
         const err = await res.json();
@@ -401,7 +401,12 @@ export default function AutoDetectPanel({
                             <h3
                               className="truncate text-sm font-medium text-foreground cursor-pointer hover:text-accent transition-colors"
                               onClick={(e) => startEditName(index, e)}
-                              title={locale === "en" ? "Click to edit group name" : "点击编辑合集名称"}
+                              title={pickLocaleText(locale, {
+                                "zh-CN": "点击编辑合集名称",
+                                "zh-TW": "點擊編輯合集名稱",
+                                ja: "クリックしてコレクション名を編集",
+                                en: "Click to edit group name",
+                              })}
                             >
                               {suggestion.name}
                             </h3>
@@ -415,7 +420,12 @@ export default function AutoDetectPanel({
                             {suggestion.source === "local" && (
                               <span className="inline-flex items-center gap-0.5 rounded-full bg-accent/15 px-1.5 py-0.5 text-[9px] font-medium text-accent flex-shrink-0">
                                 <Cpu className="h-2.5 w-2.5" />
-                                {locale === "en" ? "Rule" : "规则"}
+                                {pickLocaleText(locale, {
+                                  "zh-CN": "规则",
+                                  "zh-TW": "規則",
+                                  ja: "ルール",
+                                  en: "Rule",
+                                })}
                               </span>
                             )}
                           </div>
