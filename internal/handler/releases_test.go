@@ -181,3 +181,60 @@ func TestReleaseFetcherUnavailableWhenBothFail(t *testing.T) {
 		t.Fatalf("expected failure reason to be populated")
 	}
 }
+
+func TestReleaseFetcherContributorsCacheAndBotFilter(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.Path != "/repos/cropflre/nowen-reader/contributors" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("ETag", `"contrib-1"`)
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{
+				"login":         "cropflre",
+				"avatar_url":    "https://avatars.githubusercontent.com/u/21305704?v=4",
+				"html_url":      "https://github.com/cropflre",
+				"type":          "User",
+				"contributions": 695,
+			},
+			{
+				"login":         "dependabot[bot]",
+				"avatar_url":    "https://avatars.githubusercontent.com/in/29110?v=4",
+				"html_url":      "https://github.com/apps/dependabot",
+				"type":          "Bot",
+				"contributions": 12,
+			},
+			{
+				"login":         "zoffyultraman",
+				"avatar_url":    "https://avatars.githubusercontent.com/u/18696463?v=4",
+				"html_url":      "https://github.com/zoffyultraman",
+				"type":          "User",
+				"contributions": 181,
+			},
+		})
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	fetcher := newReleaseFetcher("cropflre", "nowen-reader", srv.URL, srv.URL, "", 15*time.Minute, 5*time.Minute, nil)
+	fetcher.now = func() time.Time { return now }
+
+	p1 := fetcher.GetContributors(context.Background())
+	if !p1.Available || len(p1.Contributors) != 2 {
+		t.Fatalf("expected 2 non-bot contributors, got %+v", p1)
+	}
+	if p1.Contributors[0].Login != "cropflre" || p1.Contributors[1].Login != "zoffyultraman" {
+		t.Fatalf("unexpected contributors order/content: %+v", p1.Contributors)
+	}
+
+	// Second call within TTL must hit cache.
+	p2 := fetcher.GetContributors(context.Background())
+	if !p2.Available || len(p2.Contributors) != 2 {
+		t.Fatalf("unexpected cached contributors: %+v", p2)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("expected 1 upstream hit while cached, got %d", hits.Load())
+	}
+}

@@ -727,6 +727,9 @@ const ja: Translations = {
     aboutI18nLanguages: "简体中文 / 繁體中文 / 日本語 / English",
     aboutWebsite: "Nowen公式サイト",
     aboutOfficialX: "公式 X",
+    aboutContributors: "コントリビューター",
+    aboutContributorsDesc: "プロジェクトの開発に参加いただいたすべての開発者に感謝します",
+    aboutContributorsViewAll: "すべて見る",
   },
 
   download: {

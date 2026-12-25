@@ -725,6 +725,9 @@ const zhCN = {
     aboutI18nLanguages: "简体中文 / 繁體中文 / 日本語 / English",
     aboutWebsite: "Nowen 官网",
     aboutOfficialX: "官方 X",
+    aboutContributors: "贡献者",
+    aboutContributorsDesc: "感谢每一位参与项目共建的开发者",
+    aboutContributorsViewAll: "全部贡献者",
   },
 
   download: {
@@ -2301,6 +2304,9 @@ export interface Translations {
     aboutI18nLanguages: string;
     aboutWebsite: string;
     aboutOfficialX: string;
+    aboutContributors: string;
+    aboutContributorsDesc: string;
+    aboutContributorsViewAll: string;
   };
   download: {
     navTitle: string;

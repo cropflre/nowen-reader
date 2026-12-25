@@ -4,6 +4,41 @@ import { apiPath } from "@/lib/base-path";
 export const GITHUB_LATEST_RELEASE_API_URL =
   "https://api.github.com/repos/cropflre/nowen-reader/releases/latest";
 
+export const GITHUB_CONTRIBUTORS_API_URL =
+  "https://api.github.com/repos/cropflre/nowen-reader/contributors?per_page=30";
+
+export const GITHUB_CONTRIBUTORS_PAGE_URL =
+  "https://github.com/cropflre/nowen-reader/graphs/contributors";
+
+export interface Contributor {
+  login: string;
+  avatarUrl: string;
+  htmlUrl: string;
+  contributions: number;
+}
+
+export interface ContributorsPayload {
+  available: boolean;
+  contributors?: Contributor[];
+  reason?: string;
+}
+
+/** 离线或 GitHub 不可达时的核心贡献者保底列表，确保关于页始终完整展示。 */
+export const FALLBACK_CONTRIBUTORS: readonly Contributor[] = [
+  {
+    login: "cropflre",
+    avatarUrl: "https://avatars.githubusercontent.com/u/21305704?v=4",
+    htmlUrl: "https://github.com/cropflre",
+    contributions: 0,
+  },
+  {
+    login: "zoffyultraman",
+    avatarUrl: "https://avatars.githubusercontent.com/u/18696463?v=4",
+    htmlUrl: "https://github.com/zoffyultraman",
+    contributions: 0,
+  },
+];
+
 export interface ReleaseAsset {
   name: string;
   size: number;
@@ -117,4 +152,68 @@ export async function fetchLatestRelease(signal?: AbortSignal): Promise<LatestRe
       reason: backendReason ? `${backendReason} (${directReason})` : directReason,
     };
   }
+}
+
+interface GitHubContributorItem {
+  login?: string;
+  avatar_url?: string;
+  html_url?: string;
+  type?: string;
+  contributions?: number;
+}
+
+async function fetchContributorsFromGitHubDirect(signal?: AbortSignal): Promise<Contributor[]> {
+  const res = await fetch(apiPath(GITHUB_CONTRIBUTORS_API_URL), {
+    signal,
+    headers: {
+      Accept: "application/vnd.github+json",
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`GitHub Contributors API HTTP ${res.status}`);
+  }
+  const raw = (await res.json()) as GitHubContributorItem[];
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item) => {
+      const login = (item.login || "").trim();
+      if (!login) return false;
+      if ((item.type || "").toLowerCase() === "bot" || login.toLowerCase().endsWith("[bot]")) {
+        return false;
+      }
+      return true;
+    })
+    .map((item) => {
+      const login = (item.login || "").trim();
+      return {
+        login,
+        avatarUrl: (item.avatar_url || "").trim(),
+        htmlUrl: (item.html_url || "").trim() || `https://github.com/${encodeURIComponent(login)}`,
+        contributions: typeof item.contributions === "number" ? item.contributions : 0,
+      };
+    });
+}
+
+/**
+ * 优先请求后端 /api/releases/contributors 代理；
+ * 不可用时自动回退浏览器直连 GitHub API；两者均不可达时返回内置核心贡献者列表。
+ */
+export async function fetchContributors(signal?: AbortSignal): Promise<Contributor[]> {
+  try {
+    const payload = await apiClient.get<ContributorsPayload>("/api/releases/contributors", { signal });
+    if (payload.available && Array.isArray(payload.contributors) && payload.contributors.length > 0) {
+      return payload.contributors;
+    }
+  } catch (err) {
+    if (signal?.aborted) throw err;
+  }
+
+  try {
+    const direct = await fetchContributorsFromGitHubDirect(signal);
+    if (direct.length > 0) return direct;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+  }
+
+  return [...FALLBACK_CONTRIBUTORS];
 }

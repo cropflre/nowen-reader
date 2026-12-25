@@ -727,6 +727,9 @@ const zhTW: Translations = {
     aboutI18nLanguages: "简体中文 / 繁體中文 / 日本語 / English",
     aboutWebsite: "Nowen 官網",
     aboutOfficialX: "官方 X",
+    aboutContributors: "貢獻者",
+    aboutContributorsDesc: "感謝每一位參與專案共建的開發者",
+    aboutContributorsViewAll: "全部貢獻者",
   },
 
   download: {

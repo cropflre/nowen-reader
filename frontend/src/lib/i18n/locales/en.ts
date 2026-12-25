@@ -728,6 +728,9 @@ const en: Translations = {
     aboutI18nLanguages: "简体中文 / 繁體中文 / 日本語 / English",
     aboutWebsite: "Nowen Website",
     aboutOfficialX: "Official X",
+    aboutContributors: "Contributors",
+    aboutContributorsDesc: "Thanks to everyone who helped build NowenReader",
+    aboutContributorsViewAll: "View all",
   },
 
   download: {

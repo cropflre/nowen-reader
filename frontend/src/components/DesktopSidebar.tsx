@@ -29,6 +29,13 @@ export default function DesktopSidebar() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
   const { siteName, siteIcon, iconVersion } = useSiteSettings();
+  const defaultBrandName = t.auth?.defaultSiteName || "NowenReader";
+  const displaySiteName =
+    !siteName?.trim() ||
+    siteName.trim().toLowerCase() === "nowenreader" ||
+    siteName.trim().toLowerCase() === "nowen reader"
+      ? defaultBrandName
+      : siteName.trim();
   const siteIconSrc = useMemo(
     () => apiPath(`/api/site-settings/icon?t=${iconVersion ?? Date.now()}`),
     [siteIcon, iconVersion]
@@ -89,8 +96,8 @@ export default function DesktopSidebar() {
 
   return (
     <>
-      <Link href="/" className="desktop-brand" aria-label={`${siteName || "NowenReader"} ${t.navigation.home}`}
-        title={siteName || "NowenReader"}
+      <Link href="/" className="desktop-brand" aria-label={`${displaySiteName} ${t.navigation.home}`}
+        title={displaySiteName}
         onClick={() => setTooltip(null)}>
         <span className={`desktop-brand-icon${siteIcon && !customIconFailed ? " has-custom-icon" : ""}`}>
           <img
@@ -99,7 +106,7 @@ export default function DesktopSidebar() {
             onError={siteIcon && !customIconFailed ? () => setCustomIconFailed(true) : undefined}
           />
         </span>
-        <span className="desktop-brand-name">{siteName || "NowenReader"}</span>
+        <span className="desktop-brand-name">{displaySiteName}</span>
       </Link>
     <aside ref={dockRef} className="desktop-dock" aria-label={t.navigation.desktopNav}>
       <nav aria-label={t.navigation.primaryNav} className="dock-primary" onScroll={() => setTooltip(null)}>

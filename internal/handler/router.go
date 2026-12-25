@@ -41,6 +41,7 @@ func SetupRoutes(r *gin.Engine) {
 		c.Status(200)
 	})
 	api.GET("/releases/latest", GetLatestRelease)
+	api.GET("/releases/contributors", GetContributors)
 
 	// System diagnostic endpoints — require auth
 	sysGroup := api.Group("/system")

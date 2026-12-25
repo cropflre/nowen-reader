@@ -2,6 +2,20 @@
 
 import { useState, useEffect } from "react";
 import { apiPath, appPath } from "@/lib/base-path";
+import { useTranslation } from "@/lib/i18n";
+
+const DEFAULT_SITE_NAMES = new Set(["nowenreader", "nowen reader"]);
+
+export function resolveDisplaySiteName(
+  siteName: string | undefined,
+  defaultSiteName: string,
+): string {
+  const trimmed = siteName?.trim() || "";
+  if (!trimmed || DEFAULT_SITE_NAMES.has(trimmed.toLowerCase())) {
+    return defaultSiteName;
+  }
+  return trimmed;
+}
 
 interface SiteSettings {
   siteName: string;
@@ -65,6 +79,7 @@ function loadSiteSettings(): Promise<SiteSettings> {
  * 同时自动同步浏览器 favicon 为用户上传的站点图标。
  */
 export function useSiteSettings(): SiteSettings {
+  const t = useTranslation();
   const [settings, setSettings] = useState<SiteSettings>(
     () => cachedSettings || { ...defaultSettings, iconVersion }
   );
@@ -99,7 +114,10 @@ export function useSiteSettings(): SiteSettings {
     }
   }, [settings.siteIcon, settings.iconVersion]);
 
-  return settings;
+  return {
+    ...settings,
+    siteName: resolveDisplaySiteName(settings.siteName, t.auth.defaultSiteName),
+  };
 }
 
 /**

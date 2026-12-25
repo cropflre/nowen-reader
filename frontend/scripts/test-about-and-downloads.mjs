@@ -50,6 +50,8 @@ assert.ok(
 
 assert.ok(settingsSource.includes('"download"'), "Settings page must register the download tab");
 assert.ok(settingsSource.includes("<DownloadPanel />"), "Settings page must render DownloadPanel");
+assert.ok(settingsSource.includes("aboutContributors"), "AboutPanel must render Contributors section");
+assert.ok(settingsSource.includes("GITHUB_CONTRIBUTORS_PAGE_URL"), "AboutPanel must link to GitHub contributors page");
 
 // 2. Verify locale dictionaries define all required About & Download strings
 const zhLocale = loadTsModule("../src/lib/i18n/locales/zh-CN.ts").default;
@@ -72,6 +74,9 @@ for (const [name, locale] of [
   ["ja", jaLocale],
   ["en", enLocale],
 ]) {
+  assert.ok(locale.settings?.aboutContributors?.trim(), `${name} missing settings.aboutContributors`);
+  assert.ok(locale.settings?.aboutContributorsDesc?.trim(), `${name} missing settings.aboutContributorsDesc`);
+  assert.ok(locale.settings?.aboutContributorsViewAll?.trim(), `${name} missing settings.aboutContributorsViewAll`);
   assert.ok(locale.download?.title?.trim(), `${name} missing download.title`);
   assert.ok(locale.download?.navTitle?.trim(), `${name} missing download.navTitle`);
   assert.ok(locale.download?.dockerTitle?.trim(), `${name} missing download.dockerTitle`);
@@ -248,6 +253,46 @@ function loadReleasesApi(apiGet, mockFetch) {
   const res = await fetchLatestRelease();
   assert.equal(directHits, 0);
   assert.equal(res.available, true);
+}
+
+// 6. Verify fetchContributors falls back from backend 404 -> direct GitHub -> built-in seed
+{
+  const { fetchContributors } = loadReleasesApi(
+    async () => {
+      throw { status: 404, message: "endpoint not found" };
+    },
+    async (url) => {
+      assert.equal(url, "https://api.github.com/repos/cropflre/nowen-reader/contributors?per_page=30");
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          { login: "cropflre", avatar_url: "https://avatars.githubusercontent.com/u/21305704?v=4", html_url: "https://github.com/cropflre", type: "User", contributions: 695 },
+          { login: "dependabot[bot]", avatar_url: "", html_url: "", type: "Bot", contributions: 3 },
+          { login: "zoffyultraman", avatar_url: "https://avatars.githubusercontent.com/u/18696463?v=4", html_url: "https://github.com/zoffyultraman", type: "User", contributions: 181 },
+        ],
+      };
+    },
+  );
+  const list = await fetchContributors();
+  assert.equal(list.length, 2, "Bot accounts should be filtered out");
+  assert.equal(list[0].login, "cropflre");
+  assert.equal(list[0].contributions, 695);
+  assert.equal(list[1].login, "zoffyultraman");
+}
+
+{
+  const { fetchContributors } = loadReleasesApi(
+    async () => {
+      throw new Error("offline");
+    },
+    async () => {
+      throw new Error("offline");
+    },
+  );
+  const list = await fetchContributors();
+  assert.ok(list.length >= 2, "Offline fallback should return core contributors");
+  assert.equal(list[0].login, "cropflre");
 }
 
 console.log("About official links & DownloadPanel tests passed.");

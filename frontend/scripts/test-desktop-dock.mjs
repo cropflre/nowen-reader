@@ -13,15 +13,21 @@ const source = ts.transpileModule(fs.readFileSync(new URL("../src/components/Des
 let pathname = "/";
 let user = { role: "admin", username: "reader", nickname: "QA" };
 let siteIcon = false;
-const zhCN = (() => {
+let siteName = "NowenReader";
+function loadLocale(file) {
   const s = ts.transpileModule(
-    fs.readFileSync(new URL("../src/lib/i18n/locales/zh-CN.ts", import.meta.url), "utf8"),
+    fs.readFileSync(new URL(`../src/lib/i18n/locales/${file}`, import.meta.url), "utf8"),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }
   ).outputText;
   const m = { exports: {} };
   vm.runInNewContext(s, { module: m, exports: m.exports, require: () => ({}) });
   return m.exports.default;
-})();
+}
+const zhCN = loadLocale("zh-CN.ts");
+const zhTW = loadLocale("zh-TW.ts");
+const en = loadLocale("en.ts");
+const ja = loadLocale("ja.ts");
+let activeLocale = zhCN;
 const dependencies = {
   react: React,
   "react/jsx-runtime": jsxRuntime,
@@ -29,8 +35,8 @@ const dependencies = {
   "react-router-dom": { useLocation: () => ({ pathname }) },
   "lucide-react": icons,
   "@/lib/auth-context": { useAuth: () => ({ user }) },
-  "@/lib/i18n": { useTranslation: () => zhCN },
-  "@/hooks/useSiteSettings": { useSiteSettings: () => ({ siteName: "NowenReader", siteIcon }) },
+  "@/lib/i18n": { useTranslation: () => activeLocale },
+  "@/hooks/useSiteSettings": { useSiteSettings: () => ({ siteName, siteIcon }) },
   "@/lib/base-path": { apiPath: (path) => `/reader-base${path}`, appPath: (path) => `/reader-base${path}` },
   "@/lib/management-navigation": { isManagementPath: (path) => adminRoutes.some((href) => path === href || path.startsWith(`${href}/`)) },
   "./desktop-dock.css": {},
@@ -49,7 +55,17 @@ let html = render();
 for (const path of primaryRoutes) assert.ok(html.includes(`href="${path}"`), `Missing primary route ${path}`);
 assert.ok(html.includes('class="desktop-brand"'));
 assert.ok(html.includes('src="/reader-base/icons/icon-192.png" alt=""'), "Default desktop brand should use Nowen Reader logo");
-assert.ok(html.includes('class="desktop-brand-name">NowenReader</span>'));
+assert.ok(html.includes('class="desktop-brand-name">弄文阅读</span>'), "Chinese UI should display 弄文阅读 for default siteName");
+activeLocale = zhTW;
+assert.ok(render().includes('class="desktop-brand-name">弄文閱讀</span>'), "Traditional Chinese UI should display 弄文閱讀 for default siteName");
+activeLocale = en;
+assert.ok(render().includes('class="desktop-brand-name">NowenReader</span>'), "English UI should display NowenReader for default siteName");
+activeLocale = ja;
+assert.ok(render().includes('class="desktop-brand-name">NowenReader</span>'), "Japanese UI should display NowenReader for default siteName");
+siteName = "My Custom Library";
+activeLocale = zhCN;
+assert.ok(render().includes('class="desktop-brand-name">My Custom Library</span>'), "Custom siteName must be preserved");
+siteName = "NowenReader";
 assert.ok(!html.includes('class="dock-brand"'), "Branding belongs in the top-left corner, not inside the Dock");
 assert.equal((html.match(/class="dock-label"/g) || []).length, 9);
 for (const label of ["首页", "书库", "收藏", "合集", "推荐", "阅读历史", "阅读统计", "管理工具", "设置"]) {

@@ -55,6 +55,12 @@ import SearchIconButton from "@/components/SearchIconButton";
 import ModalDialog from "@/components/ModalDialog";
 import SiteLogo from "@/components/SiteLogo";
 import { copyText } from "@/lib/clipboard";
+import {
+  FALLBACK_CONTRIBUTORS,
+  GITHUB_CONTRIBUTORS_PAGE_URL,
+  fetchContributors,
+  type Contributor,
+} from "@/api/releases";
 
 /* ── 懒加载面板 ── */
 const LoadingSkeleton = () => (
@@ -266,7 +272,7 @@ export default function SettingsPage() {
           desc: t.ecosystem.navDescription,
           keywords: ["生态", "弄文笔记", "弄文影视", "弄文书签", "微信小程序", "ecosystem", "note", "video", "bookmark", "wechat", "mini program"],
         },
-        { id: "about", label: t.settings?.about || "关于", icon: <Info className="h-[18px] w-[18px]" />, desc: t.settings?.aboutDesc || "版本与项目信息", keywords: ["关于", "版本", "官网", "推特", "twitter", "x", "NowenLabs", "about", "version", "website", "關於"] },
+        { id: "about", label: t.settings?.about || "关于", icon: <Info className="h-[18px] w-[18px]" />, desc: t.settings?.aboutDesc || "版本与项目信息", keywords: ["关于", "版本", "官网", "推特", "贡献者", "貢獻者", "コントリビューター", "twitter", "x", "NowenLabs", "contributors", "about", "version", "website", "關於"] },
       ],
     },
   ];
@@ -844,6 +850,33 @@ function formatCompactUptime(uptime: string): string {
   return uptime.replace(/(\d+)\.\d+s$/, "$1s");
 }
 
+function ContributorAvatar({ login, avatarUrl }: { login: string; avatarUrl: string }) {
+  const [failed, setFailed] = useState(false);
+  const src = avatarUrl ? `${avatarUrl}${avatarUrl.includes("?") ? "&" : "?"}s=64` : "";
+
+  if (!src || failed) {
+    return (
+      <span
+        aria-hidden="true"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[11px] font-semibold uppercase text-accent"
+      >
+        {login.slice(0, 1)}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={login}
+      className="h-6 w-6 shrink-0 rounded-full bg-background object-cover"
+      loading="lazy"
+      draggable={false}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 function AboutPanel() {
   const t = useTranslation();
   const feedbackEmail = "nowenlab@qq.com";
@@ -853,18 +886,31 @@ function AboutPanel() {
   const [showSponsor, setShowSponsor] = useState(false);
   const [qqCopied, setQqCopied] = useState(false);
   const [qrPreview, setQrPreview] = useState<{ src: string; title: string; subtitle?: string } | null>(null);
+  const [contributors, setContributors] = useState<Contributor[]>([...FALLBACK_CONTRIBUTORS]);
   const [versionInfo, setVersionInfo] = useState<{ version: string; uptime: string; runtime?: { go: string; os: string; arch: string; cpus: number; goroutines: number; memoryMB: number } } | null>(null);
 
   useEffect(() => {
-    fetch(apiPath("/api/health"))
+    const controller = new AbortController();
+    fetch(apiPath("/api/health"), { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error(`health request failed: ${res.status}`);
         return res.json();
       })
       .then((data) => setVersionInfo(data))
       .catch((error) => {
+        if (controller.signal.aborted) return;
         console.error("[AboutPanel] Failed to load version info:", error);
       });
+
+    void fetchContributors(controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted && list.length > 0) {
+          setContributors(list);
+        }
+      })
+      .catch(() => {});
+
+    return () => controller.abort();
   }, []);
 
   const handleCopyQq = async () => {
@@ -894,12 +940,12 @@ function AboutPanel() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3.5 min-w-0">
             <SiteLogo
-              alt="NowenReader"
+              alt={t.auth.defaultSiteName}
               className="h-12 w-12 shrink-0 rounded-xl shadow-sm"
             />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-bold tracking-tight text-foreground">NowenReader</h2>
+                <h2 className="text-lg font-bold tracking-tight text-foreground">{t.auth.defaultSiteName}</h2>
                 <span
                   className="inline-flex items-center gap-1 rounded-full bg-accent/12 px-2.5 py-0.5 font-mono text-[11px] font-medium text-accent"
                   title={t.settings.aboutCurrentVersion}
@@ -1005,6 +1051,49 @@ function AboutPanel() {
                 {item.value}
               </span>
             </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 3. Compact Contributors Card */}
+      <div className="rounded-xl border border-border bg-card px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
+              {t.settings.aboutContributors}
+            </h3>
+            <span className="rounded-full bg-accent/12 px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-accent">
+              {contributors.length}
+            </span>
+            <span className="text-xs text-muted/80">{t.settings.aboutContributorsDesc}</span>
+          </div>
+          <a
+            href={GITHUB_CONTRIBUTORS_PAGE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 text-xs text-muted transition-colors hover:text-accent"
+          >
+            {t.settings.aboutContributorsViewAll}
+            <ExternalLink className="h-3 w-3 opacity-70" aria-hidden="true" />
+          </a>
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          {contributors.map((contributor) => (
+            <a
+              key={contributor.login}
+              href={contributor.htmlUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-full border border-border/60 bg-background/50 py-1 pl-1 pr-2.5 text-xs transition-colors hover:border-accent/40 hover:bg-card-hover"
+            >
+              <ContributorAvatar login={contributor.login} avatarUrl={contributor.avatarUrl} />
+              <span className="font-medium text-foreground">{contributor.login}</span>
+              {contributor.contributions > 0 && (
+                <span className="font-mono text-[10px] tabular-nums text-muted">
+                  {contributor.contributions}
+                </span>
+              )}
+            </a>
           ))}
         </div>
       </div>
