@@ -180,4 +180,74 @@ assert.ok(html.includes("Docker 一键部署"), "DownloadPanel should render Doc
 assert.ok(html.includes("cropflre/nowen-reader:latest"), "DownloadPanel should include nowen-reader Docker image");
 assert.ok(html.includes("6680:3000"), "DownloadPanel should map port 6680:3000");
 
+// 5. Verify fetchLatestRelease falls back to direct GitHub API when backend returns 404 or unavailable
+const githubPayload = {
+  tag_name: "v1.3.1",
+  name: "v1.3.1",
+  html_url: "https://github.com/cropflre/nowen-reader/releases/tag/v1.3.1",
+  published_at: "2026-12-19T14:56:37Z",
+  prerelease: false,
+  draft: false,
+  assets: [
+    {
+      name: "nowen-reader-v1.3.1-arm64-v8a.apk",
+      size: 27332566,
+      content_type: "application/vnd.android.package-archive",
+      browser_download_url: "https://github.com/cropflre/nowen-reader/releases/download/v1.3.1/nowen-reader-v1.3.1-arm64-v8a.apk",
+    },
+  ],
+};
+
+function loadReleasesApi(apiGet, mockFetch) {
+  const source = fs.readFileSync(new URL("../src/api/releases.ts", import.meta.url), "utf8");
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const module = { exports: {} };
+  vm.runInNewContext(transpiled, {
+    module,
+    exports: module.exports,
+    fetch: mockFetch,
+    require(name) {
+      if (name === "@/lib/apiClient") return { apiClient: { get: apiGet } };
+      if (name === "@/lib/base-path") return { apiPath: (p) => p };
+      throw new Error(`Unexpected dependency: ${name}`);
+    },
+  });
+  return module.exports;
+}
+
+{
+  let directHits = 0;
+  const { fetchLatestRelease } = loadReleasesApi(
+    async () => {
+      throw { status: 404, message: "endpoint not found" };
+    },
+    async (url) => {
+      directHits += 1;
+      assert.equal(url, "https://api.github.com/repos/cropflre/nowen-reader/releases/latest");
+      return { ok: true, status: 200, json: async () => githubPayload };
+    },
+  );
+  const res = await fetchLatestRelease();
+  assert.equal(directHits, 1, "Should fall back to direct GitHub API when backend returns 404");
+  assert.equal(res.available, true);
+  assert.equal(res.version, "1.3.1");
+  assert.equal(res.assets.length, 1);
+}
+
+{
+  let directHits = 0;
+  const { fetchLatestRelease } = loadReleasesApi(
+    async () => ({ available: true, tag: "v1.3.1", version: "1.3.1", name: "v1.3.1", htmlUrl: "", publishedAt: "", prerelease: false, draft: false, assets: [] }),
+    async () => {
+      directHits += 1;
+      throw new Error("should not call direct GitHub API when backend succeeds");
+    },
+  );
+  const res = await fetchLatestRelease();
+  assert.equal(directHits, 0);
+  assert.equal(res.available, true);
+}
+
 console.log("About official links & DownloadPanel tests passed.");

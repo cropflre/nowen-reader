@@ -518,7 +518,7 @@ export function DownloadPanel() {
         <div className="space-y-2.5 p-4">
           <p className="text-xs leading-relaxed text-muted">{t.dockerDesc}</p>
           <div className="rounded-xl border border-border/60 bg-background/90 px-3.5 py-2.5">
-            <code className="block break-all font-mono text-xs leading-relaxed text-emerald-500">
+            <code className="block whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-emerald-500">
               {DOCKER_RUN_COMMAND}
             </code>
           </div>
