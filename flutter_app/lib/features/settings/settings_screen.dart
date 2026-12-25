@@ -890,9 +890,9 @@ class _LanguageChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = context.nowen;
+    final t = NowenTokens.of(context);
     return Material(
-      color: selected ? t.primary.withValues(alpha: 0.14) : t.surfaceVariant,
+      color: selected ? t.primary.withValues(alpha: 0.14) : t.bgTertiary,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(

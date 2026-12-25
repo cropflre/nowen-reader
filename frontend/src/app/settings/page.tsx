@@ -33,6 +33,9 @@ import {
   Download,
   LayoutGrid,
   Settings as SettingsIcon,
+  Copy,
+  Check,
+  ZoomIn,
 } from "lucide-react";
 import { useLocale, useTranslation, SUPPORTED_LOCALES, type Locale } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
@@ -49,6 +52,9 @@ import dynamic from "next/dynamic";
 import { appPath } from "@/lib/base-path";
 import { PageHeader } from "@/components/PageHeader";
 import SearchIconButton from "@/components/SearchIconButton";
+import ModalDialog from "@/components/ModalDialog";
+import SiteLogo from "@/components/SiteLogo";
+import { copyText } from "@/lib/clipboard";
 
 /* ── 懒加载面板 ── */
 const LoadingSkeleton = () => (
@@ -834,6 +840,10 @@ function ReaderPreferencesPanel() {
 /* ═══════════════════════════════════════════
    About Panel — 品牌展示卡 + 技术栈 + 社区与支持
    ═══════════════════════════════════════════ */
+function formatCompactUptime(uptime: string): string {
+  return uptime.replace(/(\d+)\.\d+s$/, "$1s");
+}
+
 function AboutPanel() {
   const t = useTranslation();
   const feedbackEmail = "nowenlab@qq.com";
@@ -841,6 +851,8 @@ function AboutPanel() {
   const feedbackMailto = `mailto:${feedbackEmail}?subject=${encodeURIComponent("[NowenReader 反馈]")}`;
   const releaseUrl = "https://github.com/cropflre/nowen-reader/releases";
   const [showSponsor, setShowSponsor] = useState(false);
+  const [qqCopied, setQqCopied] = useState(false);
+  const [qrPreview, setQrPreview] = useState<{ src: string; title: string; subtitle?: string } | null>(null);
   const [versionInfo, setVersionInfo] = useState<{ version: string; uptime: string; runtime?: { go: string; os: string; arch: string; cpus: number; goroutines: number; memoryMB: number } } | null>(null);
 
   useEffect(() => {
@@ -855,200 +867,292 @@ function AboutPanel() {
       });
   }, []);
 
+  const handleCopyQq = async () => {
+    try {
+      await copyText(feedbackQqGroupNumber);
+      setQqCopied(true);
+      window.setTimeout(() => setQqCopied(false), 1800);
+    } catch {
+      // ignore clipboard failures
+    }
+  };
+
   const techStack = [
-    { icon: <Server className="h-4 w-4" />, label: "Backend", value: "Go (Gin)" },
-    { icon: <Monitor className="h-4 w-4" />, label: "Frontend", value: "Vite + React 19" },
-    { icon: <Database className="h-4 w-4" />, label: "Database", value: "SQLite (WAL)" },
-    { icon: <FileText className="h-4 w-4" />, label: "Comics", value: "ZIP/CBZ/RAR/CBR/7Z/PDF/AZW3" },
-    { icon: <BookOpen className="h-4 w-4" />, label: "Novels", value: "TXT/EPUB/MOBI/AZW3" },
-    { icon: <Sparkles className="h-4 w-4" />, label: "AI", value: "OpenAI / 国内大模型" },
-    { icon: <Globe className="h-4 w-4" />, label: "i18n", value: t.settings.aboutI18nLanguages },
+    { icon: <Server className="h-3.5 w-3.5" />, label: "Backend", value: "Go (Gin)" },
+    { icon: <Monitor className="h-3.5 w-3.5" />, label: "Frontend", value: "Vite + React 19" },
+    { icon: <Database className="h-3.5 w-3.5" />, label: "Database", value: "SQLite (WAL)" },
+    { icon: <Sparkles className="h-3.5 w-3.5" />, label: "AI", value: "OpenAI / 国内大模型" },
+    { icon: <FileText className="h-3.5 w-3.5" />, label: "Comics", value: "ZIP/CBZ/RAR/CBR/7Z/PDF/AZW3" },
+    { icon: <BookOpen className="h-3.5 w-3.5" />, label: "Novels", value: "TXT/EPUB/MOBI/AZW3" },
+    { icon: <Globe className="h-3.5 w-3.5" />, label: "i18n", value: t.settings.aboutI18nLanguages, fullWidth: true },
   ];
 
   return (
-    <div className="space-y-6 max-w-lg mx-auto">
-      {/* Brand Card */}
-      <div className="overflow-hidden rounded-lg border border-border bg-card p-6 sm:p-8">
-        <div className="flex flex-col items-center gap-4 text-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-lg bg-accent">
-            <BookOpen className="h-8 w-8 text-white" />
+    <div className="space-y-3.5 max-w-3xl">
+      {/* 1. Brand Hero Card (compact horizontal header + unified official links bar) */}
+      <div className="overflow-hidden rounded-xl border border-border bg-card p-4 sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <SiteLogo
+              alt="NowenReader"
+              className="h-12 w-12 shrink-0 rounded-xl shadow-sm"
+            />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-bold tracking-tight text-foreground">NowenReader</h2>
+                <span
+                  className="inline-flex items-center gap-1 rounded-full bg-accent/12 px-2.5 py-0.5 font-mono text-[11px] font-medium text-accent"
+                  title={t.settings.aboutCurrentVersion}
+                >
+                  <Sparkles className="h-2.5 w-2.5" />
+                  {formatAppVersion(versionInfo?.version)}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-muted">
+                {t.settings?.aboutSlogan || "高性能自托管漫画 & 小说管理平台"}
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-2xl font-bold text-foreground tracking-tight">NowenReader</h2>
-            <p className="mt-1 text-sm text-muted">
-              {t.settings?.aboutSlogan || "高性能自托管漫画 & 小说管理平台"}
-            </p>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap justify-center">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-3 py-1 text-xs font-medium text-accent" title={t.settings.aboutCurrentVersion}>
-              <Sparkles className="h-3 w-3" />
-              {formatAppVersion(versionInfo?.version)}
-            </span>
-            {versionInfo?.runtime && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-3 py-1 text-xs text-muted">
-                {versionInfo.runtime.go} · {versionInfo.runtime.os}/{versionInfo.runtime.arch}
-              </span>
-            )}
-          </div>
+
           {versionInfo && (
-            <div className="flex items-center gap-3 text-[11px] text-muted/60">
-              <span className="inline-flex items-center gap-1">
-                <Server className="h-3 w-3" />
-                {t.settings.aboutUptime}: {versionInfo.uptime}
-              </span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted sm:flex-col sm:items-end">
               {versionInfo.runtime && (
-                <span className="inline-flex items-center gap-1">
-                  <HardDrive className="h-3 w-3" />
-                  {versionInfo.runtime.memoryMB} MB
+                <span className="font-mono text-muted">
+                  {versionInfo.runtime.go} · {versionInfo.runtime.os}/{versionInfo.runtime.arch}
                 </span>
               )}
+              <div className="flex items-center gap-2.5 text-muted/80">
+                <span className="inline-flex items-center gap-1 tabular-nums">
+                  <Server className="h-3 w-3" />
+                  {t.settings.aboutUptime}: {formatCompactUptime(versionInfo.uptime)}
+                </span>
+                {versionInfo.runtime && (
+                  <span className="inline-flex items-center gap-1 tabular-nums">
+                    <HardDrive className="h-3 w-3" />
+                    {versionInfo.runtime.memoryMB} MB
+                  </span>
+                )}
+              </div>
             </div>
           )}
-          {/* 快捷官方直达入口条 — 与 nowen-note 保持一致 */}
-          <div className="mt-1 flex w-full flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t border-border/60 pt-3.5">
-            <a
-              href="https://nowen.cn/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-muted transition-colors hover:text-accent"
-            >
-              <Globe className="h-3 w-3 shrink-0" aria-hidden="true" />
-              {t.settings?.aboutWebsite || "Nowen 官网"}
-              <ExternalLink className="h-[11px] w-[11px] shrink-0" aria-hidden="true" />
-            </a>
-            <a
-              href="https://x.com/NowenLabs"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-muted transition-colors hover:text-accent"
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="shrink-0">
-                <path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.64 7.584H.47l8.6-9.835L0 1.154h7.594l5.243 6.932 6.064-6.933ZM17.61 20.644h2.039L6.488 3.24H4.3l13.31 17.403Z" />
-              </svg>
-              {t.settings?.aboutOfficialX || "官方 X"} · @NowenLabs
-              <ExternalLink className="h-[11px] w-[11px] shrink-0" aria-hidden="true" />
-            </a>
-          </div>
+        </div>
+
+        {/* 快捷官方直达入口条 — 与 nowen-note 保持一致，并整合 GitHub 与 API Docs */}
+        <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border/60 pt-3">
+          <a
+            href="https://nowen.cn/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-xs text-muted transition-colors hover:text-accent"
+          >
+            <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {t.settings?.aboutWebsite || "Nowen 官网"}
+            <ExternalLink className="h-[11px] w-[11px] shrink-0 opacity-70" aria-hidden="true" />
+          </a>
+          <a
+            href="https://x.com/NowenLabs"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-xs text-muted transition-colors hover:text-accent"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="shrink-0">
+              <path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.64 7.584H.47l8.6-9.835L0 1.154h7.594l5.243 6.932 6.064-6.933ZM17.61 20.644h2.039L6.488 3.24H4.3l13.31 17.403Z" />
+            </svg>
+            {t.settings?.aboutOfficialX || "官方 X"} · @NowenLabs
+            <ExternalLink className="h-[11px] w-[11px] shrink-0 opacity-70" aria-hidden="true" />
+          </a>
+          <a
+            href="https://github.com/cropflre/nowen-reader"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-xs text-muted transition-colors hover:text-accent"
+          >
+            <Github className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            GitHub
+            <ExternalLink className="h-[11px] w-[11px] shrink-0 opacity-70" aria-hidden="true" />
+          </a>
+          <a
+            href={appPath("/api-doc.html")}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-xs text-muted transition-colors hover:text-accent"
+          >
+            <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            API Docs
+            <ExternalLink className="h-[11px] w-[11px] shrink-0 opacity-70" aria-hidden="true" />
+          </a>
         </div>
       </div>
 
-      {/* Tech Stack */}
-      <div className="overflow-hidden rounded-lg border border-border bg-card">
-        <div className="px-5 py-3.5 border-b border-border/30">
-          <h3 className="text-sm font-semibold text-foreground">
-            {t.settings?.aboutTechStack || "技术栈"}
-          </h3>
-        </div>
-        <div className="divide-y divide-border/20">
-          {techStack.map((item, i) => (
-            <div key={i} className="flex items-center gap-3.5 px-5 py-3 hover:bg-card-hover/50 transition-colors">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent/10 text-accent">
+      {/* 2. Compact 2-Column Tech Stack */}
+      <div className="rounded-xl border border-border bg-card p-4">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
+          {t.settings?.aboutTechStack || "技术栈"}
+        </h3>
+        <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {techStack.map((item) => (
+            <div
+              key={item.label}
+              className={`flex items-center gap-2.5 rounded-lg border border-border/50 bg-background/40 px-3 py-2 ${
+                item.fullWidth ? "sm:col-span-2" : ""
+              }`}
+            >
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent/10 text-accent">
                 {item.icon}
               </span>
-              <span className="text-sm text-muted w-20 shrink-0">{item.label}</span>
-              <span className="text-sm font-medium text-foreground">{item.value}</span>
+              <span className="w-16 shrink-0 text-xs text-muted">{item.label}</span>
+              <span className="min-w-0 truncate text-xs font-medium text-foreground" title={item.value}>
+                {item.value}
+              </span>
             </div>
           ))}
         </div>
       </div>
 
-      {/* Nowen 开源实验室 */}
-      <div className="flex flex-col gap-4 rounded-lg border border-border bg-card p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-            <Globe className="h-4 w-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="text-sm font-medium text-foreground">{t.settings.aboutCommunityName}</div>
-            <div className="mt-0.5 text-xs leading-relaxed text-muted">{t.settings.aboutCommunityDesc}</div>
+      {/* 3. Changelog & Feedback — Side by Side */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <a
+          href={releaseUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="group flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-accent/40 hover:bg-card-hover/50"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+              <Sparkles className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-foreground">{t.settings.aboutChangelog}</div>
+              <div className="mt-0.5 truncate text-xs text-muted">{t.settings.aboutChangelogDesc}</div>
+            </div>
           </div>
-        </div>
-        <img
-          src={communityQr}
-          alt={t.settings.aboutCommunityName}
-          className="h-28 w-28 self-center rounded-lg bg-white object-contain p-1 sm:self-auto"
-          loading="lazy"
-          draggable={false}
-        />
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted transition-colors group-hover:text-accent">
+            {t.settings.aboutViewChangelog}
+            <ExternalLink className="h-3 w-3" />
+          </span>
+        </a>
+
+        <a
+          href={feedbackMailto}
+          className="group flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:border-accent/40 hover:bg-card-hover/50"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-500">
+              <Mail className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-foreground">{t.settings.aboutFeedback}</div>
+              <div className="mt-0.5 truncate text-xs text-muted">{feedbackEmail}</div>
+            </div>
+          </div>
+          <span className="shrink-0 text-xs text-muted transition-colors group-hover:text-accent">
+            {t.settings.aboutSendEmail}
+          </span>
+        </a>
       </div>
 
-      {/* 更新日志 */}
-      <a
-        href={releaseUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="flex min-h-20 items-center justify-between gap-4 rounded-lg border border-border bg-card p-5 text-left transition-colors hover:border-accent/30 hover:bg-card-hover/50"
-      >
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-            <Sparkles className="h-4 w-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="text-sm font-medium text-foreground">{t.settings.aboutChangelog}</div>
-            <div className="mt-0.5 text-xs text-muted">{t.settings.aboutChangelogDesc}</div>
+      {/* 4. Community QR Cards — Side by Side with Click-to-Zoom */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+                <Globe className="h-3.5 w-3.5" />
+              </span>
+              <span className="truncate text-sm font-medium text-foreground">{t.settings.aboutCommunityName}</span>
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-muted">{t.settings.aboutCommunityDesc}</p>
           </div>
+          <button
+            type="button"
+            onClick={() =>
+              setQrPreview({
+                src: communityQr,
+                title: t.settings.aboutCommunityName,
+                subtitle: t.settings.aboutCommunityDesc,
+              })
+            }
+            aria-label={t.settings.aboutCommunityName}
+            className="group relative shrink-0 cursor-zoom-in overflow-hidden rounded-lg border border-border/60 bg-white p-1"
+          >
+            <img
+              src={communityQr}
+              alt={t.settings.aboutCommunityName}
+              className="h-20 w-20 object-contain transition-transform duration-200 group-hover:scale-105"
+              loading="lazy"
+              draggable={false}
+            />
+            <span className="absolute right-1 bottom-1 rounded bg-white/90 p-0.5 text-slate-600 shadow-2xs">
+              <ZoomIn className="h-3 w-3" aria-hidden="true" />
+            </span>
+          </button>
         </div>
-        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted transition-colors group-hover:text-accent">
-          {t.settings.aboutViewChangelog}
-          <ExternalLink className="h-3 w-3" />
-        </span>
-      </a>
 
-      {/* 意见与 Bug 反馈 */}
-      <a
-        href={feedbackMailto}
-        className="flex min-h-20 items-center justify-between gap-4 rounded-lg border border-border bg-card p-5 text-left transition-colors hover:border-accent/30 hover:bg-card-hover/50"
-      >
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-500">
-            <Mail className="h-4 w-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="text-sm font-medium text-foreground">{t.settings.aboutFeedback}</div>
-            <div className="mt-0.5 text-xs leading-relaxed text-muted">{t.settings.aboutFeedbackDesc}</div>
-            <div className="mt-1 text-[11px] text-muted/70">{feedbackEmail}</div>
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-500">
+                <Users className="h-3.5 w-3.5" />
+              </span>
+              <span className="truncate text-sm font-medium text-foreground">{t.settings.aboutQqGroup}</span>
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-muted">{t.settings.aboutQqGroupDesc}</p>
+            <div className="mt-1.5 flex items-center gap-1.5">
+              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-sky-500">
+                {t.settings.aboutQqGroupLabel}{feedbackQqGroupNumber}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCopyQq()}
+                aria-label={feedbackQqGroupNumber}
+                className="inline-flex h-6 w-6 items-center justify-center rounded text-muted transition-colors hover:bg-card-hover hover:text-accent"
+              >
+                {qqCopied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+              </button>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() =>
+              setQrPreview({
+                src: qqGroupQr,
+                title: t.settings.aboutQqGroup,
+                subtitle: `${t.settings.aboutQqGroupLabel}${feedbackQqGroupNumber}`,
+              })
+            }
+            aria-label={`Nowen QQ ${feedbackQqGroupNumber}`}
+            className="group relative shrink-0 cursor-zoom-in overflow-hidden rounded-lg border border-border/60 bg-white p-1"
+          >
+            <img
+              src={qqGroupQr}
+              alt={`Nowen QQ ${feedbackQqGroupNumber}`}
+              className="h-20 w-20 object-contain transition-transform duration-200 group-hover:scale-105"
+              loading="lazy"
+              draggable={false}
+            />
+            <span className="absolute right-1 bottom-1 rounded bg-white/90 p-0.5 text-slate-600 shadow-2xs">
+              <ZoomIn className="h-3 w-3" aria-hidden="true" />
+            </span>
+          </button>
         </div>
-        <span className="shrink-0 text-xs text-muted">{t.settings.aboutSendEmail}</span>
-      </a>
-
-      {/* 加入 QQ 群反馈 */}
-      <div className="flex flex-col gap-4 rounded-lg border border-border bg-card p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-500">
-            <Users className="h-4 w-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="text-sm font-medium text-foreground">{t.settings.aboutQqGroup}</div>
-            <div className="mt-0.5 text-xs leading-relaxed text-muted">{t.settings.aboutQqGroupDesc}</div>
-            <div className="mt-1 text-xs font-medium text-foreground">{t.settings.aboutQqGroupLabel}{feedbackQqGroupNumber}</div>
-          </div>
-        </div>
-        <img
-          src={qqGroupQr}
-          alt={`Nowen QQ ${feedbackQqGroupNumber}`}
-          className="h-28 w-28 self-center rounded-lg bg-white object-contain p-1 sm:self-auto"
-          loading="lazy"
-          draggable={false}
-        />
       </div>
 
-      {/* 支持作者 */}
-      <div className="overflow-hidden rounded-lg border border-border bg-card">
+      {/* 5. Compact Collapsible Sponsor Card */}
+      <div className="overflow-hidden rounded-xl border border-border bg-card">
         <button
           type="button"
           onClick={() => setShowSponsor((current) => !current)}
           aria-expanded={showSponsor}
           aria-controls="about-sponsor-codes"
-          className="flex min-h-20 w-full items-center justify-between gap-4 p-5 text-left transition-colors hover:bg-card-hover/50"
+          className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-card-hover/50"
         >
           <div className="flex min-w-0 items-center gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-500/10 text-rose-500">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-500/10 text-rose-500">
               <Heart className="h-4 w-4" />
             </span>
             <div className="min-w-0">
               <div className="text-sm font-medium text-foreground">{t.settings.aboutSponsor}</div>
-              <div className="mt-0.5 text-xs leading-relaxed text-muted">{t.settings.aboutSponsorDesc}</div>
+              <div className="truncate text-xs text-muted">{t.settings.aboutSponsorDesc}</div>
             </div>
           </div>
           <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted">
@@ -1057,59 +1161,75 @@ function AboutPanel() {
           </span>
         </button>
         {showSponsor && (
-          <div id="about-sponsor-codes" className="grid gap-4 border-t border-border/30 bg-background/30 p-5 sm:grid-cols-2">
-            <div className="flex flex-col items-center gap-2 rounded-lg border border-border/50 bg-card p-3">
+          <div id="about-sponsor-codes" className="grid gap-3 border-t border-border/40 bg-background/30 p-4 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setQrPreview({ src: wechatSponsorQr, title: t.settings.aboutWechatSponsor })}
+              className="flex flex-col items-center gap-2 rounded-lg border border-border/50 bg-card p-3 cursor-zoom-in transition-colors hover:border-accent/40"
+            >
               <img
                 src={wechatSponsorQr}
                 alt={t.settings.aboutWechatSponsor}
-                className="h-40 w-40 rounded-lg bg-white object-contain p-1"
+                className="h-36 w-36 rounded-lg bg-white object-contain p-1"
                 loading="lazy"
                 draggable={false}
               />
               <span className="text-xs font-medium text-foreground">{t.settings.aboutWechatSponsor}</span>
-            </div>
-            <div className="flex flex-col items-center gap-2 rounded-lg border border-border/50 bg-card p-3">
+            </button>
+            <button
+              type="button"
+              onClick={() => setQrPreview({ src: alipaySponsorQr, title: t.settings.aboutAlipaySponsor })}
+              className="flex flex-col items-center gap-2 rounded-lg border border-border/50 bg-card p-3 cursor-zoom-in transition-colors hover:border-accent/40"
+            >
               <img
                 src={alipaySponsorQr}
                 alt={t.settings.aboutAlipaySponsor}
-                className="h-40 w-40 rounded-lg bg-white object-contain p-1"
+                className="h-36 w-36 rounded-lg bg-white object-contain p-1"
                 loading="lazy"
                 draggable={false}
               />
               <span className="text-xs font-medium text-foreground">{t.settings.aboutAlipaySponsor}</span>
-            </div>
+            </button>
           </div>
         )}
       </div>
 
-      {/* Links */}
-      <div className="flex flex-wrap items-center justify-center gap-4">
-        <a
-          href="https://github.com/cropflre/nowen-reader"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex min-h-10 items-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm text-muted transition-colors hover:border-accent/40 hover:bg-accent/5 hover:text-accent"
-        >
-          <Github className="h-4 w-4" />
-          GitHub
-          <ExternalLink className="h-3 w-3 opacity-50" />
-        </a>
-        <a
-          href={appPath("/api-doc.html")}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex min-h-10 items-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm text-muted transition-colors hover:border-accent/40 hover:bg-accent/5 hover:text-accent"
-        >
-          <FileText className="h-4 w-4" />
-          API Docs
-          <ExternalLink className="h-3 w-3 opacity-50" />
-        </a>
-      </div>
-
       {/* Footer */}
-      <p className="text-center text-xs text-muted/50 flex items-center justify-center gap-1">
-        Made with <Heart className="h-3 w-3 text-rose-400/60 fill-rose-400/60" /> by Nowen
+      <p className="flex items-center justify-center gap-1 pt-0.5 text-center text-xs text-muted/60">
+        Made with <Heart className="h-3 w-3 text-rose-400/70 fill-rose-400/70" /> by Nowen
       </p>
+
+      {/* QR Code Lightbox */}
+      <ModalDialog
+        open={Boolean(qrPreview)}
+        ariaLabel={qrPreview?.title || "QR"}
+        onClose={() => setQrPreview(null)}
+        className="w-80 max-w-[calc(100vw-2rem)]"
+      >
+        {qrPreview && (
+          <div className="rounded-2xl border border-border bg-card p-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <p className="truncate font-semibold text-foreground">{qrPreview.title}</p>
+              <button
+                type="button"
+                aria-label={t.common.close}
+                onClick={() => setQrPreview(null)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-card-hover hover:text-foreground"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <img
+              src={qrPreview.src}
+              alt={qrPreview.title}
+              className="aspect-square w-full rounded-xl bg-white object-contain p-2"
+            />
+            {qrPreview.subtitle && (
+              <p className="mt-2.5 text-center text-xs text-muted">{qrPreview.subtitle}</p>
+            )}
+          </div>
+        )}
+      </ModalDialog>
     </div>
   );
 }
